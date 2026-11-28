@@ -2,6 +2,7 @@
 #ifndef F3DS_TERRAIN_H
 #define F3DS_TERRAIN_H
 
+#include "physics.h"
 #include "track.h"
 #include "vehicle.h"
 
@@ -32,5 +33,16 @@ typedef struct {
 void terrain_init(F3DSTerrain *t, const F3DSTrack *track);
 float terrain_height(const F3DSTerrain *t, float x, float z);
 F3DSSurface terrain_surface(const F3DSTerrain *t, const F3DSTrack *track, float x, float z);
+
+/* The demo island as seen by the physics. */
+typedef struct {
+	const F3DSTrack *track;
+	const F3DSTerrain *terrain;
+} F3DSDemoMap;
+
+void demo_map_ground(const F3DSDemoMap *map, F3DSGround *out);
+/* One physics step followed by the walls, obstacles and coast around the car. */
+void demo_map_step(const F3DSDemoMap *map, const F3DSVehicleDef *def, F3DSVehicleState *car,
+	const F3DSInputState *in, float dt);
 
 #endif

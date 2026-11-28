@@ -42,6 +42,15 @@ static void add_world(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, cons
 	add(s, m->sea, pv, NULL, WHITE);
 }
 
+/* Model matrix of a body with the given axes at a position. */
+static void pose_matrix(C3D_Mtx *m, FVec3 pos, F3DSBasis b)
+{
+	Mtx_Identity(m);
+	m->r[0].x = b.x.x; m->r[0].y = b.y.x; m->r[0].z = b.z.x; m->r[0].w = pos.x;
+	m->r[1].x = b.x.y; m->r[1].y = b.y.y; m->r[1].z = b.z.y; m->r[1].w = pos.y;
+	m->r[2].x = b.x.z; m->r[2].y = b.y.z; m->r[2].z = b.z.z; m->r[2].w = pos.z;
+}
+
 static void add_car(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const C3D_Mtx *pv)
 {
 	const F3DSCarVisual *vis = catalog_visual(v->carId);
@@ -55,10 +64,9 @@ static void add_car(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const 
 	catalog_paint_color(v->paint, paint);
 	catalog_rim_color(v->rim, rim);
 
+	/* Wheels and body share the rigid body's position and orientation. */
 	C3D_Mtx base;
-	Mtx_Identity(&base);
-	Mtx_Translate(&base, v->pos.x, v->pos.y, v->pos.z, true);
-	Mtx_RotateY(&base, v->yaw, true);
+	pose_matrix(&base, v->pos, quat_basis(v->orient));
 
 	if (v->cockpit) {
 		/* Rigidly attached to the fixed cockpit camera. */
@@ -89,9 +97,7 @@ static void add_car(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const 
 		return;
 	}
 
-	/* Ground slope lifts the whole car; the body then moves on its springs. */
-	Mtx_RotateX(&base, -v->groundPitch, true);
-
+	/* The springs move the wheels; the ride height lifts the bodywork. */
 	const float front = def->rideHeight[0] - stock.rideHeight[0];
 	const float rear = def->rideHeight[1] - stock.rideHeight[1];
 	const float lift = clampf(0.5f * (front + rear), -(vis->floorY - 0.10f), 0.8f);
@@ -101,35 +107,38 @@ static void add_car(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const 
 	C3D_Mtx body;
 	Mtx_Copy(&body, &base);
 	Mtx_Translate(&body, 0.0f, lift + pivot, 0.0f, true);
-	Mtx_RotateZ(&body, clampf(st->roll, -0.25f, 0.25f), true);
-	Mtx_RotateX(&body, -clampf(st->pitch + rake, -0.25f, 0.25f), true);
+	Mtx_RotateX(&body, -rake, true);
 	Mtx_Translate(&body, 0.0f, -pivot, 0.0f, true);
 	add(s, cm->paint, pv, &body, paint);
 	add(s, cm->trim, pv, &body, WHITE);
 
 	for (int axle = 0; axle < 2; ++axle) {
 		for (int side = -1; side <= 1; side += 2) {
+			const int wheel = axle * 2 + (side < 0 ? 1 : 0);
 			C3D_Mtx model;
 			Mtx_Copy(&model, &base);
 			Mtx_Translate(&model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
-				def->wheelRadius, (axle ? -0.5f : 0.5f) * def->wheelBase, true);
+				def->wheelRadius + clampf(st->compression[wheel], -0.35f, 0.15f),
+				(axle ? -0.5f : 0.5f) * def->wheelBase, true);
 			if (axle == 0)
 				Mtx_RotateY(&model, st->steerAngle, true);
-			Mtx_RotateX(&model, st->wheelAngle, true);
+			Mtx_RotateX(&model, st->wheelRot[wheel], true);
 			Mtx_Scale(&model, vis->wheelHalfWidth, def->wheelRadius, def->wheelRadius);
 			add(s, m->tyre, pv, &model, WHITE);
 			add(s, m->rim, pv, &model, rim);
 		}
 	}
 
+	if (!v->shadows)
+		return;
+	/* Flat on the ground below the car, shrinking as it rises. */
+	const float height = fmaxf(v->pos.y - v->groundY, 0.0f);
+	const float size = clampf(1.0f - height * 0.06f, 0.35f, 1.0f);
 	C3D_Mtx shadow;
-	Mtx_Identity(&shadow);
-	Mtx_Translate(&shadow, v->pos.x, v->groundY + 0.045f, v->pos.z, true);
-	Mtx_RotateY(&shadow, v->yaw, true);
-	Mtx_RotateX(&shadow, -v->groundPitch, true);
-	Mtx_Scale(&shadow, vis->halfWidth + 0.14f, 1.0f, vis->halfLength + 0.10f);
-	if (v->shadows)
-		add(s, m->shadow, pv, &shadow, WHITE);
+	pose_matrix(&shadow, fvec3(v->pos.x, v->groundY + 0.045f, v->pos.z),
+		basis_from_up(v->yaw, v->groundNormal));
+	Mtx_Scale(&shadow, (vis->halfWidth + 0.14f) * size, 1.0f, (vis->halfLength + 0.10f) * size);
+	add(s, m->shadow, pv, &shadow, WHITE);
 }
 
 void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v)
@@ -141,7 +150,7 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v)
 	C3D_Mtx projection, view, projView;
 	Mtx_PerspTilt(&projection, F3DS_FOV_Y, 400.0f / 240.0f, F3DS_NEAR_PLANE, F3DS_FAR_PLANE, false);
 	Mtx_LookAt(&view, FVec3_New(v->eye.x, v->eye.y, v->eye.z),
-		FVec3_New(v->target.x, v->target.y, v->target.z), FVec3_New(0.0f, 1.0f, 0.0f), false);
+		FVec3_New(v->target.x, v->target.y, v->target.z), FVec3_New(v->up.x, v->up.y, v->up.z), false);
 	Mtx_Multiply(&projView, &projection, &view);
 
 	/* The car goes first: it hides the most expensive pixels. */

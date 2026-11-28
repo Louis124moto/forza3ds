@@ -8,12 +8,15 @@ void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos
 	s->visualModelId = model;
 	s->pos = pos;
 	s->yaw = yaw;
+	s->orient = quat_yaw(yaw);
 	s->gear = 1;
 	s->rpm = d->idleRpm;
 	const float front = d->mass * F3DS_GRAVITY * d->weightFront * 0.5f;
 	const float rear = d->mass * F3DS_GRAVITY * (1.0f - d->weightFront) * 0.5f;
 	s->wheelLoad[0] = s->wheelLoad[1] = front;
 	s->wheelLoad[2] = s->wheelLoad[3] = rear;
+	for (int i = 0; i < F3DS_WHEELS; ++i)
+		s->wheelContact[i] = true;
 }
 
 /* Naturally aspirated curve: builds up to the torque peak, then falls away
@@ -75,10 +78,20 @@ float tire_surface_grip(F3DSTireType tire, F3DSSurface surface)
 	return grip[tire][surface];
 }
 
-float surface_rolling(F3DSSurface surface)
+const F3DSSurfaceInfo *surface_info(F3DSSurface surface)
 {
-	static const float factor[F3DS_SURFACE_COUNT] = { 1.0f, 2.5f, 4.5f, 3.0f, 8.0f, 14.0f };
-	return factor[(unsigned)surface < F3DS_SURFACE_COUNT ? surface : 0];
+	/* Loose surfaces need far more slip to give their force and keep it (or
+	 * even push material) when sliding; wet grass gives up past its peak. */
+	static const F3DSSurfaceInfo info[F3DS_SURFACE_COUNT] = {
+		/* peak  slide rolling plough rough   patch relax */
+		{ 1.00f, 0.82f, 0.013f, 0.00f, 0.000f, 0.00f, 0.30f }, /* asphalt */
+		{ 2.10f, 0.96f, 0.036f, 0.17f, 0.011f, 0.12f, 0.70f }, /* gravel */
+		{ 1.70f, 0.66f, 0.065f, 0.04f, 0.016f, 0.16f, 0.60f }, /* grass */
+		{ 1.75f, 0.88f, 0.042f, 0.09f, 0.012f, 0.10f, 0.60f }, /* dirt */
+		{ 2.50f, 1.00f, 0.150f, 0.30f, 0.016f, 0.08f, 0.85f }, /* sand */
+		{ 1.40f, 0.55f, 0.120f, 0.05f, 0.008f, 0.05f, 0.50f }, /* water bed */
+	};
+	return &info[(unsigned)surface < F3DS_SURFACE_COUNT ? surface : 0];
 }
 
 const char *surface_name(F3DSSurface surface)

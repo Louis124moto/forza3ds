@@ -19,11 +19,13 @@ typedef struct {
 	bool recentering;
 	FVec3 eye;
 	FVec3 target;
+	FVec3 up;
+	float heading;       /* car heading followed by the chase view */
 } F3DSCamera;
 
 void camera_init(F3DSCamera *cam);
-/* pos/yaw: pose being rendered; speed: absolute car speed in m/s. */
-void camera_update(F3DSCamera *cam, const F3DSCarVisual *car, FVec3 pos, float yaw, float speed,
+/* pos/orient: pose being rendered; speed: absolute car speed in m/s. */
+void camera_update(F3DSCamera *cam, const F3DSCarVisual *car, FVec3 pos, FQuat orient, float speed,
 	const F3DSInputState *in, float dt);
 
 #endif

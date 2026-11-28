@@ -116,7 +116,7 @@ static void scenes(void)
 			F3DSInputState still;
 			memset(&still, 0, sizeof(still));
 			camera_update(&s_app.camera, catalog_visual(s_app.garage.selected), s_app.car.pos,
-				yaw, 0.0f, &still, 0.0f);
+				quat_yaw(yaw), 0.0f, &still, 0.0f);
 			app_view(&s_app, &v);
 			scene_build(&s_scene, &s_meshes, &v);
 			if (i % 17 == 0) check_scene();
@@ -153,7 +153,7 @@ static void scenes(void)
 	s_app.camera.mode = F3DS_CAM_COCKPIT;
 	F3DSInputState still;
 	memset(&still, 0, sizeof(still));
-	camera_update(&s_app.camera, catalog_visual(s_app.garage.selected), s_app.car.pos, s_app.car.yaw,
+	camera_update(&s_app.camera, catalog_visual(s_app.garage.selected), s_app.car.pos, s_app.car.orient,
 		0.0f, &still, 0.0f);
 	app_view(&s_app, &v);
 	scene_build(&s_scene, &s_meshes, &v);

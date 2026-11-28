@@ -3,20 +3,35 @@
 #define F3DS_PHYSICS_H
 
 #include "input.h"
-#include "terrain.h"
-#include "track.h"
+#include "props.h"
 #include "vehicle.h"
 
-/* Tire/powertrain/suspension integration only (no walls, no height). The
- * surface under each axle is sampled from track and terrain; passing NULL for
- * track and terrain selects flat asphalt everywhere. */
-void physics_vehicle_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
-	const F3DSTrack *track, const F3DSTerrain *terrain, float dt);
-/* Full step: dynamics, ramps/jumps and collisions. */
-void physics_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
-	const F3DSTrack *track, const F3DSTerrain *terrain, float dt);
+/* The ground as the car sees it. A NULL ground is endless flat asphalt. */
+typedef struct {
+	const void *ctx;
+	float (*height)(const void *ctx, float x, float z);
+	F3DSSurface (*surface)(const void *ctx, float x, float z);
+	/* Water level above a point, far below the ground when dry. May be NULL. */
+	float (*water)(const void *ctx, float x, float z);
+} F3DSGround;
 
-/* Push the car out of walls, obstacles and the coast. Returns true on contact. */
-bool collision_resolve(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSTrack *track);
+/* Rest the car on the ground at (pos.x, pos.z), facing yaw. */
+void physics_place(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSGround *ground,
+	FVec3 pos, float yaw);
+/* Give the car (and its wheels) a speed along its own forward axis. */
+void physics_set_speed(const F3DSVehicleDef *def, F3DSVehicleState *car, float speed);
+/* Advance the rigid body: suspension, tires, drivetrain, flight, bodywork
+ * touching the ground and water. Obstacles are handled by collision_resolve. */
+void physics_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
+	const F3DSGround *ground, float dt);
+
+/* Push the car out of upright obstacles. Returns true on contact. */
+bool collision_resolve(const F3DSVehicleDef *def, F3DSVehicleState *car,
+	const F3DSCollider *colliders, int count);
+
+/* Position of the centre of gravity in the body frame. */
+FVec3 physics_centre(const F3DSVehicleDef *def, const F3DSVehicleState *car);
+/* Moments of inertia about the body x (pitch), y (yaw) and z (roll) axes. */
+FVec3 physics_inertia(const F3DSVehicleDef *def);
 
 #endif

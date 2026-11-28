@@ -6,6 +6,12 @@
 
 #define DT (1.0f / 60.0f)
 
+static FQuat quat_roll(float angle)
+{
+	const FQuat q = { cosf(angle * 0.5f), 0.0f, 0.0f, sinf(angle * 0.5f) };
+	return q;
+}
+
 typedef struct {
 	F3DSVehicleDef def;
 	F3DSVehicleState car;
@@ -17,6 +23,7 @@ static Rig rig(int id)
 	Rig r;
 	memset(&r, 0, sizeof(r));
 	catalog_def(id, &r.def);
+	r.car.visualModelId = id;
 	vehicle_state_reset(&r.car, &r.def, fvec3(0, 0, 0), 0.0f);
 	r.in.absEnabled = r.in.tcsEnabled = 1;
 	return r;
@@ -26,7 +33,7 @@ static Rig rig(int id)
 static void run(Rig *r, float seconds)
 {
 	for (int i = 0; i < (int)(seconds / DT + 0.5f); ++i) {
-		physics_vehicle_step(&r->def, &r->car, &r->in, NULL, NULL, DT);
+		physics_step(&r->def, &r->car, &r->in, NULL, DT);
 		r->in.gearUp = r->in.gearDown = 0;
 	}
 }
@@ -34,9 +41,7 @@ static void run(Rig *r, float seconds)
 /* Straight line at a given forward speed, in a suitable gear. */
 static void launch(Rig *r, float speed, int gear)
 {
-	r->car.vx = 0.0f;
-	r->car.vz = speed;
-	r->car.speed = speed;
+	physics_set_speed(&r->def, &r->car, speed);
 	r->car.gear = gear;
 }
 
@@ -146,7 +151,7 @@ static void steering(void)
 		float peak = 0.0f;
 		for (int i = 0; i < 180; ++i) {
 			run(&c, DT);
-			const float ay = fabsf(c.car.speed * c.car.yawRate);
+			const float ay = fabsf(c.car.accelLat);
 			if (i > 20) peak = fmaxf(peak, ay);
 		}
 		const float limit = tire_surface_grip(c.def.tireType, F3DS_SURFACE_ASPHALT) * F3DS_GRAVITY;
@@ -428,7 +433,7 @@ static void tuning(void)
 		loose.def.damperCompression[i] = loose.def.damperRebound[i] = 200.0f;
 		damped.def.damperCompression[i] = damped.def.damperRebound[i] = 9000.0f;
 	}
-	loose.car.roll = damped.car.roll = 0.05f;
+	loose.car.orient = damped.car.orient = quat_roll(0.05f);
 	float swingLoose = 0.0f, swingDamped = 0.0f;
 	for (int i = 0; i < 120; ++i) {
 		run(&loose, DT);
@@ -485,10 +490,243 @@ static void tuning(void)
 	Rig c0 = rig(1), c1 = rig(1);
 	c0.def.diffCenterLock = 0.0f;
 	c1.def.diffCenterLock = 1.0f;
+	c0.in.tcsEnabled = c1.in.tcsEnabled = 0;
+	c0.def.torqueBase = c1.def.torqueBase = 600.0f; /* enough to spin an axle */
 	c0.in.throttle = c1.in.throttle = 1.0f;
 	run(&c0, 1.5f);
 	run(&c1, 1.5f);
-	CHECK(fabsf(c0.car.speed - c1.car.speed) > 0.01f);
+	const float open0 = fabsf(c0.car.wheelOmega[0] + c0.car.wheelOmega[1] -
+		c0.car.wheelOmega[2] - c0.car.wheelOmega[3]);
+	const float locked1 = fabsf(c1.car.wheelOmega[0] + c1.car.wheelOmega[1] -
+		c1.car.wheelOmega[2] - c1.car.wheelOmega[3]);
+	CHECKF(open0 > 4.0f && locked1 < 1.0f, "axle speed gap: open %f locked %f", open0, locked1);
+}
+
+/* Test grounds: one surface everywhere, plus optional shapes. */
+typedef struct {
+	F3DSSurface left, right; /* x > 0 and x < 0 */
+	float slope;             /* height gained per metre along +Z */
+	float ramp;              /* height of a kicker from z = 30 to z = 42 */
+	float water;
+} Field;
+
+static float field_height(const void *ctx, float x, float z)
+{
+	const Field *f = ctx;
+	(void)x;
+	float h = f->slope * z;
+	if (f->ramp > 0.0f && z >= 30.0f && z <= 42.0f)
+		h += f->ramp * (z - 30.0f) / 12.0f;
+	return h;
+}
+
+static F3DSSurface field_surface(const void *ctx, float x, float z)
+{
+	const Field *f = ctx;
+	(void)z;
+	return x > 0.0f ? f->left : f->right;
+}
+
+static float field_water(const void *ctx, float x, float z)
+{
+	(void)x;
+	(void)z;
+	return ((const Field *)ctx)->water;
+}
+
+static Field field(F3DSSurface surface)
+{
+	const Field f = { surface, surface, 0.0f, 0.0f, -1000.0f };
+	return f;
+}
+
+static void run_on(Rig *r, const Field *f, float seconds)
+{
+	const F3DSGround g = { f, field_height, field_surface, field_water };
+	for (int i = 0; i < (int)(seconds / DT + 0.5f); ++i) {
+		physics_step(&r->def, &r->car, &r->in, &g, DT);
+		r->in.gearUp = r->in.gearDown = 0;
+	}
+}
+
+static Rig on_field(int id, const Field *f, float speed, int gear)
+{
+	Rig r = rig(id);
+	const F3DSGround g = { f, field_height, field_surface, field_water };
+	physics_place(&r.def, &r.car, &g, fvec3(0.0f, 0.0f, 0.0f), 0.0f);
+	physics_set_speed(&r.def, &r.car, speed);
+	r.car.gear = gear;
+	return r;
+}
+
+static float stop_on(F3DSSurface surface, int abs)
+{
+	const Field f = field(surface);
+	Rig r = on_field(0, &f, 25.0f, 4);
+	r.def.manualTransmission = 1;
+	r.in.absEnabled = abs;
+	r.in.brake = 1.0f;
+	for (int i = 0; i < 60 * 30 && r.car.speed > 0.3f; ++i)
+		run_on(&r, &f, DT);
+	return r.car.pos.z;
+}
+
+static void loose_ground(void)
+{
+	/* Braking takes far longer off the road. */
+	const float road = stop_on(F3DS_SURFACE_ASPHALT, 1);
+	const float gravel = stop_on(F3DS_SURFACE_GRAVEL, 1);
+	const float grass = stop_on(F3DS_SURFACE_GRASS, 1);
+	printf("  90-0 km/h: asphalt %.1f m, gravel %.1f m, grass %.1f m\n", road, gravel, grass);
+	CHECK(gravel > road * 1.25f && grass > road * 1.5f);
+
+	/* The same corner: on loose ground the car slides and runs wide. */
+	float drift[3], turn[3];
+	const F3DSSurface kinds[3] = { F3DS_SURFACE_ASPHALT, F3DS_SURFACE_GRAVEL, F3DS_SURFACE_GRASS };
+	for (int k = 0; k < 3; ++k) {
+		const Field f = field(kinds[k]);
+		Rig r = on_field(0, &f, 20.0f, 3);
+		r.in.steer = -1.0f;
+		r.in.throttle = 0.3f;
+		drift[k] = 0.0f;
+		for (int i = 0; i < 120; ++i) {
+			run_on(&r, &f, DT);
+			drift[k] = fmaxf(drift[k], fabsf(r.car.lateralSpeed));
+		}
+		turn[k] = r.car.yaw;
+		CHECK(finite_state(&r.car));
+		/* Letting go: the car gathers itself up. */
+		r.in.steer = 0.0f;
+		r.in.throttle = 0.0f;
+		run_on(&r, &f, 5.0f);
+		CHECKF(fabsf(r.car.lateralSpeed) < 0.5f, "surface %d still sliding %f", k, r.car.lateralSpeed);
+	}
+	printf("  corner at 72 km/h: sideways %.1f / %.1f / %.1f m/s, heading %.2f / %.2f / %.2f rad\n",
+		drift[0], drift[1], drift[2], turn[0], turn[1], turn[2]);
+	CHECK(drift[1] > drift[0] * 1.5f && drift[2] > drift[0] * 1.3f);
+	CHECK(turn[2] < turn[0]);
+
+	/* Power on grass spins the driven wheels and swings the tail. */
+	const Field lawn = field(F3DS_SURFACE_GRASS), tar = field(F3DS_SURFACE_ASPHALT);
+	Rig a = on_field(3, &lawn, 8.0f, 2), b = on_field(3, &tar, 8.0f, 2);
+	a.in.tcsEnabled = b.in.tcsEnabled = 0;
+	a.in.throttle = b.in.throttle = 0.45f;
+	a.in.steer = b.in.steer = -0.4f;
+	float slideA = 0.0f, slideB = 0.0f, spin = 0.0f;
+	for (int i = 0; i < 150; ++i) {
+		run_on(&a, &lawn, DT);
+		run_on(&b, &tar, DT);
+		slideA = fmaxf(slideA, fabsf(a.car.lateralSpeed));
+		slideB = fmaxf(slideB, fabsf(b.car.lateralSpeed));
+		spin = fmaxf(spin, a.car.wheelSpin);
+	}
+	CHECKF(spin > 0.5f && slideA > slideB, "spin %f slide %f / %f", spin, slideA, slideB);
+
+	/* Grip differs from side to side: hard braking pulls to the grippy side. */
+	Field split = field(F3DS_SURFACE_GRASS);
+	split.right = F3DS_SURFACE_ASPHALT; /* x < 0: the driver's right */
+	Rig s = on_field(0, &split, 20.0f, 3);
+	s.in.brake = 1.0f;
+	run_on(&s, &split, 0.8f);
+	CHECKF(s.car.yaw < -0.03f, "split yaw %f", s.car.yaw);
+	CHECK(s.car.wheelSurface[0] != s.car.wheelSurface[1] || fabsf(s.car.pos.x) > 0.7f);
+}
+
+static void jumps(void)
+{
+	Field f = field(F3DS_SURFACE_ASPHALT);
+	f.ramp = 1.6f;
+	Rig r = on_field(0, &f, 22.0f, 3);
+	r.in.throttle = 0.5f;
+	const float weight = r.def.mass * F3DS_GRAVITY;
+	float air = 0.0f, top = 0.0f, hit = 0.0f, load = 0.0f, takeoffPitch = 0.0f, landingPitch = 0.0f;
+	float vy0 = 0.0f, t0 = 0.0f, vy1 = 0.0f, t1 = 0.0f;
+	bool flew = false;
+	for (int i = 0; i < 360; ++i) {
+		run_on(&r, &f, DT);
+		const F3DSVehicleState *c = &r.car;
+		if (c->airborne) {
+			if (!flew) {
+				takeoffPitch = c->pitch;
+				vy0 = c->vy;
+				t0 = i * DT;
+				flew = true;
+			}
+			if (c->airTime > air) {
+				air = c->airTime;
+				landingPitch = c->pitch;
+				vy1 = c->vy;
+				t1 = i * DT;
+			}
+		}
+		top = fmaxf(top, c->pos.y);
+		if (flew) {
+			hit = fmaxf(hit, c->impact);
+			load = fmaxf(load, c->wheelLoad[0] + c->wheelLoad[1] + c->wheelLoad[2] + c->wheelLoad[3]);
+		}
+	}
+	printf("  jump: %.2f s in the air, apex %.2f m, landing %.1f m/s, %.1f g on the wheels, "
+		"pitch %.2f -> %.2f\n", air, top, hit, load / weight, takeoffPitch, landingPitch);
+	CHECK(flew && air > 0.35f && air < 2.0f);
+	CHECK(top > 1.6f && top < 4.0f);
+	/* Free flight: only gravity (and a little drag) acts. */
+	const float g = (vy0 - vy1) / (t1 - t0);
+	CHECKF(g > 8.8f && g < 10.4f, "gravity %f", g);
+	/* The nose drops after the lip, then the suspension takes the landing. */
+	CHECK(landingPitch < takeoffPitch - 0.03f);
+	CHECK(hit > 2.0f && load > weight * 1.6f);
+	CHECK(!r.car.airborne && quat_basis(r.car.orient).y.y > 0.95f && r.car.pos.y < 0.1f);
+
+	/* Spinning the wheels in the air raises the nose, braking them lowers it. */
+	Rig up = rig(0), down = rig(0);
+	physics_set_speed(&up.def, &up.car, 20.0f);
+	up.car.pos.y = 30.0f;
+	up.car.gear = 2;
+	down = up;
+	up.in.throttle = 1.0f;
+	down.in.brake = 1.0f;
+	down.in.absEnabled = 0;
+	run(&up, 1.0f);
+	run(&down, 1.0f);
+	CHECKF(up.car.airborne && down.car.airborne && up.car.pitch > down.car.pitch + 0.02f,
+		"%f %f", up.car.pitch, down.car.pitch);
+	/* A drop falls like any object. */
+	Rig drop = rig(0);
+	drop.car.pos.y = 10.0f;
+	run(&drop, 1.0f);
+	CHECKF(fabsf(drop.car.pos.y - (10.0f - 0.5f * F3DS_GRAVITY)) < 0.25f, "y %f", drop.car.pos.y);
+	run(&drop, 3.0f);
+	CHECK(!drop.car.airborne && finite_state(&drop.car) && fabsf(drop.car.pos.y) < 0.1f);
+
+	/* Rolled over: the car comes to rest, then is set back on its wheels. */
+	Rig roll = rig(0);
+	roll.car.pos.y = 1.5f;
+	roll.car.orient = quat_roll(2.9f);
+	run(&roll, 1.0f);
+	CHECKF(quat_basis(roll.car.orient).y.y < 0.0f && roll.car.pos.y > -0.2f, "not on roof");
+	run(&roll, 4.0f);
+	CHECK(quat_basis(roll.car.orient).y.y > 0.98f && roll.car.wheelContact[0]);
+}
+
+static void slopes_and_water(void)
+{
+	Field hill = field(F3DS_SURFACE_ASPHALT);
+	hill.slope = 0.15f;
+	Rig held = on_field(0, &hill, 0.0f, 1), loose = on_field(0, &hill, 0.0f, 1);
+	held.def.manualTransmission = loose.def.manualTransmission = 1;
+	held.in.handbrake = 1;
+	run_on(&held, &hill, 6.0f);
+	run_on(&loose, &hill, 6.0f);
+	CHECKF(fabsf(held.car.pos.z) < 0.05f, "parked car moved %f", held.car.pos.z);
+	CHECKF(loose.car.pos.z < -5.0f, "free car only rolled %f", loose.car.pos.z);
+	CHECK(held.car.pitch > 0.1f);
+
+	Field lake = field(F3DS_SURFACE_WATER);
+	lake.water = 1.0f;
+	Rig wet = on_field(0, &lake, 20.0f, 3), dry = on_field(0, &hill, 20.0f, 3);
+	run_on(&wet, &lake, 2.0f);
+	run_on(&dry, &hill, 2.0f);
+	CHECK(wet.car.speed < 4.0f && wet.car.submerged > 1.0f && dry.car.submerged == 0.0f);
 }
 
 static void abuse(void)
@@ -541,8 +779,8 @@ static void abuse(void)
 	/* Bad time steps are ignored. */
 	Rig r = rig(0);
 	const F3DSVehicleState before = r.car;
-	physics_vehicle_step(&r.def, &r.car, &r.in, NULL, NULL, NAN);
-	physics_vehicle_step(&r.def, &r.car, &r.in, NULL, NULL, -1.0f);
+	physics_step(&r.def, &r.car, &r.in, NULL, NAN);
+	physics_step(&r.def, &r.car, &r.in, NULL, -1.0f);
 	CHECK(memcmp(&before, &r.car, sizeof(before)) == 0);
 }
 
@@ -555,6 +793,9 @@ void test_physics(void)
 	braking_and_surfaces();
 	gearbox();
 	slides();
+	loose_ground();
+	jumps();
+	slopes_and_water();
 	tuning();
 	abuse();
 }

@@ -63,31 +63,62 @@ typedef struct {
 	float displacementLitres;
 } F3DSVehicleDef;
 
-/* Runtime state. */
+/* Wheel order everywhere: front left, front right, rear left, rear right. */
+#define F3DS_WHEELS 4
+
+/* Runtime state. The rigid body is described by pos (ground-level point under
+ * the middle of the wheelbase), the velocity of the centre of gravity, the
+ * orientation and the angular velocity; the remaining fields derive from it. */
 typedef struct {
 	int visualModelId;
 	FVec3 pos;
-	float yaw;
-	float vx, vz, vy;
-	bool airborne;
-	float yawRate;
+	FQuat orient;
+	FVec3 omega;               /* rad/s, body frame (x left, y up, z forward) */
+	float yaw;                 /* heading, derived */
+	float vx, vz, vy;          /* centre of gravity velocity, world */
+	bool airborne;             /* no wheel touches the ground */
+	float airTime;             /* s spent in the air */
+	float yawRate;             /* rad/s about the world vertical */
 	float steerAngle;          /* road wheel angle, rad, positive = left */
 	int gear;                  /* 0 = reverse, 1..N forward */
 	float rpm, engineLoad, throttle;
 	float shiftTimer;
 	float speed, lateralSpeed; /* body frame, m/s (lateral positive = left) */
 	float boost;               /* current turbo pressure, bar */
-	float pitch, pitchRate;    /* sprung mass, rad; positive pitch = nose up */
-	float roll, rollRate;      /* rad; positive roll = leaning to the right */
+	float pitch, roll;         /* rad; positive pitch = nose up, roll = right */
 	float accelLong, accelLat; /* m/s^2, body frame */
-	float wheelLoad[4];        /* N: FL, FR, RL, RR */
+	float wheelLoad[4];        /* N */
+	float wheelOmega[4];       /* rad/s, positive rolls forwards */
+	float wheelRot[4];         /* visual wheel rotation, rad */
+	float compression[4];      /* m from the static ride position */
+	float slipLat[4];          /* lagged tan(slip angle) */
+	float slipAmount[4];       /* 0..1 how hard each tire slides or spins */
+	uint8_t wheelSurface[4];   /* F3DSSurface */
+	bool wheelContact[4];
+	FVec3 contact[4];          /* ground point under each touching wheel */
 	float slip[2];             /* 0..1 sliding amount per axle */
 	float wheelSpin;           /* 0..1 driven wheels spinning */
-	float wheelAngle;          /* visual wheel rotation, rad */
+	float wheelAngle;          /* mean front wheel rotation, rad */
+	float tcsCut;              /* torque removed by traction control, 0..1 */
 	float impact;              /* strength of the last collision, m/s */
+	float flipTimer;           /* s spent on the side or roof, nearly still */
+	float submerged;           /* s spent too deep in water */
 	bool absActive, tcsActive, wheelsLocked, revLimited;
 	F3DSSurface surface;
 } F3DSVehicleState;
+
+/* How a surface behaves under a tire, besides its grip. */
+typedef struct {
+	float peakScale;  /* slip needed to reach peak force, relative to asphalt */
+	float slide;      /* force kept when sliding far past the peak */
+	float rolling;    /* rolling resistance coefficient */
+	float plough;     /* extra drag of loose material pushed by a sliding tire */
+	float roughness;  /* bump amplitude, m */
+	float patchiness; /* random grip variation, fraction */
+	float relax;      /* distance for lateral force to build up, m */
+} F3DSSurfaceInfo;
+
+const F3DSSurfaceInfo *surface_info(F3DSSurface surface);
 
 /* Reset the runtime state at a pose, engine idling in first gear. */
 void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos, float yaw);
@@ -100,7 +131,6 @@ float vehicle_engine_torque(const F3DSVehicleDef *d, float rpm);
 float vehicle_peak_power_kw(const F3DSVehicleDef *d);
 
 float tire_surface_grip(F3DSTireType tire, F3DSSurface surface);
-float surface_rolling(F3DSSurface surface);
 const char *surface_name(F3DSSurface surface);
 float tire_peak_slip(F3DSTireType tire);
 const char *tire_name(F3DSTireType tire);

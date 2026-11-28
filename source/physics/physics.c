@@ -1,113 +1,176 @@
-/* Two-axle vehicle model with four wheel loads.
+/* Rigid-body vehicle model.
  *
- * Longitudinal and lateral load transfer come from sprung-mass pitch and roll
- * (spring and damper per axle). Each axle has a tire capacity that depends on
- * tire type, surface, speed and wheel loads; drive, brake and cornering forces
- * share that capacity (friction ellipse). Differential locking decides how much
- * of an axle's capacity the drive can use. Below walking pace the model blends
- * into a kinematic bicycle so it stays stable at rest. */
+ * The chassis is a body with six degrees of freedom resting on four
+ * independent spring/damper struts with anti-roll bars. Every tire combines
+ * longitudinal and lateral slip on the surface it stands on: loose ground needs
+ * much more slip, pushes material when sliding and is bumpy and uneven. Wheels
+ * have their own rotation, driven through differentials by an engine and
+ * gearbox. Nothing special happens for jumps: with no wheel on the ground only
+ * gravity, air drag and the reaction of the spinning wheels act, and the car
+ * lands on its springs, its floor or its roof. */
 #include "physics.h"
+#include "catalog.h"
+#include "noise.h"
+#include <string.h>
 
 #define SUBSTEP_MAX (1.0f / 240.0f)
-#define REFERENCE_RIDE 0.14f
+#define OMEGA_MAX 30.0f          /* rad/s, chassis */
+#define WHEEL_OMEGA_MAX 4000.0f
+#define SPEED_MAX 1000.0f
+#define BODY_POINTS 10
+#define ROUGH_SEED 0x726f7567u
+#define PATCH_SEED 0x70617463u
 
 typedef struct {
-	float capacity;   /* N, whole axle */
-	float weakWheel;  /* N, capacity of the less loaded wheel */
-	float peakSlip;   /* rad */
-} Axle;
+	float x, z, h, gx, gz;    /* plane through the ground under a wheel */
+	float water, patch;
+	F3DSSurface surface;
+} Plane;
 
-/* Largest suspension compression caused by body roll and pitch, metres. */
-static float spring_travel(const F3DSVehicleDef *d, const F3DSVehicleState *s)
+typedef struct {
+	float lift[2];            /* body raised above the stock ride height */
+	FVec3 com, inertia;
+	float restLoad[2];        /* per wheel, per axle */
+	float spring[2], dampC[2], dampR[2], stop[2], travel[2], droop[2];
+	float wheelI;             /* kg m^2, one wheel */
+	FVec3 body[BODY_POINTS];  /* bodywork points that can touch the ground */
+} Model;
+
+typedef struct {
+	bool contact;
+	float load, compression, mu;
+	FVec3 point, n, fw, lw;
+	float vx, vy;             /* contact patch velocity along fw and lw */
+} Wheel;
+
+typedef struct { FVec3 force, torque; } Accum;
+
+static float ground_height(const F3DSGround *g, float x, float z)
 {
-	return fabsf(s->roll) * d->trackWidth * 0.5f + fabsf(s->pitch) * d->wheelBase * 0.5f;
+	return g ? g->height(g->ctx, x, z) : 0.0f;
 }
 
-/* Unconditionally stable implicit update of I a'' = M - K a - C a'. */
-static void sprung_axis(float *angle, float *rate, float moment, float stiffness,
-	float damping, float inertia, float dt)
+static float stock_lift(const F3DSVehicleDef *d, const F3DSVehicleState *s, int axle)
 {
-	*rate = (*rate + dt * (moment - stiffness * *angle) / inertia) /
-		(1.0f + dt * damping / inertia + dt * dt * stiffness / inertia);
-	*angle += dt * *rate;
+	F3DSVehicleDef stock;
+	catalog_def(s->visualModelId, &stock);
+	return clampf(d->rideHeight[axle] - stock.rideHeight[axle], -0.12f, 1.5f);
 }
 
-static void update_loads(const F3DSVehicleDef *d, F3DSVehicleState *s, float dt)
+static FVec3 centre_of(const F3DSVehicleDef *d, float lift)
 {
-	const float L = d->wheelBase, W = d->trackWidth;
-	const float h = d->cgHeight +
-		0.5f * (d->rideHeight[0] + d->rideHeight[1]) - REFERENCE_RIDE;
+	return fvec3(0.0f, fmaxf(d->cgHeight + lift, 0.2f), d->wheelBase * (d->weightFront - 0.5f));
+}
 
-	/* Pitch: positive = nose up (load moves to the rear). */
-	const float kf = 2.0f * d->springRate[F3DS_FRONT], kr = 2.0f * d->springRate[F3DS_REAR];
-	const float kPitch = (kf + kr) * L * L * 0.25f;
-	float cPitch = 0.0f;
+FVec3 physics_centre(const F3DSVehicleDef *d, const F3DSVehicleState *s)
+{
+	return centre_of(d, 0.5f * (stock_lift(d, s, 0) + stock_lift(d, s, 1)));
+}
+
+FVec3 physics_inertia(const F3DSVehicleDef *d)
+{
+	const float wb2 = d->wheelBase * d->wheelBase, tw2 = d->trackWidth * d->trackWidth;
+	return fvec3(d->mass * (wb2 + 1.0f) / 6.0f, d->mass * (wb2 + tw2) / 6.0f,
+		d->mass * (tw2 + 1.0f) / 6.0f);
+}
+
+/* Wheel contact point of the static ride pose, body frame. */
+static FVec3 wheel_rest(const F3DSVehicleDef *d, int i)
+{
+	return fvec3((i & 1 ? -0.5f : 0.5f) * d->trackWidth, 0.0f,
+		(i < 2 ? 0.5f : -0.5f) * d->wheelBase);
+}
+
+static void model_init(Model *m, const F3DSVehicleDef *d, const F3DSVehicleState *s, float dt)
+{
+	for (int a = 0; a < 2; ++a)
+		m->lift[a] = stock_lift(d, s, a);
+	m->com = centre_of(d, 0.5f * (m->lift[0] + m->lift[1]));
+	m->inertia = physics_inertia(d);
+	const float corner = d->mass * 0.25f;
 	for (int a = 0; a < 2; ++a) {
-		const bool compressing = a == F3DS_FRONT ? s->pitchRate < 0.0f : s->pitchRate > 0.0f;
-		const float c = compressing ? d->damperCompression[a] : d->damperRebound[a];
-		cPitch += 2.0f * c * L * L * 0.25f;
+		const float share = a == F3DS_FRONT ? d->weightFront : 1.0f - d->weightFront;
+		m->restLoad[a] = d->mass * F3DS_GRAVITY * share * 0.5f;
+		/* Limits that keep any workshop setup numerically stable. */
+		const float kMax = 0.12f * corner / (dt * dt), cMax = 0.25f * corner / dt;
+		m->spring[a] = fminf(d->springRate[a], kMax);
+		m->dampC[a] = fminf(d->damperCompression[a], cMax);
+		m->dampR[a] = fminf(d->damperRebound[a], cMax);
+		m->stop[a] = fminf(fmaxf(6.0f * m->spring[a], 60.0f * d->mass), kMax);
+		m->travel[a] = clampf(d->rideHeight[a] * 0.8f + 0.02f, 0.05f, 1.0f);
+		m->droop[a] = clampf(d->rideHeight[a] * 0.8f + 0.06f, 0.09f, 0.40f);
 	}
-	sprung_axis(&s->pitch, &s->pitchRate, d->mass * s->accelLong * h, kPitch, cPitch,
-		d->mass * L * L / 6.0f, dt);
+	const float r = d->wheelRadius / 0.32f;
+	m->wheelI = fmaxf(0.9f * r * r, 0.05f);
 
-	/* Roll: positive = leaning right (left turn, positive lateral accel). */
-	float kRoll[2], cRoll[2];
-	for (int a = 0; a < 2; ++a) {
-		kRoll[a] = d->springRate[a] * W * W * 0.5f;
-		/* The right side compresses when roll rate is positive. */
-		cRoll[a] = 0.5f * (d->damperCompression[a] + d->damperRebound[a]) * W * W * 0.5f;
-	}
-	sprung_axis(&s->roll, &s->rollRate, d->mass * s->accelLat * h, kRoll[0] + kRoll[1],
-		cRoll[0] + cRoll[1], d->mass * W * W / 5.0f, dt);
-
-	const float weight = d->mass * F3DS_GRAVITY;
-	/* An axle can at most carry the whole car. */
-	const float longShift = clampf((kPitch * s->pitch + cPitch * s->pitchRate) / L, /* + = rearwards */
-		-weight * (1.0f - d->weightFront), weight * d->weightFront);
-	float axleLoad[2] = {
-		weight * d->weightFront - longShift,
-		weight * (1.0f - d->weightFront) + longShift,
+	const F3DSCarVisual *v = catalog_visual(s->visualModelId);
+	const float lf = m->lift[0], lr = m->lift[1], mid = 0.5f * (lf + lr);
+	const float w = v->halfWidth * 0.88f, rw = v->halfWidth * 0.68f, l = v->halfLength * 0.94f;
+	const FVec3 points[BODY_POINTS] = {
+		{ w, v->floorY + lf, l * 0.86f }, { -w, v->floorY + lf, l * 0.86f },
+		{ w, v->floorY + lr, -l * 0.86f }, { -w, v->floorY + lr, -l * 0.86f },
+		{ 0.0f, v->floorY + lf + 0.2f, l }, { 0.0f, v->floorY + lr + 0.2f, -l },
+		{ rw, v->roofY + mid, v->roofFront }, { -rw, v->roofY + mid, v->roofFront },
+		{ rw, v->roofY + mid, v->roofRear }, { -rw, v->roofY + mid, v->roofRear },
 	};
-	for (int a = 0; a < 2; ++a) {
-		axleLoad[a] = fmaxf(axleLoad[a], 0.0f);
-		float latShift = (kRoll[a] * s->roll + cRoll[a] * s->rollRate) / W; /* + = to the right */
-		latShift = clampf(latShift, -axleLoad[a] * 0.5f, axleLoad[a] * 0.5f);
-		s->wheelLoad[a * 2 + 0] = axleLoad[a] * 0.5f - latShift; /* left */
-		s->wheelLoad[a * 2 + 1] = axleLoad[a] * 0.5f + latShift; /* right */
-	}
+	memcpy(m->body, points, sizeof(points));
 }
 
-static Axle axle_state(const F3DSVehicleDef *d, const F3DSVehicleState *s, int a,
-	F3DSSurface surface, float speed)
+static void sample_plane(Plane *p, const F3DSGround *g, float x, float z)
 {
-	const float share = a == F3DS_FRONT ? d->weightFront : 1.0f - d->weightFront;
-	const float nominal = d->mass * F3DS_GRAVITY * share * 0.5f;
-	float mu = tire_surface_grip(d->tireType, surface) * fmaxf(d->tireGrip, 0.05f);
-	/* Slightly wider rear tires: the balance at the limit is mild understeer. */
-	if (a == F3DS_REAR)
-		mu *= 1.08f;
-	/* Grip falls gently with speed. */
-	mu *= 1.0f - clampf((fabsf(speed) - 15.0f) * 0.0022f, 0.0f, 0.16f);
-	/* Bottoming out on the bump stops costs grip. */
-	const float over = spring_travel(d, s) - d->rideHeight[a] * 0.75f;
-	if (over > 0.0f)
-		mu *= clampf(1.0f - over * 4.0f, 0.65f, 1.0f);
-
-	float wheel[2];
-	for (int w = 0; w < 2; ++w) {
-		const float load = s->wheelLoad[a * 2 + w];
-		/* Load sensitivity: a heavily loaded tire is less efficient. */
-		const float eff = clampf(1.0f - 0.12f * (load / nominal - 1.0f), 0.6f, 1.15f);
-		wheel[w] = mu * eff * load;
+	p->x = x;
+	p->z = z;
+	if (!g) {
+		p->h = p->gx = p->gz = 0.0f;
+		p->water = -1000.0f;
+		p->patch = 0.0f;
+		p->surface = F3DS_SURFACE_ASPHALT;
+		return;
 	}
-	Axle out = { wheel[0] + wheel[1], fminf(wheel[0], wheel[1]), tire_peak_slip(d->tireType) };
-	return out;
+	const float e = 0.25f;
+	p->h = g->height(g->ctx, x, z);
+	/* Steps (kerbs, ramp sides) must not become near vertical slopes. */
+	p->gx = clampf((g->height(g->ctx, x + e, z) - p->h) / e, -0.8f, 0.8f);
+	p->gz = clampf((g->height(g->ctx, x, z + e) - p->h) / e, -0.8f, 0.8f);
+	p->surface = g->surface(g->ctx, x, z);
+	if ((unsigned)p->surface >= F3DS_SURFACE_COUNT)
+		p->surface = F3DS_SURFACE_ASPHALT;
+	p->water = g->water ? g->water(g->ctx, x, z) : -1000.0f;
+	const float patch = surface_info(p->surface)->patchiness;
+	p->patch = patch > 0.0f ? patch * clampf(noise2(PATCH_SEED, x * 0.21f, z * 0.21f) * 1.6f, -0.5f, 1.0f) : 0.0f;
 }
 
-/* Normalised lateral force: 1 at the peak slip angle, ~0.85 when sliding. */
-static float lateral_curve(float slip, float peak)
+static float plane_height(const Plane *p, float x, float z)
 {
-	return sinf(1.35f * atanf(2.33f * slip / peak));
+	return p->h + p->gx * (x - p->x) + p->gz * (z - p->z);
+}
+
+static FVec3 plane_normal(const Plane *p)
+{
+	return fvec3_normalize(fvec3(-p->gx, 1.0f, -p->gz));
+}
+
+static void push(Accum *a, FVec3 centre, FVec3 point, FVec3 force)
+{
+	a->force = fvec3_add(a->force, force);
+	a->torque = fvec3_add(a->torque, fvec3_cross(fvec3_sub(point, centre), force));
+}
+
+/* The rear tires answer a little sooner than the front ones, which keeps the
+ * car stable without any artificial correction. */
+static float axle_peak(int axle)
+{
+	return axle == F3DS_FRONT ? 1.08f : 0.90f;
+}
+
+/* Normalised tire force: rises to 1 at the peak slip, then falls towards the
+ * sliding value of the surface. */
+static float tire_curve(float s, float slide)
+{
+	if (s < 1.0f)
+		return 1.5f * s - 0.5f * s * s * s;
+	const float over = (s - 1.0f) / 1.6f;
+	return slide + (1.0f - slide) / (1.0f + over * over);
 }
 
 static float gear_ratio(const F3DSVehicleDef *d, int gear)
@@ -168,7 +231,9 @@ static void transmission(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3D
 	const float rpm = wheel_rpm(d, u, s->gear);
 	const float upAt = d->idleRpm + (d->maxRpm - d->idleRpm) * (0.55f + 0.38f * in->throttle);
 	const float downAt = d->idleRpm + (d->maxRpm - d->idleRpm) * (0.14f + 0.22f * in->throttle);
-	if (s->gear < d->gearCount && rpm >= upAt && s->wheelSpin < 0.1f) {
+	/* Wheels spinning far past the ground speed must not hide a full engine. */
+	const bool screaming = s->rpm > d->maxRpm * 0.985f && rpm > upAt * 0.8f;
+	if (s->gear < d->gearCount && ((rpm >= upAt && s->wheelSpin < 0.3f) || screaming)) {
 		engage(d, s, s->gear + 1);
 	} else if (s->gear > 1 && rpm < downAt &&
 		   wheel_rpm(d, u, s->gear - 1) < upAt * 0.92f) {
@@ -176,27 +241,40 @@ static void transmission(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3D
 	}
 }
 
-/* Engine speed, turbo and the longitudinal force requested from the tires,
- * positive towards the front of the car. */
-static float powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float pedal, float u, float dt)
+typedef struct {
+	float torque;      /* Nm at the wheels, positive rolls forwards */
+	float drag;        /* Nm of engine braking at the wheels */
+	float inertia;     /* kg m^2 of the engine seen by the wheels */
+	float split;       /* share of the front axle */
+} Drive;
+
+/* Engine speed, turbo and the torque delivered to the wheels. */
+static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float pedal, float u, float dt)
 {
+	Drive out = { 0.0f, 0.0f, 0.0f, clampf(d->frontTorqueShare, 0.0f, 1.0f) };
 	const float dir = s->gear == 0 ? -1.0f : 1.0f;
-	const float connected = wheel_rpm(d, u, s->gear);
+	const float ratio = gear_ratio(d, s->gear);
+	const float axle = out.split * 0.5f * (s->wheelOmega[0] + s->wheelOmega[1]) +
+		(1.0f - out.split) * 0.5f * (s->wheelOmega[2] + s->wheelOmega[3]);
+	const float connected = fmaxf(axle * dir, 0.0f) * 60.0f / (2.0f * F3DS_PI) * ratio;
+	const float range = d->maxRpm - d->idleRpm;
 	const bool shifting = s->shiftTimer > 0.0f;
 	/* Clutch slip lets the engine rev above wheel speed when pulling away. */
-	const float launch = d->idleRpm + pedal * (d->maxRpm - d->idleRpm) * 0.38f;
-	float target = s->airborne ? d->idleRpm + pedal * (d->maxRpm - d->idleRpm)
-		: fmaxf(connected, launch);
+	const float launch = d->idleRpm + pedal * range * 0.38f;
+	const bool locked = !shifting && connected >= fmaxf(launch, d->idleRpm * 1.02f);
+	float target = fmaxf(connected, launch);
 	if (shifting)
-		target = fmaxf(connected, d->idleRpm);
+		target = fmaxf(wheel_rpm(d, u, s->gear), d->idleRpm);
 	const float response = (target > s->rpm ? 9500.0f : 7500.0f) * (1.0f + d->pistonLevel * 0.08f);
 	s->rpm = approachf(s->rpm, clampf(target, d->idleRpm, d->maxRpm), response * dt);
-	s->revLimited = connected >= d->maxRpm || (s->airborne && s->rpm >= d->maxRpm - 1.0f);
+	/* Soft rev limiter over the last percent. */
+	const float limiter = clampf((d->maxRpm - connected) / fmaxf(0.012f * d->maxRpm, 1.0f), 0.0f, 1.0f);
+	s->revLimited = pedal > 0.05f && connected > d->maxRpm * 0.987f;
 
 	/* Turbo spool: pressure follows load and revs with a lag. */
 	float boostTarget = 0.0f;
 	if (d->turboInstalled) {
-		const float spool = smoothstepf((s->rpm - d->idleRpm) / fmaxf((d->maxRpm - d->idleRpm) * 0.35f, 1.0f));
+		const float spool = smoothstepf((s->rpm - d->idleRpm) / fmaxf(range * 0.35f, 1.0f));
 		boostTarget = d->turboBoostBar * spool * pedal;
 	}
 	const float lag = 0.22f + 0.12f * fmaxf(d->turboBoostBar, 0.0f) / (1.0f + d->intakeLevel * 0.25f);
@@ -206,306 +284,589 @@ static float powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 	s->throttle = pedal;
 	s->engineLoad = s->revLimited || shifting ? pedal * 0.2f : pedal;
 	if (shifting)
-		return 0.0f;
+		return out;
 
-	const float perNm = gear_ratio(d, s->gear) / d->wheelRadius;
-	float force = 0.0f;
-	if (pedal > 0.0f && !s->revLimited)
-		force = dir * vehicle_torque_boosted(d, s->rpm, s->boost) * perNm * d->drivetrainEff * pedal;
-	/* Engine braking; strong when a downshift pushes past the rev limit. */
-	if (fabsf(u) > 0.5f) {
+	if (pedal > 0.0f)
+		out.torque = dir * vehicle_torque_boosted(d, s->rpm, s->boost) * ratio *
+			d->drivetrainEff * pedal * limiter;
+	if (locked) {
+		out.inertia = (0.08f + 0.035f * d->displacementLitres) * ratio * ratio;
+		/* Engine braking; strong when a downshift pushes past the rev limit. */
 		float drag = (1.0f - pedal) * 0.09f * d->torqueBase *
-			clampf((connected - d->idleRpm) / fmaxf(d->maxRpm - d->idleRpm, 1.0f), 0.0f, 1.0f);
+			clampf((connected - d->idleRpm) / fmaxf(range, 1.0f), 0.0f, 1.0f);
 		if (connected > d->maxRpm * 1.02f)
 			drag += d->torqueBase * 0.45f;
-		force -= (u > 0.0f ? 1.0f : -1.0f) * drag * perNm;
+		out.drag = drag * ratio;
 	}
-	return force;
+	return out;
 }
 
-static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputState *in,
-	const F3DSSurface surface[2], float dt)
+/* Struts: where each wheel meets the ground and how hard it presses. */
+static void suspension(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
+	const F3DSBasis *b, FVec3 com, FVec3 vel, FVec3 spin, const Plane plane[4], Wheel wheel[4])
 {
-	const FVec3 f = yaw_forward(s->yaw), l = yaw_left(s->yaw);
-	float u = s->vx * f.x + s->vz * f.z;
-	float w = s->vx * l.x + s->vz * l.z;
-	float r = s->yawRate;
+	const float speed = fvec3_len(vel);
+	float rate[4];
+	for (int i = 0; i < 4; ++i) {
+		Wheel *w = &wheel[i];
+		const int a = i / 2;
+		memset(w, 0, sizeof(*w));
+		w->compression = -m->droop[a];
+		rate[i] = 0.0f;
+		const FVec3 q = fvec3_add(com, basis_to_world(b, fvec3_sub(wheel_rest(d, i), m->com)));
+		const Plane *p = &plane[i];
+		w->n = plane_normal(p);
+		const float cosUp = fvec3_dot(w->n, b->y);
+		if (cosUp < 0.35f)
+			continue; /* the wheel points away from the ground */
+		const FVec3 on = fvec3(q.x, plane_height(p, q.x, q.z), q.z);
+		float delta = fvec3_dot(w->n, fvec3_sub(on, q)) / cosUp;
+		const float rough = surface_info(p->surface)->roughness;
+		if (rough > 0.0f)
+			delta += rough * clampf(speed * 0.25f, 0.0f, 1.0f) *
+				(noise2(ROUGH_SEED, q.x * 0.42f, q.z * 0.42f) +
+				 0.5f * noise2(ROUGH_SEED + 1u, q.x * 1.3f, q.z * 1.3f));
+		if (delta < -m->droop[a])
+			continue;
+		delta = fminf(delta, m->travel[a] + 0.30f);
+		w->contact = true;
+		w->compression = delta;
+		w->point = fvec3_add(q, fvec3_scale(b->y, delta));
+		const FVec3 v = fvec3_add(vel, fvec3_cross(spin, fvec3_sub(w->point, com)));
+		rate[i] = clampf(-fvec3_dot(v, w->n) / cosUp, -30.0f, 30.0f);
+	}
+	for (int i = 0; i < 4; ++i) {
+		Wheel *w = &wheel[i];
+		const int a = i / 2;
+		s->compression[i] = fminf(w->compression, m->travel[a] + 0.05f);
+		if (!w->contact)
+			continue;
+		float force = m->restLoad[a] + m->spring[a] * w->compression;
+		if (w->compression > m->travel[a])
+			force += m->stop[a] * (w->compression - m->travel[a]);
+		force += rate[i] * (rate[i] > 0.0f ? m->dampC[a] : m->dampR[a]);
+		/* Anti-roll bar between the two wheels of the axle; the stiffer front
+		 * one gives the usual safe understeer through load transfer. */
+		const float other = wheel[i ^ 1].compression;
+		force += (a == F3DS_FRONT ? 0.55f : 0.20f) * m->spring[a] *
+			clampf(w->compression - other, -0.25f, 0.25f);
+		w->load = clampf(force, 0.0f, d->mass * F3DS_GRAVITY * 6.0f);
+		w->contact = w->load > 0.0f;
+	}
+}
 
-	/* Progressive steering. Full stick asks for slightly more than the angle
-	 * the front tires can use at this speed; extra lock is available towards
-	 * the direction of travel so that slides can be counter-steered. Input is
-	 * positive to the right; the road wheel angle is positive to the left. */
-	const float grip = tire_surface_grip(d->tireType, surface[0]) * fmaxf(d->tireGrip, 0.05f);
-	const float usable = atanf(d->wheelBase * grip * F3DS_GRAVITY / fmaxf(u * u, 1.0f)) +
-		1.15f * tire_peak_slip(d->tireType);
-	const float drift = fabsf(u) > 3.0f ? atan2f(w, fabsf(u)) : 0.0f;
+/* Lock the two sides (or axles) of a differential together, within the torque
+ * the clutches can transmit. */
+static void couple(float *a, float *b, float ia, float ib, float lock, float torque, float dt)
+{
+	if (lock <= 0.0f)
+		return;
+	float impulse = (*a - *b) / (1.0f / ia + 1.0f / ib);
+	if (lock < 0.999f) {
+		const float cap = lock * (fabsf(torque) + 150.0f * lock) * dt;
+		impulse = clampf(impulse, -cap, cap);
+	}
+	*a -= impulse / ia;
+	*b += impulse / ib;
+}
+
+static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
+	const F3DSInputState *in, const Plane plane[4], Wheel wheel[4], const Drive *drive,
+	float brakePedal, float drivePedal, Accum *acc, FVec3 com, float reaction[4], float dt)
+{
+	const float radius = d->wheelRadius;
+	const float peak = tire_peak_slip(d->tireType);
+	const float travelSpeed = sqrtf(s->vx * s->vx + s->vy * s->vy + s->vz * s->vz);
+	const float dir = s->gear == 0 ? -1.0f : 1.0f;
+	float share[4], torque[4], limit[4], inertia[4];
+
+	for (int i = 0; i < 4; ++i) {
+		Wheel *w = &wheel[i];
+		const int a = i / 2;
+		share[i] = 0.5f * (a == F3DS_FRONT ? drive->split : 1.0f - drive->split);
+		inertia[i] = m->wheelI + drive->inertia * share[i];
+		torque[i] = drive->torque * share[i];
+		limit[i] = 120.0f;
+		if (!w->contact)
+			continue;
+		float mu = tire_surface_grip(d->tireType, plane[i].surface) * fmaxf(d->tireGrip, 0.05f);
+		/* Slightly wider rear tires: mild understeer at the limit. */
+		if (a == F3DS_REAR)
+			mu *= 1.08f;
+		mu *= 1.0f - clampf((travelSpeed - 15.0f) * 0.0022f, 0.0f, 0.16f);
+		/* Load sensitivity: a heavily loaded tire is less efficient. */
+		mu *= clampf(1.0f - 0.15f * (w->load / fmaxf(m->restLoad[a], 1.0f) - 1.0f), 0.6f, 1.15f);
+		mu *= 1.0f - plane[i].patch;
+		w->mu = mu;
+		const float side = clampf(fabsf(s->slipLat[i]) /
+			(peak * surface_info(plane[i].surface)->peakScale * axle_peak(a)), 0.0f, 1.0f);
+		limit[i] = fmaxf(radius * mu * w->load * 0.93f * sqrtf(1.0f - 0.75f * side * side), 120.0f);
+	}
+
+	/* Traction control: an open differential gives both sides the torque the
+	 * weaker one can take, a locked one lets each take its own. */
+	if (in->tcsEnabled && drivePedal > 0.0f) {
+		for (int i = 0; i < 4; ++i) {
+			const int a = i / 2;
+			const float lock = a == F3DS_FRONT ? d->diffFrontLock : d->diffRearLock;
+			if (!wheel[0].contact && !wheel[1].contact && !wheel[2].contact && !wheel[3].contact)
+				break; /* in flight the wheels are free to change speed */
+			float cap = lerpf(fminf(limit[i], limit[i ^ 1]), limit[i], lock);
+			const Wheel *w = &wheel[i];
+			if (w->contact) {
+				const float kp = 0.9f * peak * surface_info(plane[i].surface)->peakScale;
+				const float slip = (s->wheelOmega[i] * radius - w->vx) * dir /
+					fmaxf(fabsf(w->vx), 1.5f);
+				if (slip > 1.15f * kp)
+					cap *= 0.35f;
+			}
+			if (fabsf(torque[i]) > cap) {
+				torque[i] = copysignf(cap, torque[i]);
+				s->tcsActive = true;
+			}
+		}
+	}
+
+	for (int i = 0; i < 4; ++i) {
+		Wheel *w = &wheel[i];
+		const int a = i / 2;
+		const float before = s->wheelOmega[i];
+		float omega = before;
+		float fx = 0.0f, fy = 0.0f, stiffness = 0.0f, den = 1.5f, kp = peak, lateral = 0.0f;
+		const F3DSSurfaceInfo *info = surface_info(plane[i].surface);
+		if (w->contact) {
+			den = fmaxf(fabsf(w->vx), 1.5f);
+			kp = 0.9f * peak * info->peakScale;
+			const float sp = peak * info->peakScale * axle_peak(a);
+			const float kappa = (omega * radius - w->vx) / den;
+			const float target = clampf(-w->vy / den, -4.0f, 4.0f);
+			/* Lateral force builds up over a rolling distance. */
+			const float follow = clampf(dt * fabsf(w->vx) / info->relax +
+				clampf(1.0f - fabsf(w->vx) * 0.25f, 0.0f, 1.0f), 0.0f, 1.0f);
+			s->slipLat[i] += (target - s->slipLat[i]) * follow;
+			const float x = kappa / kp, y = s->slipLat[i] / sp;
+			const float slip = sqrtf(x * x + y * y);
+			const float full = w->mu * w->load;
+			const float secant = slip > 1e-3f ? tire_curve(slip, info->slide) / slip : 1.5f;
+			fx = full * secant * x;
+			fy = full * secant * y;
+			stiffness = full * secant / kp;
+			lateral = slip;
+		} else {
+			s->slipLat[i] = 0.0f;
+		}
+		const float denom = inertia[i] + dt * radius * radius * stiffness / den;
+
+		/* Engine and tire torque, integrated implicitly: stiff but stable. */
+		omega += dt * (torque[i] - radius * fx) / denom;
+
+		/* Brakes and engine braking slow the wheel and can only stop it. */
+		float brake = 0.5f * radius * brakePedal * d->brakeForce *
+			(a == F3DS_FRONT ? d->brakeBiasFront : 1.0f - d->brakeBiasFront);
+		const bool hand = a == F3DS_REAR && in->handbrake;
+		if (brake > 0.0f && in->absEnabled && w->contact && fabsf(w->vx) > 2.0f) {
+			const float side = clampf(fabsf(s->slipLat[i]) / (peak * info->peakScale), 0.0f, 1.0f);
+			const float most = radius * w->mu * w->load * sqrtf(1.0f - 0.6f * side * side);
+			if (brake > most) {
+				brake = most;
+				s->absActive = true;
+			}
+			const float kappa = (s->wheelOmega[i] * radius - w->vx) / den;
+			if (kappa * (w->vx > 0.0f ? 1.0f : -1.0f) < -1.15f * kp) {
+				brake *= 0.2f;
+				s->absActive = true;
+			}
+		}
+		if (hand)
+			brake = fmaxf(brake, 0.5f * radius * d->handbrakeForce);
+		brake += drive->drag * share[i];
+		if (!w->contact)
+			brake += 1.5f;
+		const float slow = dt * brake / denom;
+		omega = fabsf(omega) <= slow ? 0.0f : omega - copysignf(slow, omega);
+		s->wheelOmega[i] = clampf(omega, -WHEEL_OMEGA_MAX, WHEEL_OMEGA_MAX);
+		reaction[i] = s->wheelOmega[i] - before;
+
+		if (!w->contact) {
+			s->slipAmount[i] = 0.0f;
+			continue;
+		}
+		/* The force on the chassis matches the new wheel speed. */
+		fx += stiffness * radius / den * (s->wheelOmega[i] - before);
+		const float full = w->mu * w->load;
+		fx = clampf(fx, -full, full);
+		/* A tire can at most cancel its own sliding speed within a step. */
+		const float hold = 0.125f * d->mass / dt;
+		const float slipX = fmaxf(fabsf(before * radius - w->vx), fabsf(s->wheelOmega[i] * radius - w->vx));
+		fx = clampf(fx, -hold * slipX, hold * slipX);
+		fy = clampf(fy, -hold * fabsf(w->vy), hold * fabsf(w->vy));
+
+		/* Rolling resistance, and loose material pushed by a sliding tire. */
+		float rx = -(info->rolling * w->load + 0.15f * d->rollResist * fabsf(w->vx)) *
+			clampf(w->vx * 2.0f, -1.0f, 1.0f);
+		float ry = 0.0f;
+		if (info->plough > 0.0f) {
+			const float sx = w->vx - s->wheelOmega[i] * radius, sy = w->vy;
+			const float v = sqrtf(sx * sx + sy * sy);
+			if (v > 0.05f) {
+				const float f = fminf(info->plough * w->load * clampf((v - 0.3f) / 3.0f, 0.0f, 1.0f),
+					hold * v);
+				rx -= f * sx / v;
+				ry -= f * sy / v;
+			}
+		}
+		push(acc, com, w->point, fvec3_scale(w->n, w->load));
+		push(acc, com, w->point, fvec3_add(fvec3_scale(w->fw, fx + rx), fvec3_scale(w->lw, fy + ry)));
+
+		const float moving = clampf((fabsf(w->vx) + fabsf(w->vy) +
+			fabsf(s->wheelOmega[i] * radius) - 1.0f) / 3.0f, 0.0f, 1.0f);
+		s->slipAmount[i] = clampf((lateral - 1.0f) * moving, 0.0f, 1.0f);
+		const bool braking = brakePedal > 0.0f || hand;
+		if (braking && fabsf(s->wheelOmega[i]) * radius < 0.2f && fabsf(w->vx) > 2.0f) {
+			s->wheelsLocked = true;
+			s->slipAmount[i] = fmaxf(s->slipAmount[i], 0.7f);
+		}
+		if (drivePedal > 0.0f && share[i] > 0.01f) {
+			const float spun = (s->wheelOmega[i] * radius - w->vx) * dir / den / kp;
+			if (spun > 1.3f && fabsf(s->wheelOmega[i] * radius) > 2.0f)
+				s->wheelSpin = fmaxf(s->wheelSpin, clampf(0.15f + (spun - 1.3f) * 0.5f, 0.0f, 1.0f));
+		}
+	}
+
+	/* Differentials. */
+	couple(&s->wheelOmega[0], &s->wheelOmega[1], inertia[0], inertia[1], d->diffFrontLock,
+		torque[0] + torque[1], dt);
+	couple(&s->wheelOmega[2], &s->wheelOmega[3], inertia[2], inertia[3], d->diffRearLock,
+		torque[2] + torque[3], dt);
+	if (drive->split > 0.001f && drive->split < 0.999f) {
+		float front = 0.5f * (s->wheelOmega[0] + s->wheelOmega[1]);
+		float rear = 0.5f * (s->wheelOmega[2] + s->wheelOmega[3]);
+		const float f0 = front, r0 = rear;
+		couple(&front, &rear, inertia[0] + inertia[1], inertia[2] + inertia[3], d->diffCenterLock,
+			drive->torque, dt);
+		for (int i = 0; i < 4; ++i)
+			s->wheelOmega[i] += i < 2 ? front - f0 : rear - r0;
+	}
+}
+
+/* Floor, bumpers and roof against the ground. */
+static void bodywork(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
+	const F3DSGround *g, const F3DSBasis *b, FVec3 com, FVec3 vel, FVec3 spin,
+	const Plane plane[4], Accum *acc, float dt)
+{
+	const float corner = d->mass * 0.25f;
+	const float k = fminf(450.0f * d->mass, 0.08f * corner / (dt * dt));
+	const float c = fminf(0.8f * sqrtf(k * corner), 0.25f * corner / dt);
+	for (int i = 0; i < BODY_POINTS; ++i) {
+		const FVec3 p = fvec3_add(com, basis_to_world(b, fvec3_sub(m->body[i], m->com)));
+		float h;
+		FVec3 n = fvec3(0.0f, 1.0f, 0.0f);
+		if (i < 4 && b->y.y > 0.8f) {
+			h = plane_height(&plane[i], p.x, p.z);
+			n = plane_normal(&plane[i]);
+		} else {
+			if (p.y > com.y + 0.2f && b->y.y > 0.6f)
+				continue; /* roof well clear of the ground */
+			h = ground_height(g, p.x, p.z);
+		}
+		const float depth = fminf((h - p.y) * n.y, 0.5f);
+		if (depth <= 0.0f)
+			continue;
+		const FVec3 v = fvec3_add(vel, fvec3_cross(spin, fvec3_sub(p, com)));
+		const float vn = fvec3_dot(v, n);
+		const float force = clampf(k * depth - c * vn, 0.0f, d->mass * F3DS_GRAVITY * 8.0f);
+		FVec3 f = fvec3_scale(n, force);
+		const FVec3 vt = fvec3_sub(v, fvec3_scale(n, vn));
+		const float slide = fvec3_len(vt);
+		if (slide > 0.01f)
+			f = fvec3_sub(f, fvec3_scale(vt, fminf(0.45f * force, 0.08f * d->mass * slide / dt) / slide));
+		push(acc, com, p, f);
+		if (-vn > 1.5f)
+			s->impact = fmaxf(s->impact, -vn);
+	}
+}
+
+static void derive(F3DSVehicleState *s, const F3DSBasis *b)
+{
+	const FVec3 f = b->z;
+	if (f.x * f.x + f.z * f.z > 0.04f)
+		s->yaw = atan2f(f.x, f.z);
+	else
+		s->yaw = atan2f(-b->x.z, b->x.x);
+	s->pitch = asinf(clampf(f.y, -1.0f, 1.0f));
+	s->roll = atan2f(b->x.y, b->y.y);
+	const FVec3 v = fvec3(s->vx, s->vy, s->vz);
+	s->speed = fvec3_dot(v, b->z);
+	s->lateralSpeed = fvec3_dot(v, b->x);
+	s->yawRate = basis_to_world(b, s->omega).y;
+	s->wheelAngle = 0.5f * (s->wheelRot[0] + s->wheelRot[1]);
+}
+
+typedef struct {
+	Model model;
+	Plane plane[4];
+} Context;
+
+static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputState *in,
+	const F3DSGround *g, Context *ctx, bool sample, float dt)
+{
+	const Model *m = &ctx->model;
+	F3DSBasis b = quat_basis(s->orient);
+	FVec3 com = fvec3_add(s->pos, basis_to_world(&b, m->com));
+	FVec3 vel = fvec3(s->vx, s->vy, s->vz);
+	const FVec3 spin = basis_to_world(&b, s->omega);
+	const float u = fvec3_dot(vel, b.z), side = fvec3_dot(vel, b.x);
+
+	/* Progressive steering, independent of the surface: full stick asks for a
+	 * little more than a grippy tire can use, plenty to overwhelm a loose one.
+	 * Extra lock is available to counter-steer, and the caster lets the front
+	 * wheels follow a slide when the stick is released. */
+	const float usable = atanf(d->wheelBase * 1.0f * F3DS_GRAVITY / fmaxf(u * u, 1.0f)) +
+		1.15f * tire_peak_slip(d->tireType) * fmaxf(d->tireGrip, 1.0f);
+	const float drift = fabsf(u) > 3.0f ? atan2f(side, fabsf(u)) : 0.0f;
 	const float command = -clampf(in->steer, -1.0f, 1.0f);
 	const float counter = fmaxf(command >= 0.0f ? drift : -drift, 0.0f);
-	const float lock = fminf(d->maxSteerAngle, usable + counter);
-	s->steerAngle = approachf(s->steerAngle, command * lock, d->steerRate * dt);
+	const float lock = usable + counter;
+	float wanted = command * fminf(d->maxSteerAngle, lock);
+	if (u > 6.0f && !s->airborne) {
+		/* At speed the front tires are never asked for much more than they
+		 * can use, measured from the way the front axle is actually moving. */
+		const float front = atan2f(side + d->wheelBase * (1.0f - d->weightFront) * s->yawRate, u);
+		const float peak = tire_peak_slip(d->tireType);
+		const float loose = 0.5f + 0.5f *
+			surface_info((F3DSSurface)s->wheelSurface[0])->peakScale;
+		const float most = fmaxf((command >= 0.0f ? front : -front) +
+			1.15f * loose * peak * fmaxf(d->tireGrip, 1.0f), -d->maxSteerAngle);
+		const float asked = fabsf(command) * fminf(d->maxSteerAngle, lock);
+		const float fade = clampf((u - 6.0f) / 6.0f, 0.0f, 1.0f);
+		wanted = command == 0.0f ? 0.0f :
+			copysignf(1.0f, command) * lerpf(asked, fminf(asked, most), fade);
+	}
+	if (u > 5.0f && !s->airborne)
+		wanted += (1.0f - fabsf(command)) * 0.6f * clampf(drift, -0.5f, 0.5f);
+	wanted = clampf(wanted, -d->maxSteerAngle, d->maxSteerAngle);
+	/* The hands move more gently the faster the car goes. */
+	const float hands = d->steerRate / (1.0f + fmaxf(fabsf(u) - 10.0f, 0.0f) * 0.07f);
+	s->steerAngle = approachf(s->steerAngle, wanted, hands * dt);
 
 	if (s->shiftTimer > 0.0f)
 		s->shiftTimer = fmaxf(0.0f, s->shiftTimer - dt);
 	float drivePedal, brakePedal;
 	transmission(d, s, in, u, &drivePedal, &brakePedal);
-	const float drive = powertrain(d, s, drivePedal, u, dt);
-	s->wheelAngle = fmodf(s->wheelAngle + u / d->wheelRadius * dt, 2.0f * F3DS_PI);
+	const Drive drive = powertrain(d, s, drivePedal, u, dt);
 
-	s->absActive = s->tcsActive = s->wheelsLocked = false;
-	s->wheelSpin = 0.0f;
-	s->slip[0] = s->slip[1] = 0.0f;
-
-	if (s->airborne) {
-		const float v = sqrtf(s->vx * s->vx + s->vz * s->vz);
-		const float k = 1.0f / (1.0f + d->drag * v * dt / d->mass);
-		s->vx *= k;
-		s->vz *= k;
-		s->yawRate *= 1.0f - clampf(0.2f * dt, 0.0f, 1.0f);
-		s->yaw = wrap_angle(s->yaw + s->yawRate * dt);
-		s->accelLong = s->accelLat = 0.0f;
-		update_loads(d, s, dt);
-		s->speed = u;
-		s->lateralSpeed = w;
-		return;
-	}
-
-	update_loads(d, s, dt);
-	const float speed = sqrtf(u * u + w * w);
-	const float dir = u >= 0.0f ? 1.0f : -1.0f;
-	/* Blend to the kinematic bicycle model at low speed. */
-	float blend = clampf((speed - 1.0f) / 3.0f, 0.0f, 1.0f);
-	if (fabsf(w) > 2.0f) blend = 1.0f;
-	const float lf = d->wheelBase * (1.0f - d->weightFront);
-	const float lr = d->wheelBase * d->weightFront;
-
-	Axle axle[2];
-	for (int a = 0; a < 2; ++a)
-		axle[a] = axle_state(d, s, a, surface[a], u);
-
-	/* Torque split; locking the centre differential moves torque to the axle
-	 * with more grip. */
-	float split = clampf(d->frontTorqueShare, 0.0f, 1.0f);
-	if (split > 0.001f && split < 0.999f) {
-		const float total = axle[0].capacity + axle[1].capacity;
-		if (total > 1.0f)
-			split = lerpf(split, axle[0].capacity / total, d->diffCenterLock);
-	}
-
-	float fx[2], fyScale[2];
-	for (int a = 0; a < 2; ++a) {
-		const float share = a == F3DS_FRONT ? split : 1.0f - split;
-		const float lockRatio = a == F3DS_FRONT ? d->diffFrontLock : d->diffRearLock;
-		const float cap = fmaxf(axle[a].capacity, 1.0f);
-		/* An open differential is limited by its weaker wheel. */
-		const float driveCap = fminf(cap, lerpf(2.0f * axle[a].weakWheel, cap, lockRatio));
-		float fd = drive * share;
-		float spin = 0.0f;
-		const bool powered = fd * dir > 0.0f || speed < 0.5f;
-		if (powered && fabsf(fd) > driveCap) {
-			if (in->tcsEnabled) {
-				s->tcsActive = true;
-				fd = copysignf(driveCap * 0.94f, fd);
-			} else {
-				spin = clampf(fabsf(fd) / fmaxf(driveCap, 1.0f) - 1.0f, 0.15f, 1.0f);
-				fd = copysignf(driveCap * 0.86f, fd);
-			}
-		}
-
-		const float bias = a == F3DS_FRONT ? d->brakeBiasFront : 1.0f - d->brakeBiasFront;
-		float fb = d->brakeForce * bias * brakePedal;
-		bool locked = false;
-		if (fb > cap * 0.98f) {
-			if (in->absEnabled) {
-				s->absActive = true;
-				fb = cap * 0.96f;
-			} else {
-				locked = true;
-				fb = cap * 0.80f;
-			}
-		}
-		const bool hand = a == F3DS_REAR && in->handbrake;
-		if (hand)
-			fb = fmaxf(fb, fminf(d->handbrakeForce, cap * 0.80f));
-
-		/* Brakes oppose motion and never push the car the other way. */
-		const float stopForce = fabsf(u) / dt * d->mass * 0.5f;
-		fx[a] = fd - dir * fminf(fb, stopForce);
-
-		const float used = clampf(fabsf(fx[a]) / cap, 0.0f, 1.0f);
-		fyScale[a] = sqrtf(fmaxf(1.0f - used * used * 0.82f, 0.0f));
-		if (spin > 0.0f) {
-			fyScale[a] *= 1.0f - 0.55f * spin;
-			s->wheelSpin = fmaxf(s->wheelSpin, spin);
-		}
-		if (locked && speed > 1.0f) {
-			fyScale[a] *= 0.35f;
-			s->wheelsLocked = true;
-		}
-		if (hand && speed > 2.0f) {
-			fyScale[a] = fminf(fyScale[a], 0.38f);
-			s->wheelsLocked = true;
+	if (sample) {
+		for (int i = 0; i < 4; ++i) {
+			const FVec3 q = fvec3_add(com, basis_to_world(&b, fvec3_sub(wheel_rest(d, i), m->com)));
+			sample_plane(&ctx->plane[i], g, q.x, q.z);
 		}
 	}
 
-	/* Slip angles and lateral forces. */
-	const float den = fmaxf(fabsf(u), 2.5f);
-	const float slipF = atan2f(w + lf * r, den) - s->steerAngle * (u >= -0.5f ? 1.0f : -1.0f);
-	const float slipR = atan2f(w - lr * r, den);
-	const float inertia = d->mass * (d->wheelBase * d->wheelBase + d->trackWidth * d->trackWidth) / 6.0f;
-	const float cosS = cosf(s->steerAngle), sinS = sinf(s->steerAngle);
-	/* A tire can at most cancel the sideways velocity of its axle within one
-	 * substep; this keeps extreme grip settings numerically stable. */
-	const float sideF = (w + lf * r) * cosS - u * sinS, sideR = w - lr * r;
-	const float limitF = 0.5f * fabsf(sideF) / ((1.0f / d->mass + lf * lf / inertia) * dt);
-	const float limitR = 0.5f * fabsf(sideR) / ((1.0f / d->mass + lr * lr / inertia) * dt);
-	float fyF = -axle[0].capacity * fyScale[0] * lateral_curve(slipF, axle[0].peakSlip);
-	float fyR = -axle[1].capacity * fyScale[1] * lateral_curve(slipR, axle[1].peakSlip);
-	fyF = clampf(fyF, -limitF, limitF);
-	fyR = clampf(fyR, -limitR, limitR);
-
-	const float bodyFx = fx[1] + fx[0] * cosS - fyF * sinS;
-	const float bodyFy = fyR + fyF * cosS + fx[0] * sinS;
-	float resist = d->drag * speed * u + d->rollResist * u *
-		surface_rolling(surface[1]);
-
-	/* Locked differentials resist yaw: stability off throttle. */
-	const float lockDamp = (d->diffRearLock * (1.0f - 0.75f * drivePedal) + 0.5f * d->diffFrontLock) *
-		0.11f * (axle[0].capacity + axle[1].capacity) * d->trackWidth * d->trackWidth /
-		fmaxf(fabsf(u), 6.0f);
-	float moment = lf * (fyF * cosS + fx[0] * sinS) - lr * fyR;
-	/* A locked rear axle under power helps rotate the car into the turn. */
-	moment += d->diffRearLock * fminf(fabsf(fx[1]), axle[1].capacity) * drivePedal *
-		s->steerAngle * 0.15f * dir * d->trackWidth;
-
-	/* Tire aligning effect: yaw much faster than the grip can turn the path is
-	 * damped, except while the handbrake is used to break the rear loose. */
-	if (!in->handbrake && speed > 5.0f) {
-		const float limit = 1.08f * grip * F3DS_GRAVITY / speed;
-		const float excess = fabsf(r) - limit;
-		if (excess > 0.0f)
-			moment -= copysignf(excess, r) * inertia * (in->tcsEnabled ? 14.0f : 3.0f);
+	Wheel wheel[4];
+	suspension(m, d, s, &b, com, vel, spin, ctx->plane, wheel);
+	const float cs = cosf(s->steerAngle), sn = sinf(s->steerAngle);
+	int touching = 0;
+	FVec3 upSum = fvec3(0.0f, 0.0f, 0.0f);
+	for (int i = 0; i < 4; ++i) {
+		Wheel *w = &wheel[i];
+		s->wheelContact[i] = w->contact;
+		s->wheelLoad[i] = w->contact ? w->load : 0.0f;
+		s->wheelSurface[i] = (uint8_t)ctx->plane[i].surface;
+		if (!w->contact)
+			continue;
+		++touching;
+		upSum = fvec3_add(upSum, w->n);
+		s->contact[i] = w->point;
+		const FVec3 head = i < 2 ? fvec3_add(fvec3_scale(b.z, cs), fvec3_scale(b.x, sn)) : b.z;
+		w->fw = fvec3_normalize(fvec3_sub(head, fvec3_scale(w->n, fvec3_dot(head, w->n))));
+		w->lw = fvec3_cross(w->n, w->fw);
+		const FVec3 v = fvec3_add(vel, fvec3_cross(spin, fvec3_sub(w->point, com)));
+		w->vx = fvec3_dot(v, w->fw);
+		w->vy = fvec3_dot(v, w->lw);
 	}
 
-	const float ax = (bodyFx - resist) / d->mass;
-	const float ay = bodyFy / d->mass;
-	const float uDyn = u + (ax + w * r) * dt;
-	const float wDyn = w + (ay - u * r) * dt;
-	const float rDyn = (r + moment / inertia * dt) / (1.0f + lockDamp / inertia * dt);
+	Accum acc = { { 0.0f, -F3DS_GRAVITY * d->mass, 0.0f }, { 0.0f, 0.0f, 0.0f } };
+	float reaction[4];
+	tires(m, d, s, in, ctx->plane, wheel, &drive, brakePedal, drivePedal, &acc, com, reaction, dt);
+	bodywork(m, d, s, g, &b, com, vel, spin, ctx->plane, &acc, dt);
 
-	const float rKin = uDyn * tanf(s->steerAngle) / d->wheelBase;
-	const float wKin = lr * rKin;
-	const float follow = clampf(20.0f * dt, 0.0f, 1.0f);
-	const float rLow = r + (rKin - r) * follow;
-	const float wLow = w + (wKin - w) * follow;
-	float nu = uDyn;
-	float nw = lerpf(wLow, wDyn, blend);
-	float nr = lerpf(rLow, rDyn, blend);
+	/* Air. */
+	const float speed = fvec3_len(vel);
+	acc.force = fvec3_sub(acc.force, fvec3_scale(vel, fminf(d->drag * speed, d->mass / dt * 0.5f)));
 
-	/* Rest: hold the car instead of creeping around zero. */
-	if (fabsf(drive) < 1.0f && speed < 0.35f && fabsf(nu) < 0.35f) {
-		nu = approachf(nu, 0.0f, 2.0f * dt);
-		nw = approachf(nw, 0.0f, 2.0f * dt);
-		if (nu == 0.0f) nr = 0.0f;
+	/* Water drags and partly floats the car. */
+	float water = -1000.0f;
+	for (int i = 0; i < 4; ++i)
+		water = fmaxf(water, ctx->plane[i].water);
+	const float depth = water - s->pos.y;
+	const float sunk = clampf(depth / (m->com.y * 1.8f), 0.0f, 1.0f);
+	if (sunk > 0.0f) {
+		acc.force = fvec3_sub(acc.force, fvec3_scale(vel,
+			sunk * d->mass * fminf(0.9f + 0.12f * speed, 20.0f)));
+		acc.force.y += sunk * 0.55f * d->mass * F3DS_GRAVITY;
+		s->omega = fvec3_scale(s->omega, 1.0f - clampf(2.5f * sunk * dt, 0.0f, 0.5f));
 	}
-	if (brakePedal > 0.0f && u != 0.0f && nu * u < 0.0f && fabsf(drive) < 1.0f)
-		nu = 0.0f;
+	s->submerged = depth > 0.7f ? s->submerged + dt : 0.0f;
 
-	s->accelLong = (bodyFx - resist) / d->mass;
-	s->accelLat = bodyFy / d->mass * blend + nu * nr * (1.0f - blend);
+	/* Parking: a braked car at walking pace holds still, even on a slope. */
+	const bool parked = touching >= 3 && drivePedal <= 0.0f && (brakePedal > 0.0f || in->handbrake) &&
+		speed < 0.35f && b.y.y > 0.8f;
+	if (parked) {
+		const FVec3 n = fvec3_normalize(upSum);
+		const FVec3 slope = fvec3_sub(fvec3(0.0f, -F3DS_GRAVITY, 0.0f), fvec3_scale(n, -F3DS_GRAVITY * n.y));
+		acc.force = fvec3_sub(acc.force, fvec3_scale(slope, d->mass));
+		const float hold = clampf(20.0f * dt, 0.0f, 1.0f);
+		vel = fvec3_sub(vel, fvec3_scale(fvec3_sub(vel, fvec3_scale(n, fvec3_dot(vel, n))), hold));
+		s->omega.y *= 1.0f - hold;
+		for (int i = 0; i < 4; ++i)
+			s->slipLat[i] *= 1.0f - hold;
+	}
 
-	s->slip[0] = clampf((fabsf(slipF) / axle[0].peakSlip - 1.0f) * blend, 0.0f, 1.0f);
-	s->slip[1] = clampf((fabsf(slipR) / axle[1].peakSlip - 1.0f) * blend, 0.0f, 1.0f);
-	if (s->wheelsLocked) s->slip[1] = fmaxf(s->slip[1], 0.6f * blend);
+	/* Integrate. */
+	const FVec3 felt = fvec3_scale(fvec3_add(acc.force, fvec3(0.0f, F3DS_GRAVITY * d->mass, 0.0f)),
+		1.0f / d->mass);
+	s->accelLong = fvec3_dot(felt, b.z);
+	s->accelLat = fvec3_dot(felt, b.x);
+	vel = fvec3_add(vel, fvec3_scale(acc.force, dt / d->mass));
+	const float v = fvec3_len(vel);
+	if (v > SPEED_MAX)
+		vel = fvec3_scale(vel, SPEED_MAX / v);
 
-	s->yawRate = nr;
-	s->yaw = wrap_angle(s->yaw + 0.5f * (r + nr) * dt);
-	/* Velocity is kept in world space; (nu, nw) were integrated in the frame at
-	 * the start of the substep including the rotating-frame terms. */
-	const FVec3 nf = yaw_forward(s->yaw), nl = yaw_left(s->yaw);
-	s->vx = nf.x * nu + nl.x * nw;
-	s->vz = nf.z * nu + nl.z * nw;
-	s->speed = nu;
-	s->lateralSpeed = nw;
+	const FVec3 I = m->inertia, t = basis_to_body(&b, acc.torque);
+	const FVec3 o = s->omega, L = fvec3(I.x * o.x, I.y * o.y, I.z * o.z);
+	const FVec3 gyro = fvec3_cross(o, L);
+	FVec3 om = fvec3(o.x + dt * (t.x - gyro.x) / I.x, o.y + dt * (t.y - gyro.y) / I.y,
+		o.z + dt * (t.z - gyro.z) / I.z);
+	/* A wheel spun up or braked in the air pushes the chassis the other way. */
+	for (int i = 0; i < 4; ++i)
+		if (!wheel[i].contact)
+			om.x -= m->wheelI * clampf(reaction[i], -4.0f, 4.0f) / I.x;
+	om = fvec3_scale(om, 1.0f - 0.03f * dt);
+	const float rate = fvec3_len(om);
+	if (rate > OMEGA_MAX)
+		om = fvec3_scale(om, OMEGA_MAX / rate);
+	s->omega = om;
+
+	com = fvec3_add(com, fvec3_scale(vel, dt));
+	const FQuat dq = { 0.0f, om.x, om.y, om.z };
+	const FQuat qd = quat_mul(s->orient, dq);
+	s->orient.w += 0.5f * dt * qd.w;
+	s->orient.x += 0.5f * dt * qd.x;
+	s->orient.y += 0.5f * dt * qd.y;
+	s->orient.z += 0.5f * dt * qd.z;
+	s->orient = quat_normalize(s->orient);
+	b = quat_basis(s->orient);
+	s->pos = fvec3_sub(com, basis_to_world(&b, m->com));
+	s->vx = vel.x;
+	s->vy = vel.y;
+	s->vz = vel.z;
+
+	for (int i = 0; i < 4; ++i)
+		s->wheelRot[i] = fmodf(s->wheelRot[i] + s->wheelOmega[i] * dt, 2.0f * F3DS_PI);
+	if (touching == 0) {
+		s->airborne = true;
+		s->airTime += dt;
+	} else {
+		if (s->airborne && s->airTime > 0.12f) {
+			const float hit = -fvec3_dot(vel, fvec3_normalize(upSum));
+			s->impact = fmaxf(s->impact, hit);
+		}
+		s->airborne = false;
+		s->airTime = 0.0f;
+	}
+	derive(s, &b);
 }
 
-static void dynamics(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
-	const F3DSTrack *track, const F3DSTerrain *terrain, float dt)
+static bool state_finite(const F3DSVehicleState *s)
 {
-	F3DSSurface surface[2];
-	const FVec3 f = yaw_forward(car->yaw);
-	const float lf = def->wheelBase * (1.0f - def->weightFront);
-	const float lr = def->wheelBase * def->weightFront;
-	surface[0] = terrain_surface(terrain, track, car->pos.x + f.x * lf, car->pos.z + f.z * lf);
-	surface[1] = terrain_surface(terrain, track, car->pos.x - f.x * lr, car->pos.z - f.z * lr);
-	car->surface = surface[1];
+	const float v[] = { s->pos.x, s->pos.y, s->pos.z, s->vx, s->vy, s->vz, s->orient.w, s->orient.x,
+		s->orient.y, s->orient.z, s->omega.x, s->omega.y, s->omega.z, s->rpm, s->boost,
+		s->wheelOmega[0], s->wheelOmega[1], s->wheelOmega[2], s->wheelOmega[3],
+		s->slipLat[0], s->slipLat[1], s->slipLat[2], s->slipLat[3] };
+	for (unsigned i = 0; i < sizeof(v) / sizeof(v[0]); ++i)
+		if (!isfinite(v[i]))
+			return false;
+	return true;
+}
 
+void physics_place(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSGround *g,
+	FVec3 pos, float yaw)
+{
+	vehicle_state_reset(s, d, pos, yaw);
+	const FVec3 f = yaw_forward(yaw), l = yaw_left(yaw);
+	float h[4];
+	for (int i = 0; i < 4; ++i) {
+		const FVec3 r = wheel_rest(d, i);
+		h[i] = ground_height(g, pos.x + l.x * r.x + f.x * r.z, pos.z + l.z * r.x + f.z * r.z);
+	}
+	const float forward = (h[0] + h[1] - h[2] - h[3]) * 0.5f / d->wheelBase;
+	const float left = (h[0] + h[2] - h[1] - h[3]) * 0.5f / d->trackWidth;
+	const FVec3 up = fvec3_normalize(fvec3(-f.x * forward - l.x * left, 1.0f,
+		-f.z * forward - l.z * left));
+	const F3DSBasis b = basis_from_up(yaw, up);
+	s->orient = basis_quat(&b);
+	s->pos.y = 0.25f * (h[0] + h[1] + h[2] + h[3]);
+	if (g) {
+		const F3DSSurface surface = g->surface(g->ctx, pos.x, pos.z);
+		s->surface = surface;
+		for (int i = 0; i < 4; ++i)
+			s->wheelSurface[i] = (uint8_t)surface;
+	}
+	derive(s, &b);
+}
+
+void physics_set_speed(const F3DSVehicleDef *d, F3DSVehicleState *s, float speed)
+{
+	const F3DSBasis b = quat_basis(s->orient);
+	s->vx = b.z.x * speed;
+	s->vy = b.z.y * speed;
+	s->vz = b.z.z * speed;
+	for (int i = 0; i < 4; ++i)
+		s->wheelOmega[i] = speed / d->wheelRadius;
+	derive(s, &b);
+}
+
+void physics_step(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputState *in,
+	const F3DSGround *g, float dt)
+{
+	if (!isfinite(dt) || dt <= 0.0f)
+		return;
+	dt = fminf(dt, 0.25f);
+	const FVec3 safe = s->pos;
+	const float safeYaw = s->yaw;
 	int n = (int)ceilf(dt / SUBSTEP_MAX - 0.001f);
 	if (n < 1) n = 1;
 	const float h = dt / (float)n;
+
+	Context ctx;
+	model_init(&ctx.model, d, s, h);
+	s->impact = 0.0f;
+	s->absActive = s->tcsActive = s->wheelsLocked = false;
+	s->wheelSpin = 0.0f;
 	F3DSInputState sub = *in;
 	for (int i = 0; i < n; ++i) {
-		substep(def, car, &sub, surface, h);
+		/* The ground under the wheels is refreshed every other substep. */
+		substep(d, s, &sub, g, &ctx, (i & 1) == 0, h);
 		sub.gearUp = sub.gearDown = 0; /* one shift request per step */
-		car->pos.x += car->vx * h;
-		car->pos.z += car->vz * h;
 	}
-}
 
-void physics_vehicle_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
-	const F3DSTrack *track, const F3DSTerrain *terrain, float dt)
-{
-	if (!isfinite(dt) || dt <= 0.0f)
+	for (int a = 0; a < 2; ++a)
+		s->slip[a] = fmaxf(s->slipAmount[a * 2], s->slipAmount[a * 2 + 1]);
+	s->surface = (F3DSSurface)s->wheelSurface[s->wheelContact[2] || !s->wheelContact[3] ? 2 : 3];
+
+	if (!state_finite(s)) {
+		const bool ok = isfinite(safe.x) && isfinite(safe.z) && isfinite(safeYaw);
+		physics_place(d, s, g, ok ? safe : fvec3(0.0f, 0.0f, 0.0f), ok ? safeYaw : 0.0f);
 		return;
-	dynamics(def, car, in, track, terrain, dt);
-}
-
-void physics_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
-	const F3DSTrack *track, const F3DSTerrain *terrain, float dt)
-{
-	if (!isfinite(dt) || dt <= 0.0f)
-		return;
-	const FVec3 before = car->pos;
-	car->impact = 0.0f;
-	dynamics(def, car, in, track, terrain, dt);
-	collision_resolve(def, car, track);
-
-	float ground = terrain_height(terrain, car->pos.x, car->pos.z);
-	/* A tall step (side or back of a ramp) is a wall, not a climb. */
-	if (ground - car->pos.y > 0.45f) {
-		car->impact = fmaxf(car->impact, sqrtf(car->vx * car->vx + car->vz * car->vz));
-		car->pos.x = before.x;
-		car->pos.z = before.z;
-		car->vx *= -0.2f;
-		car->vz *= -0.2f;
-		car->yawRate *= 0.5f;
-		ground = terrain_height(terrain, car->pos.x, car->pos.z);
 	}
 
-	if (car->airborne) {
-		car->vy -= F3DS_GRAVITY * dt;
-		car->pos.y += car->vy * dt;
-		if (car->pos.y <= ground) {
-			car->pos.y = ground;
-			const float hit = fmaxf(-car->vy, 0.0f);
-			car->vy = 0.0f;
-			car->airborne = false;
-			const float scrub = clampf(1.0f - hit * 0.02f, 0.6f, 1.0f);
-			car->vx *= scrub;
-			car->vz *= scrub;
-			car->pitchRate -= hit * 0.08f;
-			car->impact = fmaxf(car->impact, hit);
-		}
-	} else {
-		const float drop = ground - car->pos.y;
-		const float fall = car->vy * dt - 0.5f * F3DS_GRAVITY * dt * dt;
-		/* Leave the ground when it drops away faster than gravity can follow. */
-		if (drop < fall - 0.06f) {
-			car->airborne = true;
-			car->pos.y += fall;
-			car->vy -= F3DS_GRAVITY * dt;
-		} else {
-			car->vy = drop / dt;
-			car->pos.y = ground;
-		}
-	}
+	/* A car left on its side or roof is set back on its wheels. */
+	const F3DSBasis b = quat_basis(s->orient);
+	const float speed2 = s->vx * s->vx + s->vy * s->vy + s->vz * s->vz;
+	if (b.y.y < 0.35f && speed2 < 4.0f)
+		s->flipTimer += dt;
+	else
+		s->flipTimer = fmaxf(0.0f, s->flipTimer - dt);
+	if (s->flipTimer > 2.0f)
+		physics_place(d, s, g, s->pos, s->yaw);
 }

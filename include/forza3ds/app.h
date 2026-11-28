@@ -57,6 +57,7 @@ typedef struct {
 	F3DSVehicleState car;
 	FVec3 prevPos;
 	float prevYaw;
+	FQuat prevOrient;
 	F3DSCamera camera;
 	F3DSLoopState loop;
 	F3DSInputState input;
@@ -73,8 +74,10 @@ typedef struct {
 	bool cockpit;
 	FVec3 pos;                 /* interpolated car pose */
 	float yaw;
-	float groundY, groundPitch; /* ground under the car, nose-up positive */
-	FVec3 eye, target;
+	FQuat orient;              /* interpolated body orientation */
+	float groundY;             /* ground under the car */
+	FVec3 groundNormal;
+	FVec3 eye, target, up;
 	int carId, paint, rim;
 	const F3DSVehicleDef *def;
 	const F3DSVehicleState *state;

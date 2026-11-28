@@ -1,135 +1,114 @@
-/* Car footprint = three circles along the chassis, tested against barrier
- * segments, boxes and the coast, with an impulse response including yaw. */
+/* Car footprint = three circles along the chassis, tested against upright
+ * circles and boxes, with an impulse response that includes yaw. */
 #include "physics.h"
 
 #define RESTITUTION 0.18f
 #define WALL_FRICTION 0.25f
 
-static float yaw_inertia(const F3DSVehicleDef *d)
-{
-	return d->mass * (d->wheelBase * d->wheelBase + d->trackWidth * d->trackWidth) / 7.0f;
-}
+typedef struct {
+	F3DSVehicleState *car;
+	FVec3 com;          /* world */
+	float invMass, invInertia;
+	F3DSBasis basis;
+} Body;
 
 /* n: unit normal pointing out of the obstacle, depth: penetration. */
-static void respond(const F3DSVehicleDef *def, F3DSVehicleState *car,
-	float cx, float cz, float radius, float nx, float nz, float depth)
+static void respond(Body *b, float cx, float cz, float radius, float nx, float nz, float depth)
 {
+	F3DSVehicleState *car = b->car;
 	car->pos.x += nx * depth;
 	car->pos.z += nz * depth;
+	b->com.x += nx * depth;
+	b->com.z += nz * depth;
 
-	const float ax = cx - nx * radius - car->pos.x;
-	const float az = cz - nz * radius - car->pos.z;
-	const float invM = 1.0f / def->mass;
-	const float invI = 1.0f / yaw_inertia(def);
-	const float vpx = car->vx + car->yawRate * az;
-	const float vpz = car->vz - car->yawRate * ax;
-	const float vn = vpx * nx + vpz * nz;
+	const float ax = cx + nx * depth - nx * radius - b->com.x;
+	const float az = cz + nz * depth - nz * radius - b->com.z;
+	const float vn = (car->vx + car->yawRate * az) * nx + (car->vz - car->yawRate * ax) * nz;
 	if (vn >= 0.0f)
 		return;
 	const float rn = az * nx - ax * nz;
-	const float j = -(1.0f + RESTITUTION) * vn / (invM + rn * rn * invI);
-	car->vx += j * nx * invM;
-	car->vz += j * nz * invM;
-	car->yawRate += j * rn * invI * 0.6f;
+	const float j = -(1.0f + RESTITUTION) * vn / (b->invMass + rn * rn * b->invInertia);
+	car->vx += j * nx * b->invMass;
+	car->vz += j * nz * b->invMass;
+	float turn = j * rn * b->invInertia * 0.6f;
 
 	const float tx = -nz, tz = nx;
-	const float vt = (car->vx + car->yawRate * az) * tx + (car->vz - car->yawRate * ax) * tz;
+	const float yaw = car->yawRate + turn;
+	const float vt = (car->vx + yaw * az) * tx + (car->vz - yaw * ax) * tz;
 	const float rt = az * tx - ax * tz;
-	const float jt = clampf(-vt / (invM + rt * rt * invI), -WALL_FRICTION * j, WALL_FRICTION * j);
-	car->vx += jt * tx * invM;
-	car->vz += jt * tz * invM;
-	car->yawRate += jt * rt * invI * 0.6f;
+	const float jt = clampf(-vt / (b->invMass + rt * rt * b->invInertia),
+		-WALL_FRICTION * j, WALL_FRICTION * j);
+	car->vx += jt * tx * b->invMass;
+	car->vz += jt * tz * b->invMass;
+	turn += jt * rt * b->invInertia * 0.6f;
+
+	/* A turn about the world vertical, expressed in the body frame. */
+	car->omega = fvec3_add(car->omega, basis_to_body(&b->basis, fvec3(0.0f, turn, 0.0f)));
+	car->yawRate += turn;
 	car->impact = fmaxf(car->impact, -vn);
 }
 
-/* Circle against a point q (closest point of an obstacle) with extra margin. */
-static bool circle_point(const F3DSVehicleDef *def, F3DSVehicleState *car,
-	float cx, float cz, float radius, float qx, float qz, float margin, float fallbackX, float fallbackZ)
+static bool against(Body *b, float cx, float cz, float radius, const F3DSCollider *o)
 {
-	float dx = cx - qx, dz = cz - qz;
-	const float dist = sqrtf(dx * dx + dz * dz);
-	const float limit = radius + margin;
-	if (dist >= limit)
-		return false;
-	if (dist > 1e-4f) {
-		dx /= dist;
-		dz /= dist;
-	} else {
-		dx = fallbackX;
-		dz = fallbackZ;
+	const float dx = cx - o->x, dz = cz - o->z;
+	if (o->shape == F3DS_COLLIDER_CIRCLE) {
+		const float limit = radius + o->hx;
+		const float d2 = dx * dx + dz * dz;
+		if (d2 >= limit * limit)
+			return false;
+		const float d = sqrtf(d2);
+		const float nx = d > 1e-4f ? dx / d : 1.0f, nz = d > 1e-4f ? dz / d : 0.0f;
+		respond(b, cx, cz, radius, nx, nz, limit - d);
+		return true;
 	}
-	respond(def, car, cx, cz, radius, dx, dz, limit - dist);
+	const float c = cosf(o->yaw), s = sinf(o->yaw);
+	const float u = dx * c - dz * s, v = dx * s + dz * c; /* across, along */
+	float lu, lv, depth;
+	if (fabsf(u) < o->hx && fabsf(v) < o->hz) {
+		/* Centre inside the box: leave by the nearest face. */
+		const float pu = o->hx - fabsf(u), pv = o->hz - fabsf(v);
+		lu = pu < pv ? (u >= 0.0f ? 1.0f : -1.0f) : 0.0f;
+		lv = pu < pv ? 0.0f : (v >= 0.0f ? 1.0f : -1.0f);
+		depth = fminf(pu, pv) + radius;
+	} else {
+		lu = u - clampf(u, -o->hx, o->hx);
+		lv = v - clampf(v, -o->hz, o->hz);
+		const float d = sqrtf(lu * lu + lv * lv);
+		if (d >= radius || d < 1e-6f)
+			return false;
+		lu /= d;
+		lv /= d;
+		depth = radius - d;
+	}
+	respond(b, cx, cz, radius, lu * c + lv * s, -lu * s + lv * c, depth);
 	return true;
 }
 
-bool collision_resolve(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSTrack *track)
+bool collision_resolve(const F3DSVehicleDef *def, F3DSVehicleState *car,
+	const F3DSCollider *colliders, int count)
 {
 	bool hit = false;
-	if (!track)
+	if (!colliders || count <= 0)
 		return false;
 	const float radius = def->trackWidth * 0.5f + 0.15f;
 	const float reach = fmaxf(def->wheelBase * 0.5f + 0.75f - radius, 0.0f);
+	const FVec3 centre = physics_centre(def, car);
+	Body b = { car, { 0, 0, 0 }, 1.0f / def->mass, 1.0f / physics_inertia(def).y,
+		quat_basis(car->orient) };
+	b.com = fvec3_add(car->pos, basis_to_world(&b.basis, centre));
 
 	for (int c = -1; c <= 1; ++c) {
-		const FVec3 f = yaw_forward(car->yaw);
-		float cx = car->pos.x + f.x * reach * c;
-		float cz = car->pos.z + f.z * reach * c;
-
-		for (int i = 0; i < track->wallCount; ++i) {
-			if (car->pos.y > TRACK_WALL_HEIGHT)
-				break;
-			const F3DSWall *w = &track->walls[i];
-			const float sx = w->b.x - w->a.x, sz = w->b.z - w->a.z;
-			const float len2 = sx * sx + sz * sz;
-			const float u = len2 > 0.0f ?
-				clampf(((cx - w->a.x) * sx + (cz - w->a.z) * sz) / len2, 0.0f, 1.0f) : 0.0f;
-			const float inv = len2 > 0.0f ? 1.0f / sqrtf(len2) : 0.0f;
-			if (circle_point(def, car, cx, cz, radius, w->a.x + sx * u, w->a.z + sz * u,
-					TRACK_WALL_HALF_THICKNESS, -sz * inv, sx * inv)) {
-				hit = true;
-				cx = car->pos.x + f.x * reach * c;
-				cz = car->pos.z + f.z * reach * c;
-			}
-		}
-
-		for (int i = 0; i < track->obstacleCount; ++i) {
-			const F3DSObstacle *o = &track->obstacles[i];
-			if (car->pos.y > o->height)
+		for (int i = 0; i < count; ++i) {
+			const F3DSCollider *o = &colliders[i];
+			/* Recomputed after every response: the car has just moved. */
+			const FVec3 p = fvec3_add(car->pos, basis_to_world(&b.basis,
+				fvec3(0.0f, centre.y, reach * c)));
+			/* Flying above or passing under the obstacle. */
+			if (p.y - 0.35f > o->y1 || p.y + 0.7f < o->y0)
 				continue;
-			const float dx = cx - o->center.x, dz = cz - o->center.z;
-			if (fabsf(dx) < o->hx && fabsf(dz) < o->hz) {
-				/* Centre inside the box: leave by the nearest face. */
-				const float px = o->hx - fabsf(dx), pz = o->hz - fabsf(dz);
-				if (px < pz)
-					respond(def, car, cx, cz, radius, dx >= 0.0f ? 1.0f : -1.0f, 0.0f, px + radius);
-				else
-					respond(def, car, cx, cz, radius, 0.0f, dz >= 0.0f ? 1.0f : -1.0f, pz + radius);
-				hit = true;
-			} else if (circle_point(def, car, cx, cz, radius,
-					o->center.x + clampf(dx, -o->hx, o->hx),
-					o->center.z + clampf(dz, -o->hz, o->hz), 0.0f, 1.0f, 0.0f)) {
-				hit = true;
-			}
-			cx = car->pos.x + f.x * reach * c;
-			cz = car->pos.z + f.z * reach * c;
-		}
-
-		for (int i = 0; i < track->treeCount; ++i) {
-			const F3DSTree *t = &track->trees[i];
-			if (fabsf(cx - t->x) > 3.0f || fabsf(cz - t->z) > 3.0f || car->pos.y > t->height)
+			if (fabsf(p.x - o->x) > o->hx + o->hz + 4.0f || fabsf(p.z - o->z) > o->hx + o->hz + 4.0f)
 				continue;
-			if (circle_point(def, car, cx, cz, radius, t->x, t->z, TRACK_TRUNK_RADIUS, 1.0f, 0.0f)) {
-				hit = true;
-				cx = car->pos.x + f.x * reach * c;
-				cz = car->pos.z + f.z * reach * c;
-			}
-		}
-
-		const float r = sqrtf(cx * cx + cz * cz);
-		const float limit = track_coast_radius(cx, cz) - radius;
-		if (r > limit && r > 0.001f) {
-			respond(def, car, cx, cz, radius, -cx / r, -cz / r, r - limit);
-			hit = true;
+			hit |= against(&b, p.x, p.z, radius, o);
 		}
 	}
 	return hit;

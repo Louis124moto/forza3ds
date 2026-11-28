@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 #include "catalog.h"
-#include "physics.h"
+#include "terrain.h"
 
 #define DT (1.0f / 60.0f)
 
@@ -15,7 +15,17 @@ static void reset(F3DSVehicleDef *d, F3DSVehicleState *car, int id, FVec3 pos, f
 {
 	catalog_def(id, d);
 	memset(car, 0, sizeof(*car));
-	vehicle_state_reset(car, d, pos, yaw);
+	car->visualModelId = id;
+	const F3DSDemoMap map = { &track, &terrain };
+	F3DSGround ground;
+	demo_map_ground(&map, &ground);
+	physics_place(d, car, &ground, pos, yaw);
+}
+
+static void drive_step(const F3DSVehicleDef *d, F3DSVehicleState *car, const F3DSInputState *in)
+{
+	const F3DSDemoMap map = { &track, &terrain };
+	demo_map_step(&map, d, car, in, DT);
 }
 
 static void layout(void)
@@ -36,6 +46,13 @@ static void layout(void)
 
 	/* The centre of the road is free everywhere, for the widest car. */
 	for (int i = 0; i < TRACK_POINTS; ++i) {
+		/* The ramps stand across the road: their ends are meant to be solid. */
+		bool ramp = false;
+		for (int r = 0; r < terrain.rampCount; ++r)
+			ramp |= fvec3_len(fvec3_sub(track.pts[i], terrain.ramps[r].origin)) <
+				terrain.ramps[r].length + 12.0f;
+		if (ramp)
+			continue;
 		for (int k = 0; k < 4; ++k) {
 			for (int off = -1; off <= 1; ++off) {
 				F3DSVehicleDef d;
@@ -43,7 +60,11 @@ static void layout(void)
 				FVec3 p = fvec3_add(track.pts[i], fvec3_scale(track.fwd[i], track.segLen[i] * k / 4.0f));
 				p = fvec3_add(p, fvec3_scale(track.right[i], off * 1.0f));
 				reset(&d, &car, 3, p, heading_of(track.fwd[i]));
-				CHECKF(!collision_resolve(&d, &car, &track), "segment %d.%d offset %d", i, k, off);
+				const F3DSDemoMap map = { &track, &terrain };
+				F3DSInputState idle;
+				memset(&idle, 0, sizeof(idle));
+				demo_map_step(&map, &d, &car, &idle, DT);
+				CHECKF(car.impact == 0.0f, "segment %d.%d offset %d", i, k, off);
 			}
 		}
 	}
@@ -62,8 +83,7 @@ static float charge(FVec3 target, FVec3 from, float speed, float *impact)
 	const FVec3 dir = fvec3_sub(target, from);
 	const float len = fvec3_len(dir);
 	reset(&d, &car, 0, from, atan2f(dir.x, dir.z));
-	car.vx = dir.x / len * speed;
-	car.vz = dir.z / len * speed;
+	physics_set_speed(&d, &car, speed);
 	F3DSInputState in;
 	memset(&in, 0, sizeof(in));
 	in.throttle = 1.0f;
@@ -71,7 +91,7 @@ static float charge(FVec3 target, FVec3 from, float speed, float *impact)
 	float closest = 1e9f;
 	*impact = 0.0f;
 	for (int i = 0; i < 90; ++i) {
-		physics_step(&d, &car, &in, &track, NULL, DT);
+		drive_step(&d, &car, &in);
 		*impact = fmaxf(*impact, car.impact);
 		const float along = ((car.pos.x - from.x) * dir.x + (car.pos.z - from.z) * dir.z) / len;
 		closest = fminf(closest, len - along);
@@ -122,12 +142,11 @@ static void collisions(void)
 		F3DSVehicleDef d;
 		F3DSVehicleState car;
 		reset(&d, &car, 3, fvec3(cosf(a) * 215.0f, 0, sinf(a) * 215.0f), atan2f(cosf(a), sinf(a)));
-		car.vx = cosf(a) * 70.0f;
-		car.vz = sinf(a) * 70.0f;
+		physics_set_speed(&d, &car, 70.0f);
 		F3DSInputState in;
 		memset(&in, 0, sizeof(in));
 		in.throttle = 1.0f;
-		for (int i = 0; i < 240; ++i) physics_step(&d, &car, &in, &track, &terrain, DT);
+		for (int i = 0; i < 240; ++i) drive_step(&d, &car, &in);
 		const float r = sqrtf(car.pos.x * car.pos.x + car.pos.z * car.pos.z);
 		CHECKF(r <= track_coast_radius(car.pos.x, car.pos.z), "k=%d r=%f", k, r);
 	}
@@ -140,8 +159,7 @@ static void ramps(void)
 		F3DSVehicleDef d;
 		F3DSVehicleState car;
 		reset(&d, &car, 0, fvec3_sub(r->origin, fvec3_scale(r->fwd, 4.0f)), heading_of(r->fwd));
-		car.vx = r->fwd.x * 22.0f;
-		car.vz = r->fwd.z * 22.0f;
+		physics_set_speed(&d, &car, 22.0f);
 		car.gear = 3;
 		F3DSInputState in;
 		memset(&in, 0, sizeof(in));
@@ -149,7 +167,7 @@ static void ramps(void)
 		float top = 0.0f;
 		bool flew = false;
 		for (int k = 0; k < 180; ++k) {
-			physics_step(&d, &car, &in, &track, &terrain, DT);
+			drive_step(&d, &car, &in);
 			top = fmaxf(top, car.pos.y);
 			flew |= car.airborne;
 		}
@@ -160,12 +178,11 @@ static void ramps(void)
 		const FVec3 mid = fvec3_add(r->origin, fvec3_scale(r->fwd, r->length * 0.8f));
 		const FVec3 side = fvec3_add(mid, fvec3_scale(r->right, r->width * 0.5f + 2.5f));
 		reset(&d, &car, 0, side, atan2f(-r->right.x, -r->right.z));
-		car.vx = -r->right.x * 8.0f;
-		car.vz = -r->right.z * 8.0f;
+		physics_set_speed(&d, &car, 8.0f);
 		memset(&in, 0, sizeof(in));
 		float high = 0.0f;
 		for (int k = 0; k < 60; ++k) {
-			physics_step(&d, &car, &in, &track, &terrain, DT);
+			drive_step(&d, &car, &in);
 			high = fmaxf(high, car.pos.y);
 		}
 		CHECKF(high < 0.5f, "side climb %f", high);
@@ -217,8 +234,13 @@ static void lap(void)
 			in.throttle = car.speed < target ? 0.7f : 0.0f;
 			in.brake = car.speed > target + 4.0f ? 0.5f : 0.0f;
 			const bool flying = car.airborne;
-			physics_step(&d, &car, &in, &track, &terrain, DT);
-			hits += !flying && car.impact > 2.0f;
+			drive_step(&d, &car, &in);
+			/* Landing from a ramp is a jolt, not a collision. */
+			bool jump = false;
+			for (int r = 0; r < terrain.rampCount; ++r)
+				jump |= fvec3_len(fvec3_sub(car.pos, terrain.ramps[r].origin)) <
+					terrain.ramps[r].length + 55.0f;
+			hits += !jump && !flying && car.impact > 2.0f;
 		}
 		printf("  car %d lap: %.1f s, max offset %.1f m, %d hard contacts\n", id, frame * DT, worst, hits);
 		CHECKF(progress >= TRACK_POINTS, "car %d only reached %d/%d", id, progress, TRACK_POINTS);

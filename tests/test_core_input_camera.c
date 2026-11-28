@@ -84,46 +84,46 @@ static void camera(void)
 	F3DSInputState in;
 	memset(&in, 0, sizeof(in));
 	const FVec3 pos = fvec3(10.0f, 0.0f, 20.0f);
-	camera_update(&cam, car, pos, 0.0f, 0.0f, &in, 0.016f);
+	camera_update(&cam, car, pos, quat_yaw(0.0f), 0.0f, &in, 0.016f);
 	CHECK(fabsf(cam.eye.x - 10.0f) < 1e-3f && cam.eye.z < 20.0f - 7.0f);
 	CHECK(fabsf(cam.eye.y - cam.chaseHeight) < 1e-3f);
 
 	/* Orbit while stopped is kept: the player can look around the car. */
 	in.orbit = 1.0f;
-	for (int i = 0; i < 30; ++i) camera_update(&cam, car, pos, 0.0f, 0.0f, &in, 0.016f);
+	for (int i = 0; i < 30; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 0.0f, &in, 0.016f);
 	const float angle = cam.orbitYaw;
 	CHECK(fabsf(angle) > 0.8f);
 	CHECKF(cam.eye.x > pos.x + 1.0f || cam.eye.x < pos.x - 1.0f, "eye.x=%f", cam.eye.x);
 	CHECK(fabsf(cam.eye.y - cam.chaseHeight) < 1e-3f); /* horizontal only */
 	in.orbit = 0.0f;
-	for (int i = 0; i < 120; ++i) camera_update(&cam, car, pos, 0.0f, 0.0f, &in, 0.016f);
+	for (int i = 0; i < 120; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 0.0f, &in, 0.016f);
 	CHECK(fabsf(cam.orbitYaw - angle) < 1e-5f);
 	/* Setting off recentres. */
-	for (int i = 0; i < 200; ++i) camera_update(&cam, car, pos, 0.0f, 5.0f, &in, 0.016f);
+	for (int i = 0; i < 200; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 5.0f, &in, 0.016f);
 	CHECK(fabsf(cam.orbitYaw) < 0.01f);
 	/* Releasing the stick while driving recentres. */
 	in.orbit = -1.0f;
-	for (int i = 0; i < 30; ++i) camera_update(&cam, car, pos, 0.0f, 20.0f, &in, 0.016f);
+	for (int i = 0; i < 30; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 20.0f, &in, 0.016f);
 	CHECK(fabsf(cam.orbitYaw) > 0.8f);
 	in.orbit = 0.0f;
-	for (int i = 0; i < 200; ++i) camera_update(&cam, car, pos, 0.0f, 20.0f, &in, 0.016f);
+	for (int i = 0; i < 200; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 20.0f, &in, 0.016f);
 	CHECK(fabsf(cam.orbitYaw) < 0.01f);
 	/* A full turn stays wrapped. */
 	in.orbit = 1.0f;
-	for (int i = 0; i < 1000; ++i) camera_update(&cam, car, pos, 0.0f, 0.0f, &in, 0.016f);
+	for (int i = 0; i < 1000; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 0.0f, &in, 0.016f);
 	CHECK(fabsf(cam.orbitYaw) <= F3DS_PI + 1e-4f);
 
 	/* Distance and height are adjustable and bounded. */
 	memset(&in, 0, sizeof(in));
 	in.camDistance = 1;
 	in.camHeight = -1;
-	for (int i = 0; i < 1000; ++i) camera_update(&cam, car, pos, 0.0f, 0.0f, &in, 0.016f);
+	for (int i = 0; i < 1000; ++i) camera_update(&cam, car, pos, quat_yaw(0.0f), 0.0f, &in, 0.016f);
 	CHECK(cam.chaseDistance == 20.0f && cam.chaseHeight == 1.0f);
 
 	/* Cockpit: right-hand drive eye, independent of the orbit settings. */
 	memset(&in, 0, sizeof(in));
 	in.toggleView = 1;
-	camera_update(&cam, car, pos, 0.0f, 0.0f, &in, 0.016f);
+	camera_update(&cam, car, pos, quat_yaw(0.0f), 0.0f, &in, 0.016f);
 	CHECK(cam.mode == F3DS_CAM_COCKPIT);
 	CHECK(fabsf(cam.eye.x - (pos.x + car->seatX)) < 1e-4f);
 	CHECK(fabsf(cam.eye.y - car->eyeY) < 1e-4f);

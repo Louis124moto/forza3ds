@@ -13,7 +13,7 @@ Everything except the files marked **3DS** is portable and runs in the host test
 | core | `core/core.c`, `core/app.c`, `core/platform.c` (3DS) | Fixed-step clock, screens and game flow, console check |
 | input | `input/input.c`, `input/input_hw.c` (3DS) | Bindings, dead zone, sensitivity |
 | vehicle | `vehicle/vehicle.c`, `vehicle/catalog.c` | Mechanical definition and runtime state; catalogue and visual dimensions |
-| physics | `physics/physics.c`, `physics/collision.c` | Two-axle tyre-force model, ramps, collisions |
+| physics | `physics/physics.c`, `physics/collision.c` | 6-DOF rigid body, four suspensions and tires, drivetrain, jumps, rollover, water, collisions |
 | world | `world/track.c`, `world/terrain.c` | Demo road, obstacles, trees, ramps, gravel |
 | render | `render/camera.c`, `meshes.c`, `scene.c`, `renderer.c` (3DS), `vshader.v.pica` | Meshes built once at start, per-frame draw list, Citro3D submission |
 | ui | `ui/workshop.c`, `canvas.c`, `screens.c` | Workshop items and software-drawn lower screen |

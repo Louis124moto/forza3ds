@@ -13,11 +13,17 @@ void camera_init(F3DSCamera *cam)
 	cam->recenterSpeed = 2.5f;
 	cam->wasStopped = true;
 	cam->eye = fvec3(0.0f, 5.0f, -10.0f);
+	cam->up = fvec3(0.0f, 1.0f, 0.0f);
 }
 
-void camera_update(F3DSCamera *cam, const F3DSCarVisual *car, FVec3 pos, float yaw, float speed,
+void camera_update(F3DSCamera *cam, const F3DSCarVisual *car, FVec3 pos, FQuat orient, float speed,
 	const F3DSInputState *in, float dt)
 {
+	const F3DSBasis body = quat_basis(orient);
+	/* A rolling or flipping car must not whirl the chase view around. */
+	if (body.y.y > 0.6f)
+		cam->heading = atan2f(body.z.x, body.z.z);
+
 	if (in->toggleView)
 		cam->mode = cam->mode == F3DS_CAM_CHASE ? F3DS_CAM_COCKPIT : F3DS_CAM_CHASE;
 	cam->chaseDistance = clampf(cam->chaseDistance + in->camDistance * 5.0f * dt, 3.0f, 20.0f);
@@ -44,17 +50,21 @@ void camera_update(F3DSCamera *cam, const F3DSCarVisual *car, FVec3 pos, float y
 		}
 	}
 
-	const FVec3 f = yaw_forward(yaw), l = yaw_left(yaw);
 	if (cam->mode == F3DS_CAM_CHASE) {
+		const float yaw = cam->heading;
+		const FVec3 f = yaw_forward(yaw);
 		const float a = yaw + F3DS_PI + cam->orbitYaw;
 		cam->eye = fvec3(pos.x + sinf(a) * cam->chaseDistance, pos.y + cam->chaseHeight,
 			pos.z + cosf(a) * cam->chaseDistance);
 		const float ahead = 2.5f * cosf(cam->orbitYaw);
 		cam->target = fvec3(pos.x + f.x * ahead, pos.y + 0.9f, pos.z + f.z * ahead);
+		cam->up = fvec3(0.0f, 1.0f, 0.0f);
 	} else {
-		/* Cockpit: fixed standard position at the driver's eyes. */
-		cam->eye = fvec3(pos.x + f.x * car->eyeZ + l.x * car->seatX, pos.y + car->eyeY,
-			pos.z + f.z * car->eyeZ + l.z * car->seatX);
-		cam->target = fvec3(cam->eye.x + f.x * 10.0f, cam->eye.y - 1.1f, cam->eye.z + f.z * 10.0f);
+		/* Cockpit: fixed at the driver's eyes, moving with the body. */
+		const FVec3 seat = fvec3(car->seatX, car->eyeY, car->eyeZ);
+		cam->eye = fvec3_add(pos, basis_to_world(&body, seat));
+		cam->target = fvec3_add(pos, basis_to_world(&body,
+			fvec3_add(seat, fvec3(0.0f, -1.1f, 10.0f))));
+		cam->up = body.y;
 	}
 }

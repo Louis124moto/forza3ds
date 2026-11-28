@@ -19,10 +19,14 @@ static F3DSVehicleDef *current_def(F3DSApp *app) { return &app->garage.def[app->
 static void place_car_at_start(F3DSApp *app)
 {
 	const float yaw = atan2f(app->track.fwd[0].x, app->track.fwd[0].z);
+	const F3DSDemoMap map = { &app->track, &app->terrain };
+	F3DSGround ground;
+	demo_map_ground(&map, &ground);
 	app->car.visualModelId = app->garage.selected;
-	vehicle_state_reset(&app->car, current_def(app), app->track.pts[0], yaw);
+	physics_place(current_def(app), &app->car, &ground, app->track.pts[0], yaw);
 	app->prevPos = app->car.pos;
 	app->prevYaw = app->car.yaw;
+	app->prevOrient = app->car.orient;
 	app->pendingGearUp = app->pendingGearDown = 0;
 	app->camera.orbitYaw = 0.0f;
 	app->camera.wasStopped = true;
@@ -313,7 +317,9 @@ static void update_drive(F3DSApp *app, int steps)
 		app->pendingGearUp = app->pendingGearDown = 0;
 		app->prevPos = app->car.pos;
 		app->prevYaw = app->car.yaw;
-		physics_step(current_def(app), &app->car, &step, &app->track, &app->terrain, app->loop.dt);
+		app->prevOrient = app->car.orient;
+		const F3DSDemoMap map = { &app->track, &app->terrain };
+		demo_map_step(&map, current_def(app), &app->car, &step, app->loop.dt);
 		impact = fmaxf(impact, app->car.impact);
 	}
 	if (steps > 0)
@@ -408,15 +414,19 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	if (app->screen == F3DS_SCREEN_DRIVE) {
 		F3DSView v;
 		app_view(app, &v);
-		camera_update(&app->camera, catalog_visual(v.carId), v.pos, v.yaw, app->car.speed,
+		camera_update(&app->camera, catalog_visual(v.carId), v.pos, v.orient, app->car.speed,
 			&app->input, dt);
+		/* The chase view stays above the ground behind the car. */
+		if (app->camera.mode == F3DS_CAM_CHASE)
+			app->camera.eye.y = fmaxf(app->camera.eye.y,
+				terrain_height(&app->terrain, app->camera.eye.x, app->camera.eye.z) + 0.6f);
 	} else if (app->screen == F3DS_SCREEN_PAUSE ||
 		   (app->screen == F3DS_SCREEN_SETTINGS && !in_garage(app))) {
 		/* Preview camera settings without letting the pause inputs move it. */
 		F3DSInputState still;
 		memset(&still, 0, sizeof(still));
 		F3DSCamera *cam = &app->camera;
-		camera_update(cam, catalog_visual(app->garage.selected), app->car.pos, app->car.yaw,
+		camera_update(cam, catalog_visual(app->garage.selected), app->car.pos, app->car.orient,
 			0.0f, &still, 0.0f);
 	}
 }
@@ -450,9 +460,13 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		/* Inspection camera orbiting the car inside the garage. */
 		v->pos = app->track.pts[0];
 		v->yaw = 0.0f;
+		v->orient = quat_yaw(0.0f);
+		v->groundY = v->pos.y;
+		v->groundNormal = fvec3(0.0f, 1.0f, 0.0f);
 		v->eye = fvec3(v->pos.x + sinf(app->inspectAngle) * 6.4f, 2.5f,
 			v->pos.z + cosf(app->inspectAngle) * 6.4f);
 		v->target = fvec3(v->pos.x, 0.6f, v->pos.z);
+		v->up = fvec3(0.0f, 1.0f, 0.0f);
 		return;
 	}
 	const float a = app->screen == F3DS_SCREEN_DRIVE ? core_loop_alpha(&app->loop) : 1.0f;
@@ -461,14 +475,24 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->cockpit = app->camera.mode == F3DS_CAM_COCKPIT;
 	v->eye = app->camera.eye;
 	v->target = app->camera.target;
+	v->up = app->camera.up;
 
-	const FVec3 f = yaw_forward(v->yaw);
-	const float half = v->def->wheelBase * 0.5f;
-	const float front = terrain_height(&app->terrain, v->pos.x + f.x * half, v->pos.z + f.z * half);
-	const float rear = terrain_height(&app->terrain, v->pos.x - f.x * half, v->pos.z - f.z * half);
+	/* Blend the two last orientations along the shorter way. */
+	const FQuat p = app->prevOrient, q = app->car.orient;
+	const float sign = p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z < 0.0f ? -1.0f : 1.0f;
+	const FQuat mix = { lerpf(p.w, q.w * sign, a), lerpf(p.x, q.x * sign, a),
+		lerpf(p.y, q.y * sign, a), lerpf(p.z, q.z * sign, a) };
+	v->orient = quat_normalize(mix);
+
 	v->groundY = terrain_height(&app->terrain, v->pos.x, v->pos.z);
+	const float e = 1.0f;
+	const float dx = terrain_height(&app->terrain, v->pos.x + e, v->pos.z) -
+		terrain_height(&app->terrain, v->pos.x - e, v->pos.z);
+	const float dz = terrain_height(&app->terrain, v->pos.x, v->pos.z + e) -
+		terrain_height(&app->terrain, v->pos.x, v->pos.z - e);
 	/* Sides and backs of ramps are steps, not slopes. */
-	v->groundPitch = fabsf(front - rear) < 0.8f ? atan2f(front - rear, v->def->wheelBase) : 0.0f;
+	v->groundNormal = fvec3_normalize(fvec3(-clampf(dx / (2.0f * e), -0.5f, 0.5f), 1.0f,
+		-clampf(dz / (2.0f * e), -0.5f, 0.5f)));
 }
 
 bool app_audio_paused(const F3DSApp *app)
