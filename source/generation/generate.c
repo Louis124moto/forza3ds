@@ -63,6 +63,7 @@ uint32_t world_checksum(const F3DSWorld *w)
 	h = mix(h, w->biome, (size_t)WORLD_BN * WORLD_BN);
 	h = mix(h, w->samples, sizeof(F3DSRoadSample) * (size_t)w->sampleCount);
 	h = mix(h, w->buildings, sizeof(F3DSBuilding) * (size_t)w->buildingCount);
+	h = mix(h, w->ramps, sizeof(F3DSRamp) * (size_t)w->rampCount);
 	for (int i = 0; i < w->siteCount; ++i) {
 		h = mix(h, &w->sites[i].x, sizeof(float) * 4);
 		h = mix(h, w->sites[i].name, sizeof(w->sites[i].name));
@@ -158,6 +159,7 @@ bool world_generate(F3DSWorld *w, uint32_t seed, uint32_t detail, F3DSProgress p
 		for (size_t i = 0; i < nh; ++i)
 			w->height[i] = (int16_t)lroundf(clampf(g.h[i], -1000.0f, 1000.0f) / WORLD_HEIGHT_UNIT);
 		arrival_points(w);
+		gen_ramps(&g);
 		const F3DSSite *start = &w->sites[0];
 		w->spawnX = start->roadX;
 		w->spawnZ = start->roadZ;

@@ -108,7 +108,8 @@ static void vegetation(const F3DSWorld *w, F3DSSector *s, F3DSRng *r, float x0, 
 			if (slope > 4.2f && kind != F3DS_PROP_ROCK)
 				continue;
 			const bool small = kind == F3DS_PROP_BUSH;
-			if (road_clearance(w, x, z) < (small ? 2.5f : 4.5f) || near_building(w, x, z, 2.5f, NULL))
+			if (road_clearance(w, x, z) < (small ? 2.5f : 4.5f) || near_building(w, x, z, 2.5f, NULL) ||
+			    world_ramp_height(w, x, z) >= 0.0f)
 				continue;
 			add(s, kind, x, y, z, yaw, scale, biome == F3DS_BIOME_SNOW ? 1 : (int)(pick) & 1);
 		}
@@ -351,6 +352,26 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 				}
 			}
 		}
+	/* The sides and the high end of a ramp are walls. */
+	for (int i = 0; i < w->rampCount; ++i) {
+		const F3DSRamp *r = &w->ramps[i];
+		if (fabsf(x - r->x) > radius + r->length + 2.0f || fabsf(z - r->z) > radius + r->length + 2.0f)
+			continue;
+		const float s = sinf(r->yaw), c = cosf(r->yaw), half = r->width * 0.5f;
+		for (int k = 1; k < 4; ++k) {
+			const float along = (k + 0.5f) * r->length / 4.0f;
+			const float top = r->height * (float)k / 4.0f - 0.1f;
+			for (int side = -1; side <= 1; side += 2) {
+				const F3DSCollider o = { r->x + s * along + c * half * side,
+					r->z + c * along - s * half * side, 0.08f, r->length / 8.0f, r->yaw,
+					r->y - 1.0f, r->y + top, F3DS_COLLIDER_BOX };
+				n = keep(&o, x, z, radius, out, n, max);
+			}
+		}
+		const F3DSCollider end = { r->x + s * (r->length + 0.05f), r->z + c * (r->length + 0.05f),
+			half, 0.08f, r->yaw, r->y - 1.0f, r->y + r->height - 0.3f, F3DS_COLLIDER_BOX };
+		n = keep(&end, x, z, radius, out, n, max);
+	}
 	/* Props and rails belong to the sector their position starts in; rails and
 	 * parked cars reach a few metres beyond it. */
 	const float edge = radius + 9.0f;

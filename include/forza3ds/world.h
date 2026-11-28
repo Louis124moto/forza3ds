@@ -11,7 +11,7 @@
 #include "vehicle.h"
 
 /* Bump when the same seed no longer produces the same island. */
-#define WORLD_GEN_VERSION 1u
+#define WORLD_GEN_VERSION 2u
 
 #define WORLD_SIZE 8192.0f
 #define WORLD_HALF 4096.0f
@@ -33,6 +33,7 @@
 #define WORLD_SITE_MAX 24
 #define WORLD_BUILDING_MAX 1400
 #define WORLD_FALL_MAX 48
+#define WORLD_RAMP_MAX 24
 
 typedef enum {
 	F3DS_BIOME_OCEAN = 0,
@@ -137,6 +138,13 @@ typedef struct {
 	float x, z, top, bottom, width, yaw;
 } F3DSWaterfall;
 
+/* A jump ramp on one side of a straight road. It starts at (x, z), at road
+ * height, and rises along yaw to "height" after "length" metres. */
+typedef struct {
+	float x, z, y, yaw;
+	float length, width, height;
+} F3DSRamp;
+
 typedef struct {
 	uint32_t seed, detail, version;
 
@@ -160,6 +168,8 @@ typedef struct {
 
 	F3DSWaterfall falls[WORLD_FALL_MAX];
 	int fallCount;
+	F3DSRamp ramps[WORLD_RAMP_MAX];
+	int rampCount;
 
 	float spawnX, spawnZ, spawnYaw;
 
@@ -186,6 +196,8 @@ float world_terrain_height(const F3DSWorld *w, float x, float z);
 float world_height(const F3DSWorld *w, float x, float z);
 F3DSSurface world_surface(const F3DSWorld *w, float x, float z);
 F3DSBiome world_biome(const F3DSWorld *w, float x, float z);
+/* Ramp covering (x, z): its extra height above the road, or -1. */
+float world_ramp_height(const F3DSWorld *w, float x, float z);
 /* Water surface height at (x, z), or WORLD_DRY. */
 float world_water_level(const F3DSWorld *w, float x, float z);
 

@@ -54,5 +54,7 @@ bool gen_road_index(F3DSGen *g);
 bool gen_carve_roads(F3DSGen *g);
 bool gen_buildings(F3DSGen *g);
 bool gen_biomes(F3DSGen *g);
+/* Needs the finished heights, roads and biomes. */
+void gen_ramps(F3DSGen *g);
 
 #endif

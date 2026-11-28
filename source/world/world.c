@@ -112,7 +112,24 @@ float world_height(const F3DSWorld *w, float x, float z)
 		if (h.distance < h.half + SHOULDER && (best.sample < 0 || h.distance < best.distance))
 			best = h;
 	}
-	return weight > 0.0f ? lerpf(ground, sum / weight, cover) : ground;
+	const float deck = weight > 0.0f ? lerpf(ground, sum / weight, cover) : ground;
+	const float ramp = world_ramp_height(w, x, z);
+	return ramp >= 0.0f ? deck + ramp : deck;
+}
+
+float world_ramp_height(const F3DSWorld *w, float x, float z)
+{
+	for (int i = 0; i < w->rampCount; ++i) {
+		const F3DSRamp *r = &w->ramps[i];
+		const float dx = x - r->x, dz = z - r->z;
+		if (fabsf(dx) > 16.0f || fabsf(dz) > 16.0f)
+			continue;
+		const float s = sinf(r->yaw), c = cosf(r->yaw);
+		const float along = dx * s + dz * c, across = dx * c - dz * s;
+		if (along >= 0.0f && along <= r->length && fabsf(across) <= r->width * 0.5f)
+			return r->height * along / r->length;
+	}
+	return -1.0f;
 }
 
 static int biome_index(float v)
@@ -150,6 +167,9 @@ float world_water_level(const F3DSWorld *w, float x, float z)
 F3DSSurface world_surface(const F3DSWorld *w, float x, float z)
 {
 	F3DSRoadHit hit;
+	/* Ramps are surfaced. */
+	if (w->rampCount && world_ramp_height(w, x, z) >= 0.0f)
+		return F3DS_SURFACE_ASPHALT;
 	if (world_road_nearest(w, x, z, 5.5f, &hit) && hit.distance <= hit.half) {
 		const int type = w->samples[hit.sample].type;
 		return type == F3DS_ROAD_DIRT ? F3DS_SURFACE_DIRT :
