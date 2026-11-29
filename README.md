@@ -1,31 +1,69 @@
 # Forza3DS
 
-Native 3D driving-game demo for **New Nintendo 3DS / New Nintendo 3DS XL**, written in C
-with devkitARM, libctru and Citro3D.
+A native 3D driving game for **New Nintendo 3DS / New Nintendo 3DS XL**, written in C for ARM11 with **devkitARM, libctru and Citro3D**. It is a standalone homebrew application, not an emulator or a port of the original Forza engine.
 
-> **Not yet validated on a physical console.** The game logic is covered by host tests and
-> the 3DSX builds, but display, sound, controls and performance still have to be checked on
-> a real New 3DS (checklist below).
+The current build is a playable free-driving prototype built around a procedurally generated 8 × 8 km island, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. It has been tried on real New 3DS hardware; the 30 FPS target is not a measured or guaranteed performance figure.
 
-## What is implemented
+## Current features
 
-- Main menu: Mode Libre, Mode Progression (information screen only), settings, quit.
-- Four cars (rear-wheel coupé, turbo 4x4, small front-wheel hatchback, V8), all available.
-- 3D garage and workshop: engine and parts, turbo, rev limit, gearbox (up to 10 gears),
-  three differentials, suspension per axle, six tyre types, brakes, paint and rim colour.
-  Changes apply immediately to physics and sound; no tuning ceiling on boost or revs.
-- Driving: tyre-force model with load transfer, asphalt / gravel / grass, handbrake,
-  automatic or manual gearbox, optional ABS and traction control.
-- Demo road with barriers, posts, crates, trees, torii gates, ramps and gravel zones.
-- Chase camera (C-stick orbit, adjustable distance and height) and cockpit camera with
-  steering wheel and dials.
-- Lower screen: speed, rev gauge, gear, boost, surface, aid lamps, map.
-- Procedural engine, wind and tyre sound; muffled in the cockpit; separate volumes.
-- Settings (bindings, camera, aids, simulation rate, 30/60 FPS limit, FPS counter, HUD,
-  draw distance, shadows, volumes) saved automatically; Mode Libre garage saved on request.
-- Pause, and automatic pause when the lid is closed or HOME is pressed.
+### World and exploration
 
-## Controls (default)
+- Seeded **8,192 × 8,192 metre island**. The same seed and generator version reproduce the same terrain, roads, settlements and buildings.
+- Independent generation seeds keep terrain, biomes, roads, settlements, buildings and small scenery from changing one another.
+- Mountain ranges, a volcano, coastlines, beaches, plains, farmland, forests, bamboo, highlands, rocky and snowy areas.
+- Rivers, lakes and waterfalls.
+- A generated road network with main roads, secondary roads, streets and dirt tracks. The generator builds routes around the terrain and supports bridges and earthworks.
+- City, industrial area, villages, harbour and other named points of interest.
+- Buildings and per-sector scenery: houses, shops, apartment blocks, factories, warehouses, shrines, torii gates, trees, bamboo, rocks, bushes, lamps, rails, parked cars and roadside obstacles.
+- Up to 24 seeded jump ramps.
+- Island seed selection, map, destination selection and fast travel.
+- Nearby scenery geometry is streamed by sector, with separate near/far geometry levels.
+
+### Cars and workshop
+
+- **16 fictional vehicles**, with different body proportions and mechanical characteristics: kei car, hatchback, coupé, roadster, supercar, SUV, 4x4, pick-up, saloon, estate, V12 grand tourer, buggy, van, classic car and drift coupé.
+- Mode Libre gives access to the full catalogue without purchases or progression unlocks.
+- 3D vehicle inspection and workshop pages for engine, turbo, rev limit, gearbox, differentials, suspension, tyres, brakes, paint and wheel colour.
+- Mechanical changes feed into the driving simulation; engine configuration also changes the generated engine sound.
+- The free garage can be saved manually and restored.
+
+### Vehicle simulation
+
+- Six-degree-of-freedom rigid-body vehicle dynamics.
+- Four independently simulated wheels, each with its own rotation, suspension and tyre forces.
+- Spring/damper suspension, anti-roll bars, suspension travel and load transfer.
+- Combined longitudinal and lateral tyre slip, with grip depending on tyre, wheel load and surface.
+- Distinct asphalt, gravel, grass, dirt, sand and water interactions. Loose surfaces include bumps, winding ruts and wheel digging under wheelspin.
+- Engine inertia, clutch, gearbox, differentials and automatic/manual transmission.
+- Steering response varies with speed. With driving aids disabled, the simulation does not automatically correct the steering, heading or vehicle path: understeer and oversteer come from tyre forces and available grip.
+- Independently configurable driving aids:
+  - **ABS** modulates braking to limit wheel lock.
+  - **TCS** intervenes on drive torque when driven wheels spin.
+  - **ESC** intervenes through engine-torque reduction only; it does not selectively brake wheels or steer the car.
+- Jumps with free wheel movement while airborne, suspension-based landings and damage to suspension alignment/damping after hard landings.
+- Vehicle/obstacle collisions, body contact, rollover recovery and water drag.
+
+### Graphics and cameras
+
+- Native Citro3D renderer for the PICA200 GPU.
+- Procedurally generated textures for ground, rocks, roads, buildings, foliage, water and environment elements; no external texture pack is required.
+- Sun and vehicle shadows.
+- Reflective materials for vehicle paint, glass and water.
+- Dynamic daylight with a day/night cycle, sunrise/sunset colour changes and moonlit night lighting.
+- Sector-based world rendering with level of detail and configurable draw distance.
+- Chase camera with C-stick orbit and adjustable distance/height; cockpit camera with steering wheel and dashboard.
+- The lower screen provides the driving HUD and island map.
+
+### Audio, controls and saving
+
+- Procedural engine sound updated from engine speed/load and workshop configuration.
+- Separate engine and ambience volume settings; audio is paused with the game pause flow.
+- Rebindable driving controls, Circle Pad sensitivity and dead-zone settings.
+- Settings include camera, simulation profile, 30/60 FPS limit, HUD/FPS display, draw distance, shadows, time of day and audio volumes.
+- Settings are saved automatically. The Mode Libre garage is saved on request.
+- Versioned, checksummed save files with validation, temporary-file writes and backup handling.
+
+## Controls (defaults)
 
 | Control | Action |
 |---|---|
@@ -33,57 +71,68 @@ with devkitARM, libctru and Citro3D.
 | A | Accelerator (hold B at rest to reverse in automatic) |
 | B | Brake |
 | Y | Handbrake |
-| L / R | Downshift / upshift (manual gearbox) |
-| C-stick | Camera orbit |
-| X | Chase / cockpit view |
-| SELECT | Map |
+| L / R | Downshift / upshift in manual mode |
+| C-stick | Chase-camera orbit |
+| X | Toggle chase / cockpit camera |
+| SELECT | Island map |
 | START | Pause |
-| R (garage) | Rev the engine |
+| R in the garage | Rev the engine |
 
-Driving buttons can be reassigned in the settings. In menus: D-pad or Circle Pad to move,
-left/right to adjust, A to confirm, B to go back.
+Driving buttons can be reassigned in Settings. In menus, use the D-pad or Circle Pad to navigate, left/right to adjust, A to confirm and B to go back. The island menu lets you choose the world seed and travel destinations.
 
 ## Build
 
-Install devkitPro with the 3DS packages (devkitARM, libctru, picasso, Citro3D), then:
+Install devkitPro with the New 3DS packages, including devkitARM, libctru, picasso and Citro3D.
+
+From the repository root:
 
 ```sh
-make            # forza3ds.3dsx
-make PROFILE=1  # same, with timing log in sdmc:/3ds/forza3ds/perf.csv
+make
 ```
 
-Copy `forza3ds.3dsx` to `sdmc:/3ds/` and start it from the Homebrew Launcher.
-Sound needs the DSP firmware dump `sdmc:/3ds/dspfirm.cdc`.
+This produces `forza3ds.3dsx`. To enable the frame-timing CSV profiler:
 
-## Test
+```sh
+make PROFILE=1
+```
+
+Copy the 3DSX to the SD card and launch it with the Homebrew Launcher. The DSP firmware dump is required for sound:
+
+```
+sdmc:/3ds/forza3ds/dspfirm.cdc
+```
+
+## Tests and CI
+
+The hardware-independent modules have deterministic host tests, built with AddressSanitizer and UndefinedBehaviorSanitizer. They cover application flow, input/camera, vehicle physics, the generated island, rendering helpers, saves, workshop and audio synthesis.
 
 ```sh
 git clone https://github.com/devkitPro/citro3d.git /tmp/citro3d
 CITRO3D_DIR=/tmp/citro3d tests/run.sh
 ```
 
-GitHub Actions builds the 3DSX (uploaded as an artifact) and runs these tests.
+GitHub Actions is configured to:
+1. Build the native 3DSX with devkitARM and Citro3D.
+2. Upload the 3DSX as a workflow artifact.
+3. Check that the 3DSX relocations are accepted by the Homebrew loader.
+4. Run the deterministic host tests.
 
-## Console checklist (to do on a New 3DS)
+A successful host test or cross-compilation does **not** prove correct behaviour or target performance on a physical console.
 
-1. The game starts, both screens display, and it quits cleanly.
-2. Menu → car → workshop → drive → pause → workshop.
-3. Circle Pad steers both ways at low and high speed; braking, reverse, handbrake, collisions.
-4. Chase and cockpit views; no geometry crossing the camera.
-5. Engine sound without crackle; changes with parts, revs and cockpit view.
-6. Close the lid while driving: the game stays paused on reopening.
-7. Restart: settings and saved garage are restored.
-8. With `make PROFILE=1`, drive a few laps and send back `perf.csv` (target: stable 30 FPS).
+## Known limitations / not implemented
 
-## Not implemented yet
-
-Progression mode (collection, money, discoveries, races, AI), the procedural island,
-biomes and day/night cycle, OBJ import, positional audio, reverb and biome ambiences,
-texture quality (the game has no textures).
+- Mode Progression is currently an information/placeholder screen. The collection, discovery, economy, race rewards and progression save system are not implemented.
+- There are no AI opponents or road traffic.
+- Custom OBJ/MTL model import from the SD card is not implemented; cars and scenery use the built-in procedural meshes.
+- The island is generated from code; there is no external world editor or user-authored map importer.
+- Positional audio, reverb and biome-specific ambient soundscapes are not implemented.
+- Texture quality is not a user-adjustable setting.
+- Stereoscopic 3D is not part of the current build.
+- Stable 30 FPS across the island has not yet been established by published real-hardware profiling.
 
 ## Documentation
 
-- [TODO.md](TODO.md) — scope and checklist
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [docs/COORDINATE_CONVENTIONS.md](docs/COORDINATE_CONVENTIONS.md)
-- [docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md) — planned OBJ pipeline
+- [TODO.md](TODO.md) — project scope, implementation checklist and remaining work
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — engine architecture (some sections still describe the earlier demo roadmap)
+- [docs/COORDINATE_CONVENTIONS.md](docs/COORDINATE_CONVENTIONS.md) — world axes, units and rendering conventions
+- [docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md) — planned external OBJ/MTL asset pipeline
