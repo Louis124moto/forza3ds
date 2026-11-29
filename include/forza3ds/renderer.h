@@ -13,7 +13,7 @@ typedef struct {
 
 /* Builds textures and fixed geometry and starts the sector builder. Returns
  * false on allocation or GPU failure. */
-bool renderer_init(void);
+bool renderer_init(bool newModel);
 void renderer_exit(void);
 /* Stops using the island: call before it is freed or regenerated. */
 void renderer_wait_idle(void);

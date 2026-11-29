@@ -76,15 +76,17 @@ static void worker(void *unused)
 	}
 }
 
-/* The New 3DS has spare cores for applications; fall back to this one. */
-static void worker_start(void)
+/* The New 3DS has a spare core for applications. Elsewhere the system core
+ * lends part of its time, and without it the sectors are built between two
+ * frames. */
+static void worker_start(bool newModel)
 {
 	LightEvent_Init(&s_start, RESET_ONESHOT);
 	LightEvent_Init(&s_done, RESET_ONESHOT);
 	s_quit = s_busy = false;
 	s32 priority = 0x30;
 	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
-	s_thread = threadCreate(worker, NULL, WORKER_STACK, priority + 1, 2, false);
+	s_thread = newModel ? threadCreate(worker, NULL, WORKER_STACK, priority + 1, 2, false) : NULL;
 	if (!s_thread && R_SUCCEEDED(APT_SetAppCpuTimeLimit(30)))
 		s_thread = threadCreate(worker, NULL, WORKER_STACK, priority + 1, 1, false);
 }
@@ -553,7 +555,7 @@ static bool buffers_init(void)
 	return true;
 }
 
-bool renderer_init(void)
+bool renderer_init(bool newModel)
 {
 	if (!C3D_Init(COMMAND_BUFFER))
 		return false;
@@ -582,7 +584,7 @@ bool renderer_init(void)
 	AttrInfo_AddLoader(attr, 2, GPU_BYTE, 4);
 	AttrInfo_AddLoader(attr, 3, GPU_UNSIGNED_BYTE, 4);
 
-	worker_start();
+	worker_start(newModel);
 	s_fpsLimit = 0;
 	return true;
 }

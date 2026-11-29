@@ -1,6 +1,7 @@
 // Minimal headless libretro frontend: runs a 3DSX in the Azahar core with the
 // software renderer, feeds scripted input and writes screenshots (PPM).
 //   frontend core.so game.3dsx script.txt workdir
+// Set F3DS_OLD3DS=1 to emulate an Old 3DS instead of a New 3DS.
 // Script commands, one per line:
 //   run N              advance N video frames
 //   hold BTN           keep a button down   (A B X Y L R START SELECT UP DOWN LEFT RIGHT)
@@ -62,6 +63,8 @@ static bool environment(unsigned cmd, void *data) {
             for (size_t i = 0; i < sizeof options / sizeof *options; ++i)
                 if (strcmp(v->key, options[i].k) == 0) {
                     v->value = options[i].v;
+                    if (strcmp(v->key, "citra_is_new_3ds") == 0 && getenv("F3DS_OLD3DS"))
+                        v->value = "Old 3DS";
                     return true;
                 }
             v->value = NULL;

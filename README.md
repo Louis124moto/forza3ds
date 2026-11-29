@@ -1,8 +1,10 @@
 # Forza3DS
 
-A native 3D driving game for **New Nintendo 3DS / New Nintendo 3DS XL**, written in C for ARM11 with **devkitARM, libctru and Citro3D**. It is a standalone homebrew application, not an emulator or a port of the original Forza engine.
+A native 3D driving game for the **Nintendo 3DS family**, written in C for ARM11 with **devkitARM, libctru and Citro3D**. It is a standalone homebrew application, not an emulator or a port of the original Forza engine.
 
 The current build is a playable free-driving prototype built around a procedurally generated 8 × 8 km island, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. The user reports that the game runs at a stable **60 FPS with every graphics setting at maximum**, with no observed frame-rate drops, on their New 3DS hardware.
+
+**Old 3DS / 2DS** consoles are accepted too, with the same features and settings. The game does not detect or change any setting for them: lower what is needed in the settings menu. The 804 MHz clock, the extra cores and the extra memory of the New 3DS are only used when present. Performance on the older consoles has not been measured on hardware.
 
 ## Current features
 
@@ -84,7 +86,7 @@ Driving buttons can be reassigned in Settings. In menus, use the D-pad or Circle
 
 ## Build
 
-Install devkitPro with the New 3DS packages, including devkitARM, libctru, picasso and Citro3D.
+Install devkitPro with the 3DS packages, including devkitARM, libctru, picasso and Citro3D.
 
 From the repository root:
 

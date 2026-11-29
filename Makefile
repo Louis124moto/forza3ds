@@ -24,7 +24,7 @@ GRAPHICS    :=  gfx
 GFXBUILD    :=  $(BUILD)
 
 APP_TITLE       := Forza3DS
-APP_DESCRIPTION := Native New 3DS driving game prototype
+APP_DESCRIPTION := Native 3DS driving game
 APP_AUTHOR      := Louis124moto
 
 #---------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 ## Target
 
-Native New Nintendo 3DS application written in C (gnu11) with devkitARM, libctru and Citro3D.
+Native Nintendo 3DS application (New and Old models) written in C (gnu11) with devkitARM, libctru and Citro3D.
 
 ## Layers
 
@@ -10,7 +10,7 @@ Everything except the files marked **3DS** is portable and runs in the host test
 
 | Module | Files | Role |
 |---|---|---|
-| core | `core/core.c`, `core/app.c`, `core/platform.c` (3DS) | Fixed-step clock, screens and game flow, console check |
+| core | `core/core.c`, `core/app.c`, `core/platform.c` (3DS) | Fixed-step clock, screens and game flow; memory split and New 3DS features |
 | input | `input/input.c`, `input/input_hw.c` (3DS) | Bindings, dead zone, sensitivity |
 | vehicle | `vehicle/vehicle.c`, `vehicle/catalog.c` | Mechanical definition and runtime state; catalogue and visual dimensions |
 | physics | `physics/physics.c`, `physics/collision.c` | 6-DOF rigid body, four suspensions and tires, drivetrain, jumps, rollover, water, collisions |

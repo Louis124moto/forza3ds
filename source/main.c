@@ -120,14 +120,9 @@ int main(void)
 {
 	gfxInitDefault();
 	F3DSPlatformInfo platform;
-	if (!platform_init(&platform)) {
-		fatal("Une New Nintendo 3DS est requise.");
-		gfxExit();
-		return 0;
-	}
-
+	platform_init(&platform);
 	app_init(&s_app, DATA_DIR);
-	if (!renderer_init()) {
+	if (!renderer_init(platform.isNew3DS)) {
 		fatal("Impossible d'initialiser le rendu 3D\n(mémoire insuffisante).");
 		gfxExit();
 		return 1;

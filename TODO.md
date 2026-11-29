@@ -20,6 +20,26 @@
 ## Graphismes de la démo (repris de main) — 27/11/2026
 La série de commits de `main` (jour/nuit puis retours arrière, textures) a été fusionnée dans l'historique et réimplémentée sur cette branche : les textures y avaient les octets inversés (le PICA200 attend A,B,G,R) et la gravité de la physique valait 24 m/s².
 
+## Réglages, île, végétation, routes et style — 29/11/2026
+Demande du porteur du projet, précisée le soir même (cel shading « BD marqué », style réaliste conservé en option, carrefours à plat uniquement, île de 2 à 12 km).
+
+### Old 3DS
+- [x] Supprimer le blocage au démarrage sur Old 3DS / 2DS, sans aucun message : mêmes fonctions et mêmes réglages que sur New 3DS, c'est l'utilisateur qui les ajuste selon les performances (aucune détection automatique des réglages).
+- [x] Sur Old 3DS, ne pas utiliser les cœurs, l'horloge 804 MHz et la mémoire qui n'existent pas ; aucun plantage faute de mémoire.
+
+### LOD et affichage
+- [ ] Réglage libre du niveau de détail (LOD) : distances réglables à la valeur près.
+- [ ] Anticrénelage réglable et désactivable.
+
+### Générateur d'île
+- [ ] Taille de l'île réglable de 2 à 12 km par pas de 1 km.
+- [ ] Végétation générée de façon réaliste : vraies forêts denses (massifs, lisières, clairières, sous-bois, essences selon biome, altitude et pente), arbres isolés et bosquets ailleurs.
+- [ ] Routes jamais superposées ni collées : elles ne se rencontrent qu'à des carrefours à plat, propres et nivelés.
+
+### Style cel shading
+- [ ] Rendu « BD marqué » par défaut : ombres en 2 ou 3 aplats nets, contours noirs (voitures, arbres, bâtiments), couleurs vives, textures très lissées.
+- [ ] Style réaliste actuel conservé, au choix dans les réglages ; contours désactivables.
+
 ## Points à clarifier avec le porteur du projet
 - Pluie : « soleil uniquement » contre « adapter les sons à la pluie et aux surfaces mouillées ». Non implémenté.
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.
@@ -33,7 +53,7 @@ La série de commits de `main` (jour/nuit puis retours arrière, textures) a ét
 Jeu de conduite 3D natif pour New Nintendo 3DS, écrit en C avec devkitARM, libctru et Citro3D. Priorité à une démo de conduite très soignée avant le monde complet.
 
 ## Contraintes
-- [ ] Cible : New Nintendo 3DS / New Nintendo 3DS XL (ARM11).
+- [ ] Cible : New Nintendo 3DS / New Nintendo 3DS XL (ARM11) ; Old 3DS / 2DS acceptées depuis le 29/11 (réglages au choix de l'utilisateur, performances non garanties).
 - [x] Exécutable natif 3DSX.
 - [ ] Objectif : 30 FPS stables, à mesurer sur console réelle.
 - [ ] Pas de 3D stéréoscopique dans la première version.
