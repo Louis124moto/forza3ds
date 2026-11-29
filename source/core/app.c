@@ -1,9 +1,14 @@
 #include "app.h"
 #include "physics.h"
+#include "rng.h"
 #include <stdio.h>
 #include <string.h>
 
 #define MAX_CATCH_UP (6.0f / 60.0f)
+#define NEAR_COLLIDERS 48
+#define COLLIDER_RADIUS 14.0f
+/* Seconds under water before the car is brought back to a road. */
+#define SUNK_LIMIT 2.0f
 
 static void touch(F3DSApp *app) { app->uiRevision++; }
 
@@ -16,14 +21,28 @@ static void notify(F3DSApp *app, const char *text)
 
 static F3DSVehicleDef *current_def(F3DSApp *app) { return &app->garage.def[app->garage.selected]; }
 
-static void place_car_at_start(F3DSApp *app)
+static float ground_height(const void *ctx, float x, float z) { return world_height(ctx, x, z); }
+static F3DSSurface ground_surface(const void *ctx, float x, float z) { return world_surface(ctx, x, z); }
+static float ground_water(const void *ctx, float x, float z) { return world_water_level(ctx, x, z); }
+
+void app_ground(const F3DSApp *app, F3DSGround *out)
 {
-	const float yaw = atan2f(app->track.fwd[0].x, app->track.fwd[0].z);
-	const F3DSDemoMap map = { &app->track, &app->terrain };
+	/* Flat asphalt until an island is loaded. */
+	memset(out, 0, sizeof(*out));
+	if (!app->worldReady)
+		return;
+	out->ctx = &app->world;
+	out->height = ground_height;
+	out->surface = ground_surface;
+	out->water = ground_water;
+}
+
+static void place_car(F3DSApp *app, float x, float z, float yaw)
+{
 	F3DSGround ground;
-	demo_map_ground(&map, &ground);
+	app_ground(app, &ground);
 	app->car.visualModelId = app->garage.selected;
-	physics_place(current_def(app), &app->car, &ground, app->track.pts[0], yaw);
+	physics_place(current_def(app), &app->car, app->worldReady ? &ground : NULL, fvec3(x, 0.0f, z), yaw);
 	app->prevPos = app->car.pos;
 	app->prevYaw = app->car.yaw;
 	app->prevOrient = app->car.orient;
@@ -32,6 +51,26 @@ static void place_car_at_start(F3DSApp *app)
 	app->camera.wasStopped = true;
 	app->camera.recentering = false;
 	app->loop.accumulator = 0.0f;
+}
+
+static void place_car_at_start(F3DSApp *app)
+{
+	place_car(app, app->world.spawnX, app->world.spawnZ, app->world.spawnYaw);
+}
+
+/* Puts the car back on the closest road, heading the way it already was. */
+static void place_car_on_road(F3DSApp *app)
+{
+	F3DSRoadHit hit;
+	if (!app->worldReady || !world_road_search(&app->world, app->car.pos.x, app->car.pos.z, &hit)) {
+		place_car_at_start(app);
+		return;
+	}
+	const F3DSRoadSample *a = &app->world.samples[hit.sample], *b = a + 1;
+	float yaw = atan2f(b->x - a->x, b->z - a->z);
+	if (fabsf(wrap_angle(yaw - app->car.yaw)) > 0.5f * F3DS_PI)
+		yaw = wrap_angle(yaw + F3DS_PI);
+	place_car(app, hit.x, hit.z, yaw);
 }
 
 static void camera_from_settings(F3DSApp *app)
@@ -95,15 +134,43 @@ void app_init(F3DSApp *app, const char *dataDir)
 			app->messageTime = 6.0f;
 		}
 	}
-	track_init(&app->track);
-	terrain_init(&app->terrain, &app->track);
+	app->seedChoice = app->settings.worldSeed;
+	app->hour = settings_hour(app->settings.timeMode);
 	core_loop_init(&app->loop, settings_sim_dt(&app->settings), MAX_CATCH_UP);
 	camera_init(&app->camera);
 	camera_from_settings(app);
 	app->rebindAction = -1;
 	app->inspectAngle = 0.7f;
 	place_car_at_start(app);
+	app->loadPending = true;
 	app->uiRevision = 1;
+}
+
+bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
+{
+	app->worldReady = false;
+	app->loadPending = false;
+	world_free(&app->world);
+	const uint32_t seed = (uint32_t)app->settings.worldSeed;
+	if (!world_generate(&app->world, seed, seed, progress, user))
+		return false;
+	if (!map_images_build(&app->map, &app->world)) {
+		world_free(&app->world);
+		return false;
+	}
+	scenery_reset(&app->scenery, &app->world);
+	app->worldReady = true;
+	app->worldRevision++;
+	place_car_at_start(app);
+	touch(app);
+	return true;
+}
+
+void app_free(F3DSApp *app)
+{
+	app->worldReady = false;
+	world_free(&app->world);
+	map_images_free(&app->map);
 }
 
 static void move_selection(F3DSApp *app, int count)
@@ -160,6 +227,8 @@ static void update_settings(F3DSApp *app)
 		app->settingsDirty = true;
 		camera_from_settings(app);
 		app->loop.dt = settings_sim_dt(&app->settings);
+		if (app->settings.timeMode != F3DS_TIME_CYCLE)
+			app->hour = settings_hour(app->settings.timeMode);
 		touch(app);
 	}
 }
@@ -171,12 +240,46 @@ static void update_main(F3DSApp *app)
 		return;
 	switch (app->selected) {
 	case MAIN_FREE: go(app, F3DS_SCREEN_CARS, app->garage.selected); break;
+	case MAIN_ISLAND:
+		app->seedChoice = app->settings.worldSeed;
+		go(app, F3DS_SCREEN_ISLAND, ISLAND_SEED);
+		break;
 	case MAIN_PROGRESSION: go(app, F3DS_SCREEN_PROGRESSION, 0); break;
 	case MAIN_SETTINGS: open_settings(app); break;
 	default:
 		if (app->garageDirty) go(app, F3DS_SCREEN_CONFIRM_QUIT, 0);
 		else app->quit = true;
 		break;
+	}
+}
+
+static void update_island(F3DSApp *app)
+{
+	move_selection(app, ISLAND_COUNT);
+	const F3DSInputState *in = &app->input;
+	if (in->menuBack || (in->menuConfirm && app->selected == ISLAND_BACK)) {
+		go(app, F3DS_SCREEN_MAIN, MAIN_ISLAND);
+		return;
+	}
+	const int dir = in->menuLeft ? -1 : in->menuRight ? 1 : 0;
+	if (app->selected == ISLAND_SEED && dir) {
+		app->seedChoice = (app->seedChoice - 1 + dir + F3DS_SEED_MAX) % F3DS_SEED_MAX + 1;
+		touch(app);
+	}
+	if (!in->menuConfirm)
+		return;
+	if (app->selected == ISLAND_RANDOM) {
+		/* The moment of the key press picks the seed. */
+		const uint32_t h = hash_2d((uint32_t)app->seedChoice, (int)(app->time * 1000.0f),
+			(int)app->uiRevision);
+		app->seedChoice = (int)(h % F3DS_SEED_MAX) + 1;
+		touch(app);
+	} else if (app->selected == ISLAND_GENERATE) {
+		app->settings.worldSeed = app->seedChoice;
+		app->settingsDirty = true;
+		autosave_settings(app);
+		app->loadPending = true;
+		touch(app);
 	}
 }
 
@@ -279,7 +382,8 @@ static void update_pause(F3DSApp *app)
 		return;
 	switch (app->selected) {
 	case PAUSE_RESUME: resume_drive(app); break;
-	case PAUSE_RESET: place_car_at_start(app); resume_drive(app); break;
+	case PAUSE_RESET: place_car_on_road(app); resume_drive(app); break;
+	case PAUSE_TRAVEL: go(app, F3DS_SCREEN_TRAVEL, 0); break;
 	case PAUSE_MAP: app->mapVisible = true; touch(app); break;
 	case PAUSE_SETTINGS: open_settings(app); break;
 	case PAUSE_WORKSHOP:
@@ -301,6 +405,28 @@ static void update_pause(F3DSApp *app)
 	}
 }
 
+static void update_travel(F3DSApp *app)
+{
+	const int count = app->world.siteCount + 1; /* + back */
+	move_selection(app, count);
+	const int page = app->input.menuRight ? 8 : app->input.menuLeft ? -8 : 0;
+	if (page) {
+		const int next = app->selected + page;
+		app->selected = next < 0 ? 0 : next >= count ? count - 1 : next;
+		touch(app);
+	}
+	if (app->input.menuBack || (app->input.menuConfirm && app->selected == count - 1)) {
+		go(app, F3DS_SCREEN_PAUSE, PAUSE_TRAVEL);
+	} else if (app->input.pausePressed) {
+		resume_drive(app);
+	} else if (app->input.menuConfirm) {
+		const F3DSSite *site = &app->world.sites[app->selected];
+		place_car(app, site->roadX, site->roadZ, site->roadYaw);
+		resume_drive(app);
+		notify(app, site->name);
+	}
+}
+
 static void update_drive(F3DSApp *app, int steps)
 {
 	app->pendingGearUp |= app->input.gearUp;
@@ -308,6 +434,12 @@ static void update_drive(F3DSApp *app, int steps)
 	app->input.absEnabled = app->settings.abs;
 	app->input.tcsEnabled = app->settings.tcs;
 	float impact = 0.0f;
+	F3DSGround ground;
+	app_ground(app, &ground);
+	/* The obstacles around the car barely change within one frame. */
+	F3DSCollider near[NEAR_COLLIDERS];
+	const int obstacles = scenery_colliders(&app->scenery, app->car.pos.x, app->car.pos.z,
+		COLLIDER_RADIUS, near, NEAR_COLLIDERS);
 	for (int i = 0; i < steps; ++i) {
 		F3DSInputState step = app->input;
 		/* A shift request is delivered to exactly one simulation step, even
@@ -318,12 +450,20 @@ static void update_drive(F3DSApp *app, int steps)
 		app->prevPos = app->car.pos;
 		app->prevYaw = app->car.yaw;
 		app->prevOrient = app->car.orient;
-		const F3DSDemoMap map = { &app->track, &app->terrain };
-		demo_map_step(&map, current_def(app), &app->car, &step, app->loop.dt);
+		physics_step(current_def(app), &app->car, &step, &ground, app->loop.dt);
+		collision_resolve(current_def(app), &app->car, near, obstacles);
 		impact = fmaxf(impact, app->car.impact);
 	}
 	if (steps > 0)
 		app->car.impact = impact;
+	if (app->car.submerged > SUNK_LIMIT || fabsf(app->car.pos.x) > WORLD_HALF - 8.0f ||
+	    fabsf(app->car.pos.z) > WORLD_HALF - 8.0f) {
+		place_car_on_road(app);
+		notify(app, "Voiture sortie de l'eau");
+	}
+	app->hour = app->settings.timeMode == F3DS_TIME_CYCLE ?
+		fmodf(app->hour + steps * app->loop.dt * 24.0f / F3DS_DAY_SECONDS, 24.0f) :
+		settings_hour(app->settings.timeMode);
 }
 
 /* Stationary engine preview in the garage; holding R revs it. */
@@ -341,9 +481,12 @@ static void update_preview_engine(F3DSApp *app, bool rev, float dt)
 
 static bool in_garage(const F3DSApp *app)
 {
+	if (!app->worldReady)
+		return true;
 	switch (app->screen) {
 	case F3DS_SCREEN_DRIVE:
 	case F3DS_SCREEN_PAUSE:
+	case F3DS_SCREEN_TRAVEL:
 		return false;
 	case F3DS_SCREEN_SETTINGS:
 		return app->settingsReturn != F3DS_SCREEN_PAUSE;
@@ -359,6 +502,10 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	input_map(&app->input, &app->settings.input, raw);
 	const int steps = core_loop_advance(&app->loop, elapsed);
 	const float dt = fminf(elapsed, 0.1f);
+	app->time = fmodf(app->time + dt, 3600.0f);
+	/* Waiting for the host to build the island. */
+	if (app->loadPending)
+		return;
 	app->car.impact = 0.0f;
 	if (app->messageTime > 0.0f) {
 		app->messageTime -= dt;
@@ -399,6 +546,8 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		update_drive(app, steps);
 		break;
 	case F3DS_SCREEN_PAUSE: update_pause(app); break;
+	case F3DS_SCREEN_TRAVEL: update_travel(app); break;
+	case F3DS_SCREEN_ISLAND: update_island(app); break;
 	case F3DS_SCREEN_SETTINGS: update_settings(app); break;
 	case F3DS_SCREEN_PROGRESSION:
 		if (app->input.menuBack || app->input.menuConfirm)
@@ -417,9 +566,11 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		camera_update(&app->camera, catalog_visual(v.carId), v.pos, v.orient, app->car.speed,
 			&app->input, dt);
 		/* The chase view stays above the ground behind the car. */
-		if (app->camera.mode == F3DS_CAM_CHASE)
-			app->camera.eye.y = fmaxf(app->camera.eye.y,
-				terrain_height(&app->terrain, app->camera.eye.x, app->camera.eye.z) + 0.6f);
+		if (app->camera.mode == F3DS_CAM_CHASE && app->worldReady) {
+			const float x = app->camera.eye.x, z = app->camera.eye.z;
+			app->camera.eye.y = fmaxf(app->camera.eye.y, fmaxf(world_height(&app->world, x, z),
+				world_water_level(&app->world, x, z)) + 0.6f);
+		}
 	} else if (app->screen == F3DS_SCREEN_PAUSE ||
 		   (app->screen == F3DS_SCREEN_SETTINGS && !in_garage(app))) {
 		/* Preview camera settings without letting the pause inputs move it. */
@@ -456,9 +607,13 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->state = &app->car;
 	v->shadows = app->settings.shadows;
 	v->drawDistance = app->settings.drawDistance;
+	v->hour = app->hour;
+	v->time = app->time;
+	v->world = app->worldReady ? &app->world : NULL;
+	v->worldRevision = app->worldRevision;
 	if (v->garageScene) {
 		/* Inspection camera orbiting the car inside the garage. */
-		v->pos = app->track.pts[0];
+		v->pos = fvec3(0.0f, 0.0f, 0.0f);
 		v->yaw = 0.0f;
 		v->orient = quat_yaw(0.0f);
 		v->groundY = v->pos.y;
@@ -484,12 +639,14 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		lerpf(p.y, q.y * sign, a), lerpf(p.z, q.z * sign, a) };
 	v->orient = quat_normalize(mix);
 
-	v->groundY = terrain_height(&app->terrain, v->pos.x, v->pos.z);
+	v->braking = app->screen == F3DS_SCREEN_DRIVE && app->input.brake > 0.05f;
+
+	v->groundY = world_height(&app->world, v->pos.x, v->pos.z);
 	const float e = 1.0f;
-	const float dx = terrain_height(&app->terrain, v->pos.x + e, v->pos.z) -
-		terrain_height(&app->terrain, v->pos.x - e, v->pos.z);
-	const float dz = terrain_height(&app->terrain, v->pos.x, v->pos.z + e) -
-		terrain_height(&app->terrain, v->pos.x, v->pos.z - e);
+	const float dx = world_height(&app->world, v->pos.x + e, v->pos.z) -
+		world_height(&app->world, v->pos.x - e, v->pos.z);
+	const float dz = world_height(&app->world, v->pos.x, v->pos.z + e) -
+		world_height(&app->world, v->pos.x, v->pos.z - e);
 	/* Sides and backs of ramps are steps, not slopes. */
 	v->groundNormal = fvec3_normalize(fvec3(-clampf(dx / (2.0f * e), -0.5f, 0.5f), 1.0f,
 		-clampf(dz / (2.0f * e), -0.5f, 0.5f)));
@@ -497,7 +654,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 
 bool app_audio_paused(const F3DSApp *app)
 {
-	if (app->screen == F3DS_SCREEN_PAUSE)
+	if (app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_TRAVEL)
 		return true;
 	return app->screen == F3DS_SCREEN_SETTINGS && app->settingsReturn == F3DS_SCREEN_PAUSE;
 }
@@ -517,6 +674,7 @@ void app_audio_params(F3DSApp *app, F3DSSynthParams *p)
 	}
 	/* Silence in the main menu, progression notice and quit prompt. */
 	p->active = !app_audio_paused(app) && app->screen != F3DS_SCREEN_MAIN &&
+		app->screen != F3DS_SCREEN_ISLAND &&
 		app->screen != F3DS_SCREEN_PROGRESSION && app->screen != F3DS_SCREEN_CONFIRM_QUIT &&
 		!(app->screen == F3DS_SCREEN_SETTINGS && app->settingsReturn == F3DS_SCREEN_MAIN);
 }

@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include "camera.h"
 #include "garage.h"
+#include <stddef.h>
 #include "save_io.h"
 #include "settings.h"
 
@@ -103,6 +104,32 @@ static void settings_files(const char *dir)
 	CHECK(b.fpsLimit == 60 && !b.showHud && b.cameraMode == F3DS_CAM_COCKPIT);
 	CHECK(b.input.keys[F3DS_ACT_THROTTLE] == KEY_R && b.input.keys[F3DS_ACT_BRAKE] == KEY_L);
 	CHECK(input_config_valid(&b.input));
+
+	/* Version 3 files keep every choice and get the new defaults. */
+	snprintf(path, sizeof(path), "%s/v3.bin", dir);
+	settings_defaults(&a);
+	a.chaseDistance = 7.5f;
+	a.drawDistance = F3DS_DRAW_FAR;
+	a.worldSeed = 42;
+	CHECK(save_write(path, 0x46334453u, 3u, &a, offsetof(F3DSSettings, worldSeed), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.chaseDistance == 7.5f && b.drawDistance == F3DS_DRAW_FAR);
+	CHECK(b.worldSeed == 2027 && b.timeMode == F3DS_TIME_CYCLE);
+
+	/* The island seed and time of day are saved and bounded. */
+	a.worldSeed = 4321;
+	a.timeMode = F3DS_TIME_NIGHT;
+	CHECK(settings_save(&a, path) && settings_load(&b, path));
+	CHECK(b.worldSeed == 4321 && b.timeMode == F3DS_TIME_NIGHT);
+	a.worldSeed = 0;
+	CHECK(!settings_valid(&a) && !settings_save(&a, path));
+	a.worldSeed = F3DS_SEED_MAX + 1;
+	CHECK(!settings_valid(&a));
+	a.worldSeed = 1;
+	a.timeMode = F3DS_TIME_COUNT;
+	CHECK(!settings_valid(&a));
+	for (int t = 0; t < F3DS_TIME_COUNT; ++t)
+		CHECK(settings_hour(t) >= 0.0f && settings_hour(t) < 24.0f);
 
 	/* Every settings entry can be shown and adjusted without leaving bounds. */
 	settings_defaults(&a);

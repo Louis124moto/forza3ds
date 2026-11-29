@@ -202,7 +202,7 @@ const char *world_biome_name(F3DSBiome b)
 	static const char *names[F3DS_BIOME_COUNT] = {
 		"Océan", "Plage", "Littoral", "Plaine", "Campagne", "Forêt", "Bambouseraie",
 		"Hauts plateaux", "Rochers", "Neiges", "Lac", "Rivière", "Village", "Ville",
-		"Zone industrielle"
+		"Industrie"
 	};
 	return names[(unsigned)b < F3DS_BIOME_COUNT ? b : 0];
 }

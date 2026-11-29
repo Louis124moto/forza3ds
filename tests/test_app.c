@@ -48,11 +48,149 @@ static void draw_checked(const F3DSApp *a)
 		a->selected, a->mapVisible, c.clipped);
 }
 
+/* A fresh session with its island, replacing a previous one. */
+static void launch(F3DSApp *a, const char *dir)
+{
+	app_free(a);
+	app_init(a, dir);
+	CHECK(a->loadPending && !a->worldReady);
+	CHECK(app_load_world(a, NULL, NULL));
+}
+
+static float road_distance(const F3DSApp *a)
+{
+	F3DSRoadHit hit;
+	return world_road_search(&a->world, a->car.pos.x, a->car.pos.z, &hit) ? hit.distance : 1e9f;
+}
+
+/* Collects the steps reported while the island is generated. */
+static void progress(void *user, int percent, const char *step)
+{
+	int *last = user;
+	CHECKF(percent >= *last && percent <= 100 && step, "percent %d after %d", percent, *last);
+	*last = percent;
+	F3DSCanvas c = { s_pixels, s_font, 0 };
+	screens_draw_loading(&c, 9999, percent, step);
+	CHECKF(c.clipped == 0, "loading %d %s", percent, step);
+}
+
+static void island(F3DSApp *a, const char *dir)
+{
+	CHECK(a->screen == F3DS_SCREEN_MAIN);
+	choose(a, MAIN_ISLAND);
+	CHECK(a->screen == F3DS_SCREEN_ISLAND && a->seedChoice == a->settings.worldSeed);
+	for (int r = 0; r < ISLAND_COUNT; ++r) {
+		select_row(a, r);
+		draw_checked(a);
+	}
+	select_row(a, ISLAND_SEED);
+	const int seed = a->seedChoice;
+	press(a, KEY_DRIGHT);
+	CHECK(a->seedChoice == seed + 1);
+	press(a, KEY_DLEFT);
+	press(a, KEY_DLEFT);
+	CHECK(a->seedChoice == seed - 1);
+	a->seedChoice = 1;
+	press(a, KEY_DLEFT);
+	CHECK(a->seedChoice == F3DS_SEED_MAX);
+	press(a, KEY_DRIGHT);
+	CHECK(a->seedChoice == 1);
+	choose(a, ISLAND_RANDOM);
+	CHECK(a->seedChoice >= 1 && a->seedChoice <= F3DS_SEED_MAX && !a->loadPending);
+	a->seedChoice = 314;
+	/* Choosing does not change the island until it is generated. */
+	CHECK(a->settings.worldSeed == seed && a->world.seed == (uint32_t)seed);
+	const uint32_t before = world_checksum(&a->world);
+	choose(a, ISLAND_GENERATE);
+	CHECK(a->loadPending && a->settings.worldSeed == 314);
+	/* Nothing moves until the host has built it. */
+	press(a, KEY_B);
+	CHECK(a->screen == F3DS_SCREEN_ISLAND && a->loadPending);
+	int last = 0;
+	CHECK(app_load_world(a, progress, &last));
+	CHECK(!a->loadPending && a->worldReady && a->worldRevision == 2 && a->world.seed == 314);
+	CHECK(world_checksum(&a->world) != before && last == 100);
+	draw_checked(a);
+	press(a, KEY_B);
+	CHECK(a->screen == F3DS_SCREEN_MAIN && a->selected == MAIN_ISLAND);
+	/* The seed is remembered. */
+	static F3DSApp b;
+	app_init(&b, dir);
+	CHECK(b.settings.worldSeed == 314);
+}
+
+static void travel(F3DSApp *a)
+{
+	press(a, KEY_START);
+	choose(a, PAUSE_TRAVEL);
+	CHECK(a->screen == F3DS_SCREEN_TRAVEL && app_audio_paused(a));
+	F3DSSynthParams audio;
+	app_audio_params(a, &audio);
+	CHECK(!audio.active);
+	const int count = a->world.siteCount;
+	for (int r = 0; r <= count; ++r) {
+		select_row(a, r);
+		draw_checked(a);
+	}
+	press(a, KEY_DLEFT);
+	CHECK(a->selected == (count > 8 ? count - 8 : 0));
+	press(a, KEY_DRIGHT);
+	press(a, KEY_DRIGHT);
+	CHECK(a->selected == count);
+	press(a, KEY_B);
+	CHECK(a->screen == F3DS_SCREEN_PAUSE && a->selected == PAUSE_TRAVEL);
+	for (int i = 0; i < count; ++i) {
+		if (a->screen != F3DS_SCREEN_PAUSE)
+			press(a, KEY_START);
+		choose(a, PAUSE_TRAVEL);
+		choose(a, i);
+		const F3DSSite *site = &a->world.sites[i];
+		CHECK(a->screen == F3DS_SCREEN_DRIVE && !strcmp(a->message, site->name));
+		CHECKF(hypotf(a->car.pos.x - site->roadX, a->car.pos.z - site->roadZ) < 1.0f, "%s", site->name);
+		draw_checked(a);
+		F3DSView v;
+		app_view(a, &v);
+		CHECK(isfinite(v.eye.y) && v.eye.y > world_height(&a->world, v.eye.x, v.eye.z) + 0.3f);
+	}
+	/* Driving into the sea brings the car back to a road. */
+	a->car.pos = fvec3(WORLD_HALF - 200.0f, -1.5f, 0.0f);
+	a->car.vx = a->car.vz = 0.0f;
+	a->message[0] = '\0';
+	for (int i = 0; i < 200 && !a->message[0]; ++i)
+		frame(a, 0, 0, FRAME);
+	CHECK(!strcmp(a->message, "Voiture sortie de l'eau"));
+	CHECK(road_distance(a) < 1.0f && a->car.submerged == 0.0f);
+	/* The edge of the island is never left. */
+	a->car.pos = fvec3(0.0f, 0.0f, WORLD_HALF + 5.0f);
+	frame(a, 0, 0, FRAME);
+	CHECK(road_distance(a) < 1.0f);
+	/* The time of day runs while driving, in a cycle. */
+	const float hour = a->hour;
+	for (int i = 0; i < 300; ++i)
+		frame(a, 0, 0, FRAME);
+	CHECKF(fabsf(a->hour - hour - 10.0f * 24.0f / F3DS_DAY_SECONDS) < 0.05f, "%f -> %f", hour, a->hour);
+	a->hour = 23.99f;
+	for (int i = 0; i < 30; ++i)
+		frame(a, 0, 0, FRAME);
+	CHECK(a->hour >= 0.0f && a->hour < 1.0f);
+}
+
 static void flow(const char *dir)
 {
 	static F3DSApp a;
 	app_init(&a, dir);
 	CHECK(a.screen == F3DS_SCREEN_MAIN && !a.quit && !a.message[0]);
+	CHECK(a.loadPending && !a.worldReady);
+	/* Menus ignore keys while the island is still missing. */
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_MAIN);
+	draw_checked(&a);
+	F3DSView none;
+	app_view(&a, &none);
+	CHECK(!none.world);
+	int last = 0;
+	CHECK(app_load_world(&a, progress, &last));
+	CHECK(a.worldReady && !a.loadPending && a.worldRevision == 1 && last == 100);
 	F3DSSynthParams audio;
 	app_audio_params(&a, &audio);
 	CHECK(!audio.active);
@@ -222,9 +360,21 @@ static void flow(const char *dir)
 	/* The new binding drives the car. */
 	choose(&a, PAUSE_RESET);
 	CHECK(a.screen == F3DS_SCREEN_DRIVE && fabsf(a.car.speed) < 0.5f);
-	CHECK(fvec3_len(fvec3_sub(a.car.pos, a.track.pts[0])) < 1.0f);
+	CHECK(road_distance(&a) < 1.0f);
 	for (int i = 0; i < 60; ++i) frame(&a, 0, KEY_ZR, FRAME);
 	CHECK(a.car.speed > 3.0f);
+
+	travel(&a);
+
+	/* A fixed time of day is applied when leaving the settings. */
+	press(&a, KEY_START);
+	choose(&a, PAUSE_SETTINGS);
+	a.settings.timeMode = F3DS_TIME_NIGHT;
+	press(&a, KEY_B);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	for (int i = 0; i < 60; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.hour == settings_hour(F3DS_TIME_NIGHT));
 
 	/* Pause -> workshop -> immediate change -> drive. */
 	press(&a, KEY_START);
@@ -239,6 +389,8 @@ static void flow(const char *dir)
 	CHECK(a.screen == F3DS_SCREEN_CARS && a.selected == 1);
 	press(&a, KEY_B);
 	CHECK(a.screen == F3DS_SCREEN_MAIN);
+
+	island(&a, dir);
 
 	/* Restore factory settings. */
 	choose(&a, MAIN_FREE);
@@ -258,7 +410,7 @@ static void flow(const char *dir)
 	press(&a, KEY_A);
 	CHECK(a.quit);
 	app_shutdown(&a);
-	app_init(&b, dir);
+	launch(&b, dir);
 	CHECK(b.garage.def[1].turboBoostBar != boost); /* the saved build survived */
 	choose(&b, MAIN_QUIT);
 	CHECK(b.quit);
@@ -271,21 +423,24 @@ static void flow(const char *dir)
 	fclose(f);
 	strcat(path, ".bak");
 	remove(path);
+	app_free(&b);
 	app_init(&b, dir);
 	CHECK(b.message[0] && b.garage.def[1].turboBoostBar == boost);
 	draw_checked(&b);
+	app_free(&a);
+	app_free(&b);
 }
 
 /* Random input for a long time: nothing may leave its valid range. */
 static void fuzz(const char *dir)
 {
 	static F3DSApp a;
-	app_init(&a, dir);
+	launch(&a, dir);
 	static const u32 keys[] = { KEY_A, KEY_A, KEY_A, KEY_B, KEY_START, KEY_SELECT, KEY_DUP,
 		KEY_DDOWN, KEY_DDOWN, KEY_DLEFT, KEY_DRIGHT, KEY_DRIGHT, KEY_X, KEY_Y, KEY_L, KEY_R,
 		KEY_ZL, KEY_ZR };
 	srand(1234);
-	int visited = 0, bad = 0;
+	int visited = 0, bad = 0, islands = 0;
 	u32 held = 0;
 	for (int i = 0; i < 200000; ++i) {
 		F3DSRawInput raw;
@@ -298,6 +453,12 @@ static void fuzz(const char *dir)
 		raw.circleX = rand() % 321 - 160;
 		raw.cstickX = rand() % 321 - 160;
 		app_update(&a, &raw, (float)(rand() % 100) / 1000.0f);
+		/* Generating takes seconds: only a few of the requested islands. */
+		if (a.loadPending && islands < 3) {
+			CHECK(app_load_world(&a, NULL, NULL));
+			++islands;
+		}
+		a.loadPending = false;
 		if (a.quit) a.quit = false;
 		visited |= 1 << a.screen;
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
@@ -309,6 +470,7 @@ static void fuzz(const char *dir)
 	}
 	CHECKF(bad == 0, "%d invalid frames", bad);
 	CHECKF(visited == (1 << (F3DS_SCREEN_CONFIRM_QUIT + 1)) - 1, "visited %x", visited);
+	app_free(&a);
 }
 
 void test_app(const char *dir)

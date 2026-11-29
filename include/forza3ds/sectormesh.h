@@ -1,0 +1,85 @@
+/* Forza3DS - geometry of the island, built one 256 m sector at a time at two
+ * levels of detail, plus a coarse mesh of the whole island for the distance.
+ * Hardware independent. */
+#ifndef F3DS_SECTORMESH_H
+#define F3DS_SECTORMESH_H
+
+#include "meshbuild.h"
+#include "props.h"
+
+enum { SECTOR_LOD0 = 0, SECTOR_LOD1, SECTOR_LODS };
+
+/* Parts of a quadrant, each drawn with its own material. */
+enum {
+	SPART_ROAD = 0,   /* road atlas */
+	SPART_BUILDING,   /* building atlas, lit windows at night */
+	SPART_SOLID,      /* rocks, rails, poles, boats... */
+	SPART_FOLIAGE,    /* alpha tested */
+	SPART_SHADOW,     /* cast onto the ground by the sun */
+	SPART_WATER,      /* lakes and rivers */
+	SPART_GLOW,       /* lamp light at night */
+	SPART_COUNT
+};
+
+#define SECTOR_QUADS 4
+#define SECTOR_PARKED_MAX 24
+
+typedef struct {
+	F3DSRange part[SPART_COUNT]; /* vertices of the sector buffer */
+	F3DSRange terrain;           /* indices of the shared terrain pattern */
+	float cx, cy, cz, radius;    /* bounding sphere, sector coordinates */
+} F3DSQuad;
+
+typedef struct { float x, y, z, yaw; uint8_t car, paint; } F3DSParked;
+
+/* Vertex positions are relative to (ox, 0, oz); the terrain vertices come
+ * first in the buffer. */
+typedef struct {
+	int sx, sz, lod;
+	float ox, oz;
+	F3DSQuad quad[SECTOR_QUADS];
+	F3DSParked parked[SECTOR_PARKED_MAX];
+	int parkedCount;
+	uint32_t vertices;
+} F3DSSectorMesh;
+
+#define SECTOR_LOD0_CAPACITY 34000u
+#define SECTOR_LOD1_CAPACITY 8000u
+
+/* Terrain grid of each level: cells per side, vertices (grid then skirts). */
+#define TERRAIN0_CELLS 32
+#define TERRAIN1_CELLS 16
+#define TERRAIN_VERTICES(n) (((n) + 1) * ((n) + 1) + 4 * ((n) + 1))
+#define TERRAIN_INDICES(n) (6 * (n) * (n) + 24 * (n))
+
+/* The index pattern shared by every sector of a level, grouped by quadrant.
+ * "out" holds TERRAIN_INDICES entries. */
+void sector_terrain_indices(int lod, uint16_t *out, F3DSRange quads[SECTOR_QUADS]);
+
+/* "sun" points to the light and shades the ground behind mountains. "props"
+ * is the scenery of the sector. Returns false when "capacity" is too small. */
+bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
+	FVec3 sun, F3DSVertex *out, uint32_t capacity, F3DSSectorMesh *m);
+
+/* How much of the light reaches (x, y, z) past the surrounding relief. */
+float sector_sun_visibility(const F3DSWorld *w, float x, float y, float z, FVec3 sun);
+
+/* Colour of the ground and share of bare rock at a point. */
+F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, float slope, float *rock);
+
+/* The whole island on a 64 m grid, in world coordinates. */
+#define FAR_CELLS 128
+#define FAR_STEP (WORLD_SIZE / FAR_CELLS)
+#define FAR_PER_SECTOR 4
+#define FAR_VERTICES ((FAR_CELLS + 1) * (FAR_CELLS + 1))
+#define FAR_INDICES (FAR_CELLS * FAR_CELLS * 6)
+
+typedef struct {
+	F3DSRange sector[WORLD_SECTORS * WORLD_SECTORS]; /* index ranges; empty at sea */
+	float cy[WORLD_SECTORS * WORLD_SECTORS], radius[WORLD_SECTORS * WORLD_SECTORS];
+} F3DSFarMesh;
+
+/* Indices are stored sector after sector, in row order. */
+void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m);
+
+#endif

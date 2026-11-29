@@ -7,6 +7,7 @@ on:
       - "source/**"
       - "include/**"
       - "tests/**"
+      - "tools/**"
       - "Makefile"
       - "README.md"
       - "docs/**"
@@ -16,6 +17,7 @@ on:
       - "source/**"
       - "include/**"
       - "tests/**"
+      - "tools/**"
       - "Makefile"
       - "README.md"
       - "docs/**"
@@ -75,6 +77,19 @@ jobs:
       - name: Build diagnostics
         if: failure() && steps.build.outcome == 'failure'
         run: test -f make_err.txt && head -n 20 make_err.txt || true
+
+  loadable:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Download the build
+        uses: actions/download-artifact@v4
+        with:
+          name: forza3ds-3dsx
+      - name: Check that the 3DSX loader can relocate it
+        run: python3 -I tools/check3dsx.py forza3ds.3dsx
 
   host-tests:
     runs-on: ubuntu-latest

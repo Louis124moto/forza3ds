@@ -1,11 +1,14 @@
 #include "settings.h"
 #include "camera.h"
 #include "save_io.h"
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 3u
+#define SETTINGS_VERSION 4u
+/* Version 3 is the same record without the fields added since. */
+#define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -36,6 +39,8 @@ void settings_defaults(F3DSSettings *s)
 	s->shadows = 1;
 	s->engineVolume = 0.8f;
 	s->ambienceVolume = 0.6f;
+	s->worldSeed = 2027;
+	s->timeMode = F3DS_TIME_CYCLE;
 }
 
 static bool in_range(float v, float lo, float hi) { return isfinite(v) && v >= lo && v <= hi; }
@@ -51,10 +56,34 @@ bool settings_valid(const F3DSSettings *s)
 		(s->simProfile == F3DS_SIM_PERFORMANCE || s->simProfile == F3DS_SIM_PRECISE) &&
 		flag(s->abs) && flag(s->tcs) && flag(s->shadows) &&
 		s->drawDistance >= 0 && s->drawDistance < F3DS_DRAW_COUNT &&
-		in_range(s->engineVolume, 0.0f, 1.0f) && in_range(s->ambienceVolume, 0.0f, 1.0f);
+		in_range(s->engineVolume, 0.0f, 1.0f) && in_range(s->ambienceVolume, 0.0f, 1.0f) &&
+		s->worldSeed >= 1 && s->worldSeed <= F3DS_SEED_MAX &&
+		s->timeMode >= 0 && s->timeMode < F3DS_TIME_COUNT;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
+
+static void upgrade_v3(F3DSSettings *s, const void *payload)
+{
+	settings_defaults(s);
+	memcpy(s, payload, SETTINGS_V3_SIZE);
+}
+
+static bool valid_v3(const void *payload)
+{
+	F3DSSettings s;
+	upgrade_v3(&s, payload);
+	return settings_valid(&s);
+}
+
+static bool migrate_v3(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V3_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 3u, old, sizeof(old), valid_v3))
+		return false;
+	upgrade_v3(s, old);
+	return true;
+}
 
 static bool migrate_v2(F3DSSettings *s, const char *path)
 {
@@ -90,7 +119,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v2(s, path);
+		migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -103,11 +132,17 @@ float settings_sim_dt(const F3DSSettings *s)
 	return s->simProfile == F3DS_SIM_PRECISE ? 1.0f / 120.0f : 1.0f / 60.0f;
 }
 
+float settings_hour(int timeMode)
+{
+	static const float hour[F3DS_TIME_COUNT] = { 9.5f, 8.0f, 13.0f, 18.4f, 23.0f };
+	return hour[(unsigned)timeMode < F3DS_TIME_COUNT ? timeMode : 0];
+}
+
 enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE,
 	ITEM_BIND_FIRST,
 	ITEM_ABS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_TCS, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_DRAW, ITEM_SHADOWS, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_DRAW, ITEM_SHADOWS, ITEM_TIME, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -137,6 +172,11 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_HUD: snprintf(out, size, "HUD : %s", s->showHud ? "visible" : "masqué"); break;
 	case ITEM_DRAW: snprintf(out, size, "Distance d'affichage : %s", draw[(unsigned)s->drawDistance % F3DS_DRAW_COUNT]); break;
 	case ITEM_SHADOWS: snprintf(out, size, "Ombres : %s", yes_no(s->shadows)); break;
+	case ITEM_TIME: {
+		static const char *time[F3DS_TIME_COUNT] = { "cycle jour/nuit", "matin", "midi", "soir", "nuit" };
+		snprintf(out, size, "Heure : %s", time[(unsigned)s->timeMode % F3DS_TIME_COUNT]);
+		break;
+	}
 	case ITEM_ENGINE_VOLUME: snprintf(out, size, "Volume moteur : %d %%", (int)lroundf(s->engineVolume * 100.0f)); break;
 	case ITEM_AMBIENCE_VOLUME: snprintf(out, size, "Volume ambiance : %d %%", (int)lroundf(s->ambienceVolume * 100.0f)); break;
 	default: snprintf(out, size, "?"); break;
@@ -178,6 +218,7 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_HUD: s->showHud = !s->showHud; break;
 	case ITEM_DRAW: s->drawDistance = (s->drawDistance + dir + F3DS_DRAW_COUNT) % F3DS_DRAW_COUNT; break;
 	case ITEM_SHADOWS: s->shadows = !s->shadows; break;
+	case ITEM_TIME: s->timeMode = (s->timeMode + dir + F3DS_TIME_COUNT) % F3DS_TIME_COUNT; break;
 	case ITEM_ENGINE_VOLUME: s->engineVolume = step(s->engineVolume, dir, 0.1f, 0.0f, 1.0f); break;
 	case ITEM_AMBIENCE_VOLUME: s->ambienceVolume = step(s->ambienceVolume, dir, 0.1f, 0.0f, 1.0f); break;
 	default: return false;

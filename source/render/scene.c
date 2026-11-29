@@ -1,90 +1,268 @@
 #include "scene.h"
 #include <string.h>
+#include "textures.h"
 
 #define SPEED_DIAL_MAX_KMH 280.0f
+#define SKY_RADIUS 3100.0f
+#define CLOUD_HEIGHT 600.0f
+#define CLOUD_RADIUS 2600.0f
+#define SEA_REPEATS 10.0f
+#define LOD0_KEEP (STREAM_NEAR + 60.0f)
 
-static const float WHITE[3] = { 1.0f, 1.0f, 1.0f };
+static const float WHITE[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
-static void add(F3DSScene *s, F3DSRange range, const C3D_Mtx *projView, const C3D_Mtx *model,
-	const float tint[3])
+typedef struct {
+	F3DSScene *s;
+	const F3DSMeshes *m;
+	const F3DSStream *stream;
+	const F3DSView *v;
+	F3DSDaylight day;
+	C3D_Mtx projView;
+	FVec3 forward, right, up, light;
+	float tanH, tanV, secH, secV, far;
+} Ctx;
+
+float scene_view_distance(int drawDistance)
 {
-	if (!range.count || s->count >= F3DS_SCENE_MAX_DRAWS)
-		return;
-	F3DSDraw *d = &s->draws[s->count++];
-	d->range = range;
-	if (model)
-		Mtx_Multiply(&d->mvp, projView, model);
-	else
-		Mtx_Copy(&d->mvp, projView);
-	memcpy(d->tint, tint, sizeof(d->tint));
-	s->vertices += range.count;
+	static const float distance[] = { 1400.0f, 2200.0f, 3000.0f };
+	return distance[(unsigned)drawDistance < 3u ? drawDistance : 1];
 }
 
-static void add_world(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const C3D_Mtx *pv)
-{
-	static const float limits[F3DS_DRAW_COUNT] = { 130.0f, 220.0f, 700.0f };
-	const float limit = limits[(unsigned)v->drawDistance < F3DS_DRAW_COUNT ? v->drawDistance : 1];
-	float fx = v->target.x - v->eye.x, fz = v->target.z - v->eye.z;
-	const float len = sqrtf(fx * fx + fz * fz);
-	if (len > 0.001f) { fx /= len; fz /= len; }
+/* ------------------------------------------------------------ draw list -- */
 
-	/* Near geometry first helps the depth test reject hidden pixels. */
-	for (int i = 0; i < F3DS_CHUNK_COUNT; ++i) {
-		const F3DSChunk *c = &m->chunks[i];
-		const float dx = c->cx - v->eye.x, dz = c->cz - v->eye.z;
-		if (sqrtf(dx * dx + dz * dz) - c->radius > limit)
-			continue;
-		if (dx * fx + dz * fz < -c->radius)
-			continue; /* entirely behind the camera */
-		add(s, c->range, pv, NULL, WHITE);
-	}
-	add(s, m->horizon, pv, NULL, WHITE);
-	add(s, m->sea, pv, NULL, WHITE);
-}
-
-/* Model matrix of a body with the given axes at a position. */
-static void pose_matrix(C3D_Mtx *m, FVec3 pos, F3DSBasis b)
+/* Model matrix helpers: positions are relative to the camera. */
+static void place(C3D_Mtx *m, const Ctx *c, float x, float y, float z)
 {
 	Mtx_Identity(m);
-	m->r[0].x = b.x.x; m->r[0].y = b.y.x; m->r[0].z = b.z.x; m->r[0].w = pos.x;
-	m->r[1].x = b.x.y; m->r[1].y = b.y.y; m->r[1].z = b.z.y; m->r[1].w = pos.y;
-	m->r[2].x = b.x.z; m->r[2].y = b.y.z; m->r[2].z = b.z.z; m->r[2].w = pos.z;
+	m->r[0].w = x - c->v->eye.x;
+	m->r[1].w = y - c->v->eye.y;
+	m->r[2].w = z - c->v->eye.z;
 }
 
-static void add_car(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const C3D_Mtx *pv)
+static void pose(C3D_Mtx *m, const Ctx *c, FVec3 pos, F3DSBasis b)
 {
+	place(m, c, pos.x, pos.y, pos.z);
+	m->r[0].x = b.x.x; m->r[0].y = b.y.x; m->r[0].z = b.z.x;
+	m->r[1].x = b.x.y; m->r[1].y = b.y.y; m->r[1].z = b.z.y;
+	m->r[2].x = b.x.z; m->r[2].y = b.y.z; m->r[2].z = b.z.z;
+}
+
+/* Fills the shader inputs that depend on the model matrix. */
+static void transform(const Ctx *c, F3DSDraw *d, const C3D_Mtx *model)
+{
+	Mtx_Multiply(&d->mvp, &c->projView, model);
+	const float t[3] = { model->r[0].w, model->r[1].w, model->r[2].w };
+	for (int i = 0; i < 3; ++i) {
+		/* Column i of the model matrix: where the model axis points. */
+		const FVec3 axis = i == 0 ? fvec3(model->r[0].x, model->r[1].x, model->r[2].x) :
+			i == 1 ? fvec3(model->r[0].y, model->r[1].y, model->r[2].y) :
+			fvec3(model->r[0].z, model->r[1].z, model->r[2].z);
+		const float len2 = fmaxf(fvec3_dot(axis, axis), 1e-9f), inv = 1.0f / sqrtf(len2);
+		d->sunDir[i] = fvec3_dot(axis, c->light) * inv;
+		d->upDir[i] = axis.y * inv;
+		d->sideDir[i] = fvec3_dot(axis, c->right) * inv;
+		d->eye[i] = -(axis.x * t[0] + axis.y * t[1] + axis.z * t[2]) / len2;
+	}
+}
+
+static F3DSDraw *add(Ctx *c, F3DSMaterial material, int buffer, F3DSRange range, const C3D_Mtx *model,
+	const float tint[4], int flags)
+{
+	F3DSScene *s = c->s;
+	if (!range.count)
+		return NULL;
+	if (s->count >= F3DS_SCENE_MAX_DRAWS) {
+		++s->dropped;
+		return NULL;
+	}
+	F3DSDraw *d = &s->draws[s->count++];
+	d->material = (uint8_t)material;
+	d->flags = (uint8_t)flags;
+	d->buffer = (uint16_t)buffer;
+	d->range = range;
+	memcpy(d->tint, tint, sizeof(d->tint));
+	d->uv[0] = d->uv[1] = 1.0f / F3DS_UV_ONE;
+	d->uv[2] = d->uv[3] = 0.0f;
+	transform(c, d, model);
+	s->vertices += range.count;
+	return d;
+}
+
+static void add_static(Ctx *c, F3DSMaterial material, F3DSRange range, const C3D_Mtx *model,
+	const float tint[4], int flags)
+{
+	add(c, material, F3DS_BUF_STATIC, range, model, tint, flags);
+}
+
+/* Is a sphere, given relative to the camera, inside the view? */
+static bool visible(const Ctx *c, FVec3 p, float radius)
+{
+	const float z = fvec3_dot(p, c->forward);
+	if (z + radius < 0.0f || z - radius > c->far)
+		return false;
+	if (fabsf(fvec3_dot(p, c->right)) - radius * c->secH > z * c->tanH)
+		return false;
+	return fabsf(fvec3_dot(p, c->up)) - radius * c->secV <= z * c->tanV;
+}
+
+/* ------------------------------------------------------------- lighting -- */
+
+static void set_light(F3DSMaterialLight *l, const float sun[3], const float ambient[3], float hemiUp,
+	float hemiBase)
+{
+	memcpy(l->sun, sun, sizeof(l->sun));
+	memcpy(l->ambient, ambient, sizeof(l->ambient));
+	l->hemi[0] = hemiUp;
+	l->hemi[1] = hemiBase;
+}
+
+static void lighting(Ctx *c)
+{
+	F3DSScene *s = c->s;
+	const F3DSDaylight *d = &c->day;
+	const bool garage = c->v->garageScene;
+	static const float garageSun[3] = { 0.55f, 0.54f, 0.52f }, garageAmb[3] = { 0.55f, 0.57f, 0.62f };
+	static const float black[3] = { 0.0f, 0.0f, 0.0f }, white[3] = { 1.0f, 1.0f, 1.0f };
+	float sky[3];
+	for (int i = 0; i < 3; ++i)
+		sky[i] = d->zenith[i] - d->horizon[i];
+
+	const float end = scene_view_distance(c->v->drawDistance), start = end * 0.30f;
+	for (int m = 0; m < F3DS_MAT_COUNT; ++m) {
+		F3DSMaterialLight *l = &s->light[m];
+		memset(l, 0, sizeof(*l));
+		set_light(l, garage ? garageSun : d->sunColor, garage ? garageAmb : d->ambient, 0.22f, 0.78f);
+		if (!garage) {
+			l->fog[0] = 1.0f / (end - start);
+			l->fog[1] = -start * l->fog[0];
+		}
+	}
+	static const F3DSMaterial own[] = { F3DS_MAT_EMISSIVE, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS,
+		F3DS_MAT_SHADOW, F3DS_MAT_CAR_SHADOW, F3DS_MAT_BLOB, F3DS_MAT_GLOW };
+	for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); ++i)
+		set_light(&s->light[own[i]], black, white, 0.0f, 1.0f);
+	set_light(&s->light[F3DS_MAT_SKY], sky, d->horizon, 0.0f, 1.0f);
+	static const F3DSMaterial unfogged[] = { F3DS_MAT_SKY, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS };
+	for (unsigned i = 0; i < sizeof(unfogged) / sizeof(unfogged[0]); ++i)
+		s->light[unfogged[i]].fog[0] = s->light[unfogged[i]].fog[1] = 0.0f;
+
+	static const struct { F3DSMaterial m; float k[3]; } shiny[] = {
+		{ F3DS_MAT_PAINT, { 0.10f, 0.60f, 0.85f } }, { F3DS_MAT_GLASS, { 0.24f, 0.70f, 1.00f } },
+		{ F3DS_MAT_RIM, { 0.30f, 0.45f, 0.60f } }, { F3DS_MAT_SEA, { 0.06f, 0.90f, 1.20f } },
+		{ F3DS_MAT_WATER, { 0.06f, 0.90f, 1.20f } } };
+	for (unsigned i = 0; i < sizeof(shiny) / sizeof(shiny[0]); ++i)
+		memcpy(s->light[shiny[i].m].reflect, shiny[i].k, sizeof(shiny[i].k));
+
+	static const float garageEnv[3] = { 0.78f, 0.80f, 0.86f };
+	for (int i = 0; i < 3; ++i) {
+		s->fogColor[i] = d->horizon[i];
+		s->envTint[i] = garage ? garageEnv[i] : d->env[i];
+	}
+	s->windowGlow[0] = garage ? 0.0f : 0.95f * d->night;
+	s->windowGlow[1] = garage ? 0.0f : 0.74f * d->night;
+	s->windowGlow[2] = garage ? 0.0f : 0.38f * d->night;
+	const float low = fmaxf(c->light.y, 0.45f);
+	s->shadowOff[0] = -c->light.x / low;
+	s->shadowOff[1] = -c->light.z / low;
+}
+
+/* ----------------------------------------------------------------- cars -- */
+
+static void tint3(float out[4], const float rgb[3])
+{
+	out[0] = rgb[0];
+	out[1] = rgb[1];
+	out[2] = rgb[2];
+	out[3] = 1.0f;
+}
+
+/* The body, lifted and raked by the ride height. */
+static void body_matrix(const Ctx *c, const C3D_Mtx *base, C3D_Mtx *body)
+{
+	const F3DSView *v = c->v;
 	const F3DSCarVisual *vis = catalog_visual(v->carId);
-	const F3DSCarMesh *cm = &m->cars[(unsigned)v->carId < F3DS_CAR_COUNT ? v->carId : 0];
-	const F3DSVehicleState *st = v->state;
-	const F3DSVehicleDef *def = v->def;
 	F3DSVehicleDef stock;
 	catalog_def(v->carId, &stock);
+	const float front = v->def->rideHeight[0] - stock.rideHeight[0];
+	const float rear = v->def->rideHeight[1] - stock.rideHeight[1];
+	const float lift = clampf(0.5f * (front + rear), -(vis->floorY - 0.10f), 0.8f);
+	const float rake = clampf(atan2f(front - rear, v->def->wheelBase), -0.2f, 0.2f);
+	const float pivot = v->def->cgHeight;
+	Mtx_Copy(body, base);
+	Mtx_Translate(body, 0.0f, lift + pivot, 0.0f, true);
+	Mtx_RotateX(body, -rake, true);
+	Mtx_Translate(body, 0.0f, -pivot, 0.0f, true);
+}
 
-	float paint[3], rim[3];
-	catalog_paint_color(v->paint, paint);
-	catalog_rim_color(v->rim, rim);
+static void wheel_matrix(const Ctx *c, const C3D_Mtx *base, int axle, int side, C3D_Mtx *model)
+{
+	const F3DSView *v = c->v;
+	const F3DSCarVisual *vis = catalog_visual(v->carId);
+	const F3DSVehicleState *st = v->state;
+	const int wheel = axle * 2 + (side < 0 ? 1 : 0);
+	Mtx_Copy(model, base);
+	Mtx_Translate(model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
+		v->def->wheelRadius + clampf(st->compression[wheel], -0.35f, 0.15f),
+		(axle ? -0.5f : 0.5f) * v->def->wheelBase, true);
+	if (axle == 0)
+		Mtx_RotateY(model, st->steerAngle, true);
+	Mtx_RotateX(model, st->wheelRot[wheel], true);
+	Mtx_Scale(model, vis->wheelHalfWidth, v->def->wheelRadius, v->def->wheelRadius);
+}
+
+static const F3DSCarMesh *car_mesh(const Ctx *c, int id)
+{
+	return &c->m->cars[(unsigned)id < F3DS_CAR_COUNT ? id : 0];
+}
+
+/* "flags" mirrors the whole car for the workshop floor. */
+static void add_car(Ctx *c, int flags)
+{
+	const F3DSView *v = c->v;
+	const F3DSCarVisual *vis = catalog_visual(v->carId);
+	const F3DSCarMesh *cm = car_mesh(c, v->carId);
+	float rgb[3], paint[4], rim[4];
+	catalog_paint_color(v->paint, rgb);
+	tint3(paint, rgb);
+	catalog_rim_color(v->rim, rgb);
+	tint3(rim, rgb);
+	const float night = v->garageScene ? 0.0f : c->day.night;
+	const float lampsOn = night > 0.3f ? 1.0f : 0.78f;
+	const float heads[4] = { lampsOn, lampsOn, lampsOn, 1.0f };
+	const float rearLevel = v->braking ? 1.0f : night > 0.3f ? 0.75f : 0.45f;
+	const float tails[4] = { rearLevel, rearLevel, rearLevel, 1.0f };
 
 	/* Wheels and body share the rigid body's position and orientation. */
 	C3D_Mtx base;
-	pose_matrix(&base, v->pos, quat_basis(v->orient));
+	pose(&base, c, v->pos, quat_basis(v->orient));
+	if (flags & F3DS_DRAW_MIRRORED) {
+		/* Reflected in the floor plane y = 0. */
+		C3D_Mtx mirror, copy;
+		Mtx_Identity(&mirror);
+		mirror.r[1].y = -1.0f;
+		mirror.r[1].w = -2.0f * v->eye.y;
+		Mtx_Copy(&copy, &base);
+		Mtx_Multiply(&base, &mirror, &copy);
+	}
 
 	if (v->cockpit) {
 		/* Rigidly attached to the fixed cockpit camera. */
-		add(s, cm->cockpitPaint, pv, &base, paint);
-		add(s, cm->cockpitTrim, pv, &base, WHITE);
+		add_static(c, F3DS_MAT_PAINT, cm->cockpitPaint, &base, paint, flags);
+		add_static(c, F3DS_MAT_TRIM, cm->cockpitTrim, &base, WHITE, flags);
+		add_static(c, F3DS_MAT_EMISSIVE, cm->cockpitGlow, &base, WHITE, flags);
 
-		const float wheelTurn = def->maxSteerAngle > 0.01f ?
-			clampf(st->steerAngle / def->maxSteerAngle, -1.0f, 1.0f) * 2.1f : 0.0f;
+		const float wheelTurn = v->def->maxSteerAngle > 0.01f ?
+			clampf(v->state->steerAngle / v->def->maxSteerAngle, -1.0f, 1.0f) * 2.1f : 0.0f;
 		C3D_Mtx model;
 		Mtx_Copy(&model, &base);
 		Mtx_Translate(&model, vis->seatX, vis->eyeY + F3DS_STEERING_Y, vis->eyeZ + F3DS_STEERING_Z, true);
 		Mtx_RotateX(&model, F3DS_STEERING_TILT, true);
 		Mtx_RotateZ(&model, -wheelTurn, true); /* left turn is anticlockwise */
-		add(s, cm->steering, pv, &model, WHITE);
+		add_static(c, F3DS_MAT_TRIM, cm->steering, &model, WHITE, flags);
 
 		const float value[2] = {
-			clampf(fabsf(st->speed) * 3.6f / SPEED_DIAL_MAX_KMH, 0.0f, 1.0f),
-			clampf(st->rpm / fmaxf(def->maxRpm * 1.02f, 1.0f), 0.0f, 1.0f)
+			clampf(fabsf(v->state->speed) * 3.6f / SPEED_DIAL_MAX_KMH, 0.0f, 1.0f),
+			clampf(v->state->rpm / fmaxf(v->def->maxRpm * 1.02f, 1.0f), 0.0f, 1.0f)
 		};
 		for (int dial = 0; dial < 2; ++dial) {
 			Mtx_Copy(&model, &base);
@@ -92,71 +270,389 @@ static void add_car(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v, const 
 				vis->eyeY + F3DS_DIAL_Y, vis->eyeZ + F3DS_DIAL_Z, true);
 			Mtx_RotateZ(&model, -0.75f * F3DS_PI + 1.5f * F3DS_PI * value[dial], true);
 			Mtx_Scale(&model, F3DS_DIAL_RADIUS * 0.82f, F3DS_DIAL_RADIUS * 0.82f, 1.0f);
-			add(s, m->needle, pv, &model, WHITE);
+			add_static(c, F3DS_MAT_EMISSIVE, c->m->needle, &model, WHITE, flags);
 		}
 		return;
 	}
-
-	/* The springs move the wheels; the ride height lifts the bodywork. */
-	const float front = def->rideHeight[0] - stock.rideHeight[0];
-	const float rear = def->rideHeight[1] - stock.rideHeight[1];
-	const float lift = clampf(0.5f * (front + rear), -(vis->floorY - 0.10f), 0.8f);
-	const float rake = clampf(atan2f(front - rear, def->wheelBase), -0.2f, 0.2f);
-	const float pivot = def->cgHeight;
 
 	C3D_Mtx body;
-	Mtx_Copy(&body, &base);
-	Mtx_Translate(&body, 0.0f, lift + pivot, 0.0f, true);
-	Mtx_RotateX(&body, -rake, true);
-	Mtx_Translate(&body, 0.0f, -pivot, 0.0f, true);
-	add(s, cm->paint, pv, &body, paint);
-	add(s, cm->trim, pv, &body, WHITE);
+	body_matrix(c, &base, &body);
+	add_static(c, F3DS_MAT_PAINT, cm->paint, &body, paint, flags);
+	add_static(c, F3DS_MAT_TRIM, cm->trim, &body, WHITE, flags);
+	add_static(c, F3DS_MAT_GLASS, cm->glass, &body, WHITE, flags);
+	add_static(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags);
+	add_static(c, F3DS_MAT_EMISSIVE, cm->tails, &body, tails, flags);
 
-	for (int axle = 0; axle < 2; ++axle) {
+	for (int axle = 0; axle < 2; ++axle)
 		for (int side = -1; side <= 1; side += 2) {
-			const int wheel = axle * 2 + (side < 0 ? 1 : 0);
 			C3D_Mtx model;
-			Mtx_Copy(&model, &base);
-			Mtx_Translate(&model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
-				def->wheelRadius + clampf(st->compression[wheel], -0.35f, 0.15f),
-				(axle ? -0.5f : 0.5f) * def->wheelBase, true);
-			if (axle == 0)
-				Mtx_RotateY(&model, st->steerAngle, true);
-			Mtx_RotateX(&model, st->wheelRot[wheel], true);
-			Mtx_Scale(&model, vis->wheelHalfWidth, def->wheelRadius, def->wheelRadius);
-			add(s, m->tyre, pv, &model, WHITE);
-			add(s, m->rim, pv, &model, rim);
+			wheel_matrix(c, &base, axle, side, &model);
+			add_static(c, F3DS_MAT_TRIM, c->m->tyre, &model, WHITE, flags);
+			add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, flags);
 		}
-	}
-
-	if (!v->shadows)
-		return;
-	/* Flat on the ground below the car, shrinking as it rises. */
-	const float height = fmaxf(v->pos.y - v->groundY, 0.0f);
-	const float size = clampf(1.0f - height * 0.06f, 0.35f, 1.0f);
-	C3D_Mtx shadow;
-	pose_matrix(&shadow, fvec3(v->pos.x, v->groundY + 0.045f, v->pos.z),
-		basis_from_up(v->yaw, v->groundNormal));
-	Mtx_Scale(&shadow, (vis->halfWidth + 0.14f) * size, 1.0f, (vis->halfLength + 0.10f) * size);
-	add(s, m->shadow, pv, &shadow, WHITE);
 }
 
-void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSView *v)
+static void add_car_shadows(Ctx *c)
 {
-	s->count = 0;
-	s->vertices = 0;
-	s->clearColor = v->garageScene ? 0x20262EFF : 0x7EC0EEFF;
+	const F3DSView *v = c->v;
+	if (!v->shadows)
+		return;
+	const F3DSCarVisual *vis = catalog_visual(v->carId);
+	const F3DSCarMesh *cm = car_mesh(c, v->carId);
+	const float ground = v->garageScene ? 0.0f : v->groundY;
+	const FVec3 n = v->garageScene ? fvec3(0.0f, 1.0f, 0.0f) : v->groundNormal;
 
-	C3D_Mtx projection, view, projView;
-	Mtx_PerspTilt(&projection, F3DS_FOV_Y, 400.0f / 240.0f, F3DS_NEAR_PLANE, F3DS_FAR_PLANE, false);
-	Mtx_LookAt(&view, FVec3_New(v->eye.x, v->eye.y, v->eye.z),
-		FVec3_New(v->target.x, v->target.y, v->target.z), FVec3_New(v->up.x, v->up.y, v->up.z), false);
-	Mtx_Multiply(&projView, &projection, &view);
+	/* Contact shadow, shrinking and fading as the car rises. */
+	const float height = fmaxf(v->pos.y - ground, 0.0f);
+	const float size = clampf(1.0f - height * 0.06f, 0.35f, 1.0f);
+	const float blob[4] = { 0.0f, 0.0f, 0.0f, 0.62f * size };
+	C3D_Mtx model;
+	pose(&model, c, fvec3(v->pos.x, ground + 0.07f, v->pos.z), basis_from_up(v->yaw, n));
+	Mtx_Scale(&model, (vis->halfWidth + 0.35f) * size, 1.0f, (vis->halfLength + 0.30f) * size);
+	add_static(c, F3DS_MAT_BLOB, c->m->blob, &model, blob, 0);
+
+	/* The silhouette cast by the sun on the ground plane. */
+	const float facing = fvec3_dot(n, c->light);
+	if (v->garageScene || v->cockpit || c->day.shadow < 0.02f || facing < 0.2f)
+		return;
+	const FVec3 l = c->light;
+	const FVec3 g = fvec3_sub(fvec3(v->pos.x, ground + 0.09f, v->pos.z), v->eye);
+	const float k = fvec3_dot(n, g) / facing;
+	C3D_Mtx flat, base, body;
+	Mtx_Identity(&flat);
+	flat.r[0].x = 1.0f - l.x * n.x / facing; flat.r[0].y = -l.x * n.y / facing; flat.r[0].z = -l.x * n.z / facing;
+	flat.r[1].x = -l.y * n.x / facing; flat.r[1].y = 1.0f - l.y * n.y / facing; flat.r[1].z = -l.y * n.z / facing;
+	flat.r[2].x = -l.z * n.x / facing; flat.r[2].y = -l.z * n.y / facing; flat.r[2].z = 1.0f - l.z * n.z / facing;
+	flat.r[0].w = l.x * k;
+	flat.r[1].w = l.y * k;
+	flat.r[2].w = l.z * k;
+	pose(&base, c, v->pos, quat_basis(v->orient));
+	body_matrix(c, &base, &body);
+	const float tint[4] = { 0.0f, 0.0f, 0.0f, c->day.shadow };
+	C3D_Mtx projected;
+	Mtx_Multiply(&projected, &flat, &body);
+	add_static(c, F3DS_MAT_CAR_SHADOW, cm->paint, &projected, tint, 0);
+	add_static(c, F3DS_MAT_CAR_SHADOW, cm->trim, &projected, tint, 0);
+	add_static(c, F3DS_MAT_CAR_SHADOW, cm->glass, &projected, tint, 0);
+	for (int axle = 0; axle < 2; ++axle)
+		for (int side = -1; side <= 1; side += 2) {
+			C3D_Mtx wheel;
+			wheel_matrix(c, &base, axle, side, &wheel);
+			Mtx_Multiply(&projected, &flat, &wheel);
+			add_static(c, F3DS_MAT_CAR_SHADOW, c->m->tyre, &projected, tint, 0);
+		}
+}
+
+/* ------------------------------------------------------------------ sky -- */
+
+/* A unit square facing the camera at the given direction. */
+static void celestial(Ctx *c, FVec3 dir, float radius, F3DSRange range, const float tint[4])
+{
+	const FVec3 z = fvec3_normalize(dir);
+	const FVec3 x = fvec3_normalize(fvec3_cross(fabsf(z.y) > 0.99f ? fvec3(0, 0, 1) : fvec3(0, 1, 0), z));
+	const F3DSBasis b = { fvec3_scale(x, radius), fvec3_scale(fvec3_cross(z, x), radius), z };
+	C3D_Mtx model;
+	pose(&model, c, fvec3_add(c->v->eye, fvec3_scale(z, SKY_RADIUS * 0.9f)), b);
+	add_static(c, F3DS_MAT_SPRITE, range, &model, tint, 0);
+}
+
+static void add_sky(Ctx *c)
+{
+	const F3DSDaylight *d = &c->day;
+	C3D_Mtx model;
+	place(&model, c, c->v->eye.x, c->v->eye.y, c->v->eye.z);
+	Mtx_Scale(&model, SKY_RADIUS, SKY_RADIUS, SKY_RADIUS);
+	F3DSDraw *dome = add(c, F3DS_MAT_SKY, F3DS_BUF_STATIC, c->m->sky, &model, WHITE, 0);
+	if (dome) {
+		/* The colour gradient is a "light" from straight above. */
+		dome->sunDir[0] = 0.0f;
+		dome->sunDir[1] = 1.0f;
+		dome->sunDir[2] = 0.0f;
+	}
+	if (d->night > 0.05f) {
+		const float stars[4] = { 1.0f, 1.0f, 1.0f, d->night };
+		add_static(c, F3DS_MAT_STARS, c->m->stars, &model, stars, 0);
+	}
+	if (d->sun.y > -0.08f) {
+		const float halo[4] = { clampf(d->sunColor[0] + 0.2f, 0, 1), clampf(d->sunColor[1] + 0.1f, 0, 1),
+			clampf(d->sunColor[2], 0, 1), 0.40f };
+		const float disc[4] = { 1.0f, clampf(d->sunColor[1] + 0.3f, 0, 1), clampf(d->sunColor[2] + 0.2f, 0, 1),
+			1.0f };
+		celestial(c, d->sun, SKY_RADIUS * 0.22f, c->m->glow, halo);
+		celestial(c, d->sun, SKY_RADIUS * 0.065f, c->m->sunDisc, disc);
+	}
+	if (d->night > 0.05f && d->moon.y > -0.05f) {
+		const float moon[4] = { 0.78f, 0.84f, 0.98f, d->night * 0.9f };
+		celestial(c, d->moon, SKY_RADIUS * 0.038f, c->m->sunDisc, moon);
+	}
+
+	place(&model, c, c->v->eye.x, c->v->eye.y + CLOUD_HEIGHT, c->v->eye.z);
+	Mtx_Scale(&model, CLOUD_RADIUS, 1.0f, CLOUD_RADIUS);
+	const float cloud[4] = {
+		clampf(d->horizon[0] * 0.45f + d->sunColor[0] * 0.55f + d->ambient[0] * 0.2f, 0, 1),
+		clampf(d->horizon[1] * 0.45f + d->sunColor[1] * 0.55f + d->ambient[1] * 0.2f, 0, 1),
+		clampf(d->horizon[2] * 0.45f + d->sunColor[2] * 0.55f + d->ambient[2] * 0.2f, 0, 1),
+		0.90f - 0.50f * d->night };
+	F3DSDraw *clouds = add(c, F3DS_MAT_CLOUDS, F3DS_BUF_STATIC, c->m->clouds, &model, cloud, 0);
+	if (clouds) {
+		/* The layer drifts and stays fixed over the ground. */
+		const float perMetre = 2.4f / CLOUD_RADIUS;
+		clouds->uv[2] = fmodf(c->v->eye.x * perMetre + c->v->time * 0.004f, 1.0f);
+		clouds->uv[3] = fmodf(c->v->eye.z * perMetre + c->v->time * 0.0015f, 1.0f);
+	}
+}
+
+/* --------------------------------------------------------------- island -- */
+
+typedef struct {
+	const F3DSSlot *slot;
+	int index;
+	float distance;
+	uint8_t quads;      /* visible quadrants */
+	uint8_t shadows;    /* quadrants close enough for shadows */
+} Shown;
+
+#define SHOWN_MAX STREAM_SLOTS
+
+static void sector_model(const Ctx *c, const F3DSSectorMesh *m, C3D_Mtx *model)
+{
+	place(model, c, m->ox, 0.0f, m->oz);
+}
+
+/* Adds one part of every shown sector, merging neighbouring ranges. */
+static void add_part(Ctx *c, const Shown *shown, int count, int part, F3DSMaterial material,
+	const float tint[4])
+{
+	for (int i = 0; i < count; ++i) {
+		const F3DSSectorMesh *m = &shown[i].slot->mesh;
+		const uint8_t mask = part == SPART_SHADOW ? shown[i].shadows : shown[i].quads;
+		if (!mask)
+			continue;
+		C3D_Mtx model;
+		sector_model(c, m, &model);
+		F3DSRange run = { 0, 0 };
+		for (int q = 0; q <= SECTOR_QUADS; ++q) {
+			F3DSRange r = { 0, 0 };
+			if (q < SECTOR_QUADS && (mask >> q & 1))
+				r = part < 0 ? m->quad[q].terrain : m->quad[q].part[part];
+			if (r.count && run.count && run.start + run.count == r.start) {
+				run.count += r.count;
+				continue;
+			}
+			if (run.count) {
+				F3DSDraw *d = add(c, material, F3DS_BUF_SLOT + shown[i].index, run, &model, tint,
+					part < 0 ? F3DS_DRAW_INDEXED : 0);
+				if (d && part == SPART_WATER) {
+					/* Ripples drifting across the surface. */
+					d->uv[0] = d->uv[1] = SEA_REPEATS / F3DS_UV_ONE;
+					d->uv[2] = fmodf(c->v->time * 0.021f, 1.0f);
+					d->uv[3] = fmodf(c->v->time * 0.013f, 1.0f);
+				}
+			}
+			run = r;
+		}
+	}
+}
+
+static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS * WORLD_SECTORS])
+{
+	const F3DSStream *stream = c->stream;
+	const F3DSView *v = c->v;
+	const float mid = stream_mid_radius(v->drawDistance) + 120.0f;
+	int count = 0;
+	memset(covered, 0, WORLD_SECTORS * WORLD_SECTORS);
+	for (int i = 0; i < STREAM_SLOTS; ++i) {
+		const F3DSSlot *slot = &stream->slot[i];
+		if (!slot->ready)
+			continue;
+		const F3DSSectorMesh *m = &slot->mesh;
+		const float distance = stream_sector_distance(v->eye.x, v->eye.z, m->sx, m->sz);
+		const F3DSSlot *other = stream_find(stream, m->sx, m->sz,
+			m->lod == SECTOR_LOD0 ? SECTOR_LOD1 : SECTOR_LOD0);
+		/* Which of the two levels represents this sector? */
+		if (m->lod == SECTOR_LOD0) {
+			if (distance > LOD0_KEEP && (other || distance > mid))
+				continue;
+		} else {
+			if ((other && distance <= LOD0_KEEP) || distance > mid)
+				continue;
+		}
+		covered[m->sz * WORLD_SECTORS + m->sx] = 1;
+		Shown s = { slot, i, distance, 0, 0 };
+		for (int q = 0; q < SECTOR_QUADS; ++q) {
+			const F3DSQuad *quad = &m->quad[q];
+			const FVec3 p = fvec3_sub(fvec3(m->ox + quad->cx, quad->cy, m->oz + quad->cz), v->eye);
+			if (visible(c, p, quad->radius))
+				s.quads |= (uint8_t)(1u << q);
+			/* Shadows may reach into view from just outside it. */
+			if (m->lod == SECTOR_LOD0 && fvec3_len(p) - quad->radius < F3DS_SHADOW_RANGE &&
+			    visible(c, p, quad->radius + 25.0f))
+				s.shadows |= (uint8_t)(1u << q);
+		}
+		if (!s.quads && !s.shadows)
+			continue;
+		/* Near sectors first: they hide the most. */
+		int at = count++;
+		while (at > 0 && shown[at - 1].distance > distance) {
+			shown[at] = shown[at - 1];
+			--at;
+		}
+		shown[at] = s;
+	}
+	return count;
+}
+
+static void add_far(Ctx *c, const uint8_t covered[WORLD_SECTORS * WORLD_SECTORS])
+{
+	const F3DSFarMesh *far = stream_far(c->stream);
+	if (!far)
+		return;
+	C3D_Mtx model;
+	place(&model, c, 0.0f, 0.0f, 0.0f);
+	F3DSRange run = { 0, 0 };
+	const float limit = c->far;
+	for (int s = 0; s <= WORLD_SECTORS * WORLD_SECTORS; ++s) {
+		F3DSRange r = { 0, 0 };
+		if (s < WORLD_SECTORS * WORLD_SECTORS && !covered[s] && far->sector[s].count) {
+			const int sx = s % WORLD_SECTORS, sz = s / WORLD_SECTORS;
+			const FVec3 p = fvec3_sub(fvec3((sx + 0.5f) * WORLD_SECTOR - WORLD_HALF, far->cy[s],
+				(sz + 0.5f) * WORLD_SECTOR - WORLD_HALF), c->v->eye);
+			if (stream_sector_distance(c->v->eye.x, c->v->eye.z, sx, sz) < limit && visible(c, p, far->radius[s]))
+				r = far->sector[s];
+		}
+		if (r.count && run.count && run.start + run.count == r.start) {
+			run.count += r.count;
+			continue;
+		}
+		if (run.count)
+			add(c, F3DS_MAT_TERRAIN, F3DS_BUF_FAR, run, &model, WHITE, F3DS_DRAW_INDEXED);
+		run = r;
+	}
+}
+
+static void add_parked(Ctx *c, const Shown *shown, int count)
+{
+	int drawn = 0;
+	for (int i = 0; i < count; ++i) {
+		const F3DSSectorMesh *m = &shown[i].slot->mesh;
+		for (int k = 0; k < m->parkedCount && drawn < F3DS_PARKED_DRAWN; ++k) {
+			const F3DSParked *p = &m->parked[k];
+			const FVec3 rel = fvec3_sub(fvec3(p->x, p->y + 0.8f, p->z), c->v->eye);
+			if (fvec3_len(rel) > F3DS_PARKED_RANGE || !visible(c, rel, 3.2f))
+				continue;
+			const F3DSCarMesh *cm = car_mesh(c, p->car);
+			float rgb[3], paint[4];
+			catalog_paint_color(p->paint, rgb);
+			tint3(paint, rgb);
+			C3D_Mtx model;
+			place(&model, c, p->x, p->y, p->z);
+			Mtx_RotateY(&model, p->yaw, true);
+			add_static(c, F3DS_MAT_PAINT, cm->paint, &model, paint, 0);
+			add_static(c, F3DS_MAT_TRIM, cm->trim, &model, WHITE, 0);
+			add_static(c, F3DS_MAT_GLASS, cm->glass, &model, WHITE, 0);
+			add_static(c, F3DS_MAT_TRIM, cm->parkedWheels, &model, WHITE, 0);
+			++drawn;
+		}
+	}
+}
+
+static void add_island(Ctx *c)
+{
+	static uint8_t covered[WORLD_SECTORS * WORLD_SECTORS];
+	Shown shown[SHOWN_MAX];
+	int count = 0;
+	if (c->stream) {
+		count = choose_sectors(c, shown, covered);
+		add_parked(c, shown, count);
+		add_part(c, shown, count, -1, F3DS_MAT_TERRAIN, WHITE);
+		add_part(c, shown, count, SPART_ROAD, F3DS_MAT_ROAD, WHITE);
+		add_part(c, shown, count, SPART_BUILDING, F3DS_MAT_BUILDING, WHITE);
+		add_part(c, shown, count, SPART_SOLID, F3DS_MAT_SOLID, WHITE);
+		add_part(c, shown, count, SPART_FOLIAGE, F3DS_MAT_FOLIAGE, WHITE);
+		add_far(c, covered);
+	}
+
+	/* The sea follows the camera in whole ripples so that it does not swim. */
+	const float ripple = F3DS_SEA_TILE / SEA_REPEATS;
+	C3D_Mtx model;
+	place(&model, c, floorf(c->v->eye.x / ripple) * ripple, 0.0f, floorf(c->v->eye.z / ripple) * ripple);
+	F3DSDraw *sea = add(c, F3DS_MAT_SEA, F3DS_BUF_STATIC, c->m->sea, &model, WHITE, 0);
+	if (sea) {
+		sea->uv[0] = sea->uv[1] = SEA_REPEATS / F3DS_UV_ONE;
+		sea->uv[2] = fmodf(c->v->time * 0.021f, 1.0f);
+		sea->uv[3] = fmodf(c->v->time * 0.013f, 1.0f);
+	}
+
+	add_sky(c);
+
+	if (c->v->shadows && c->day.shadow > 0.01f) {
+		const float tint[4] = { 0.02f, 0.03f, 0.08f, c->day.shadow };
+		add_part(c, shown, count, SPART_SHADOW, F3DS_MAT_SHADOW, tint);
+	}
+	add_car_shadows(c);
+	add_part(c, shown, count, SPART_WATER, F3DS_MAT_WATER, WHITE);
+	if (c->day.night > 0.05f) {
+		const float glow[4] = { 1.0f, 1.0f, 1.0f, 0.75f * c->day.night };
+		add_part(c, shown, count, SPART_GLOW, F3DS_MAT_GLOW, glow);
+	}
+	if (c->day.night > 0.25f) {
+		const float beam[4] = { 1.0f, 0.94f, 0.76f, 0.70f * c->day.night };
+		pose(&model, c, fvec3(c->v->pos.x, c->v->groundY + 0.14f, c->v->pos.z),
+			basis_from_up(c->v->yaw, c->v->groundNormal));
+		add_static(c, F3DS_MAT_GLOW, c->m->beam, &model, beam, 0);
+	}
+}
+
+static void add_workshop(Ctx *c)
+{
+	C3D_Mtx model;
+	place(&model, c, 0.0f, 0.0f, 0.0f);
+	add_car(c, F3DS_DRAW_MIRRORED);
+	add_static(c, F3DS_MAT_TRIM, c->m->garage, &model, WHITE, 0);
+	add_static(c, F3DS_MAT_EMISSIVE, c->m->garageLamps, &model, WHITE, 0);
+	add_static(c, F3DS_MAT_FLOOR, c->m->garageFloor, &model, WHITE, 0);
+	add_car_shadows(c);
+}
+
+void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, const F3DSView *v)
+{
+	Ctx c = { .s = s, .m = m, .stream = stream, .v = v };
+	s->count = s->dropped = 0;
+	s->vertices = 0;
+	daylight_compute(v->hour, &c.day);
+	c.light = v->garageScene ? fvec3_normalize(fvec3(0.35f, 0.82f, 0.45f)) : c.day.light;
+
+	c.forward = fvec3_normalize(fvec3_sub(v->target, v->eye));
+	c.right = fvec3_normalize(fvec3_cross(c.forward, v->up));
+	c.up = fvec3_cross(c.right, c.forward);
+	c.tanV = tanf(F3DS_FOV_Y * 0.5f);
+	c.tanH = c.tanV * 400.0f / 240.0f;
+	c.secV = sqrtf(1.0f + c.tanV * c.tanV);
+	c.secH = sqrtf(1.0f + c.tanH * c.tanH);
+	c.far = scene_view_distance(v->drawDistance);
+
+	C3D_Mtx projection, view;
+	Mtx_PerspTilt(&projection, F3DS_FOV_Y, 400.0f / 240.0f,
+		v->cockpit ? F3DS_NEAR_COCKPIT : F3DS_NEAR_CHASE, F3DS_FAR_PLANE, false);
+	const FVec3 look = fvec3_sub(v->target, v->eye);
+	Mtx_LookAt(&view, FVec3_New(0.0f, 0.0f, 0.0f), FVec3_New(look.x, look.y, look.z),
+		FVec3_New(v->up.x, v->up.y, v->up.z), false);
+	Mtx_Multiply(&c.projView, &projection, &view);
+
+	lighting(&c);
+	if (v->garageScene) {
+		s->clearColor = 0x20262EFF;
+	} else {
+		const uint32_t r = (uint32_t)(clampf(c.day.horizon[0], 0, 1) * 255.0f);
+		const uint32_t g = (uint32_t)(clampf(c.day.horizon[1], 0, 1) * 255.0f);
+		const uint32_t b = (uint32_t)(clampf(c.day.horizon[2], 0, 1) * 255.0f);
+		s->clearColor = r << 24 | g << 16 | b << 8 | 0xFFu;
+	}
 
 	/* The car goes first: it hides the most expensive pixels. */
-	add_car(s, m, v, &projView);
+	add_car(&c, 0);
 	if (v->garageScene)
-		add(s, m->garage, &projView, NULL, WHITE);
+		add_workshop(&c);
 	else
-		add_world(s, m, v, &projView);
+		add_island(&c);
 }

@@ -1,8 +1,13 @@
+/* Forza3DS - Citro3D renderer: textures, materials, draw submission and the
+ * worker thread that builds the island sectors. */
 #include "renderer.h"
 #include <citro3d.h>
+#include <stdlib.h>
 #include <string.h>
 #include "meshes.h"
 #include "scene.h"
+#include "stream.h"
+#include "textures.h"
 #include "vshader_shbin.h"
 
 #define DISPLAY_TRANSFER_FLAGS \
@@ -10,55 +15,474 @@
 	GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
 	GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
 
+#define COMMAND_BUFFER 0x80000
+#define WORKER_STACK (64 * 1024)
+#define PRIME_JOBS 64
+/* A jump of the camera larger than this rebuilds the surroundings at once. */
+#define TELEPORT 180.0f
+
+typedef struct {
+	int mvp, tint, sunDir, sunCol, ambCol, upDir, sideDir, eye, uvScale, shadowOff, hemi, refl, fog;
+	int reflective, shadowPass;
+} Locations;
+
 static DVLB_s *s_dvlb;
 static shaderProgram_s s_program;
-static int s_locProjection, s_locTint;
+static Locations s_loc;
 static C3D_RenderTarget *s_target;
-static F3DSVertex *s_vertices;
+static C3D_Tex s_textures[F3DS_TEX_COUNT];
+static int s_textureCount;
+static F3DSVertex *s_static, *s_streamVertices, *s_farVertices;
+static uint16_t *s_terrain[SECTOR_LODS], *s_farIndices, *s_farScratch;
 static F3DSMeshes s_meshes;
+static F3DSStream *s_stream;
 static F3DSScene s_scene;
+static bool s_c3d;
 static int s_fpsLimit;
+static uint32_t s_revision;
+static FVec3 s_lastEye;
 
-bool renderer_init(const F3DSTrack *track, const F3DSTerrain *terrain)
+static Thread s_thread;
+static LightEvent s_start, s_done;
+static volatile bool s_quit;
+static bool s_busy;
+static F3DSJob s_job;
+
+/* --------------------------------------------------------------- stream -- */
+
+/* Builds a job and writes it out of this core's data cache. */
+static void run_job(F3DSJob *job)
 {
-	if (!C3D_Init(C3D_DEFAULT_CMDBUF_SIZE))
-		return false;
-	s_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-	s_vertices = linearAlloc(F3DS_MESH_CAPACITY * sizeof(F3DSVertex));
-	s_dvlb = DVLB_ParseFile((u32 *)vshader_shbin, vshader_shbin_size);
-	if (!s_target || !s_vertices || !s_dvlb ||
-	    !meshes_build(&s_meshes, s_vertices, F3DS_MESH_CAPACITY, track, terrain)) {
-		renderer_exit();
-		return false;
+	stream_build(s_stream, job);
+	if (job->kind == STREAM_JOB_FAR) {
+		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->data, FAR_VERTICES * sizeof(F3DSVertex));
+		if (job->indices == s_farIndices)
+			svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->indices, FAR_INDICES * sizeof(uint16_t));
+	} else {
+		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->data,
+			job->mesh.vertices * sizeof(F3DSVertex));
 	}
-	C3D_RenderTargetSetOutput(s_target, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+}
 
-	shaderProgramInit(&s_program);
-	shaderProgramSetVsh(&s_program, &s_dvlb->DVLE[0]);
-	C3D_BindProgram(&s_program);
-	s_locProjection = shaderInstanceGetUniformLocation(s_program.vertexShader, "projection");
-	s_locTint = shaderInstanceGetUniformLocation(s_program.vertexShader, "tint");
+static void worker(void *unused)
+{
+	(void)unused;
+	while (true) {
+		LightEvent_Wait(&s_start);
+		if (s_quit)
+			break;
+		run_job(&s_job);
+		LightEvent_Signal(&s_done);
+	}
+}
 
-	C3D_AttrInfo *attr = C3D_GetAttrInfo();
-	AttrInfo_Init(attr);
-	AttrInfo_AddLoader(attr, 0, GPU_FLOAT, 3);
-	AttrInfo_AddLoader(attr, 1, GPU_UNSIGNED_BYTE, 4);
+/* The New 3DS has spare cores for applications; fall back to this one. */
+static void worker_start(void)
+{
+	LightEvent_Init(&s_start, RESET_ONESHOT);
+	LightEvent_Init(&s_done, RESET_ONESHOT);
+	s_quit = s_busy = false;
+	s32 priority = 0x30;
+	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+	s_thread = threadCreate(worker, NULL, WORKER_STACK, priority + 1, 2, false);
+	if (!s_thread && R_SUCCEEDED(APT_SetAppCpuTimeLimit(30)))
+		s_thread = threadCreate(worker, NULL, WORKER_STACK, priority + 1, 1, false);
+}
 
-	/* The GPU reads linear memory directly: flush the CPU cache once. */
-	GSPGPU_FlushDataCache(s_vertices, s_meshes.count * sizeof(F3DSVertex));
+void renderer_wait_idle(void)
+{
+	if (s_busy) {
+		LightEvent_Wait(&s_done);
+		s_busy = false;
+	}
+	/* The island may be about to change: forget everything built from it. */
+	if (s_stream)
+		stream_reset(s_stream, NULL);
+}
+
+static void worker_stop(void)
+{
+	if (!s_thread)
+		return;
+	renderer_wait_idle();
+	s_quit = true;
+	LightEvent_Signal(&s_start);
+	threadJoin(s_thread, U64_MAX);
+	threadFree(s_thread);
+	s_thread = NULL;
+}
+
+/* Builds everything missing around the camera before it is shown. */
+static void prime(const F3DSView *v, FVec3 light)
+{
+	if (s_busy) {
+		LightEvent_Wait(&s_done);
+		s_busy = false;
+		stream_commit(s_stream, &s_job);
+	}
+	F3DSJob job;
+	for (int i = 0; i < PRIME_JOBS &&
+	     stream_plan(s_stream, v->eye.x, v->eye.z, v->drawDistance, light, &job); ++i) {
+		run_job(&job);
+		stream_commit(s_stream, &job);
+	}
+}
+
+/* Called while the GPU is idle: swaps in finished meshes, starts new work. */
+static void update_stream(const F3DSView *v)
+{
+	if (v->garageScene || !v->world)
+		return;
+	F3DSDaylight day;
+	daylight_compute(v->hour, &day);
+	const float jump = hypotf(v->eye.x - s_lastEye.x, v->eye.z - s_lastEye.z);
+	s_lastEye = v->eye;
+	if (s_stream->world != v->world || s_revision != v->worldRevision) {
+		renderer_wait_idle();
+		stream_reset(s_stream, v->world);
+		s_revision = v->worldRevision;
+		prime(v, day.light);
+		return;
+	}
+	if (jump > TELEPORT) {
+		prime(v, day.light);
+		return;
+	}
+	if (s_busy) {
+		if (!LightEvent_TryWait(&s_done))
+			return;
+		s_busy = false;
+		stream_commit(s_stream, &s_job);
+	}
+	if (!stream_plan(s_stream, v->eye.x, v->eye.z, v->drawDistance, day.light, &s_job))
+		return;
+	if (s_thread) {
+		s_busy = true;
+		LightEvent_Signal(&s_start);
+	} else {
+		run_job(&s_job);
+		stream_commit(s_stream, &s_job);
+	}
+}
+
+/* ------------------------------------------------------------- textures -- */
+
+static bool textures_init(void)
+{
+	static const GPU_TEXCOLOR formats[] = { GPU_RGB565, GPU_RGBA5551, GPU_RGBA4, GPU_A8 };
+	uint8_t *paint = malloc(F3DS_TEX_MAX_PIXELS * 4), *half = malloc(F3DS_TEX_MAX_PIXELS);
+	bool ok = paint && half;
+	for (int id = 0; ok && id < F3DS_TEX_COUNT; ++id) {
+		const F3DSTextureInfo *info = texture_info((F3DSTextureId)id);
+		C3D_Tex *tex = &s_textures[id];
+		const C3D_TexInitParams params = { info->width, info->height, (u8)(info->levels - 1),
+			formats[info->format], GPU_TEX_2D, false };
+		if (!C3D_TexInitWithParams(tex, NULL, params)) {
+			ok = false;
+			break;
+		}
+		++s_textureCount;
+		texture_paint((F3DSTextureId)id, paint);
+		uint8_t *src = paint, *dst = half;
+		int width = info->width, height = info->height;
+		for (int level = 0; level < info->levels; ++level) {
+			u32 size = 0;
+			void *out = C3D_Tex2DGetImagePtr(tex, level, &size);
+			texture_encode(src, width, height, info->format, out);
+			if (level + 1 < info->levels) {
+				texture_downsample(src, width, height, dst, id == F3DS_TEX_FOLIAGE);
+				uint8_t *swap = src;
+				src = dst;
+				dst = swap;
+				width /= 2;
+				height /= 2;
+			}
+		}
+		C3D_TexSetFilter(tex, GPU_LINEAR, GPU_LINEAR);
+		if (info->levels > 1)
+			C3D_TexSetFilterMipmap(tex, GPU_NEAREST);
+		C3D_TexSetWrap(tex, info->repeatU ? GPU_REPEAT : GPU_CLAMP_TO_EDGE,
+			info->repeatV ? GPU_REPEAT : GPU_CLAMP_TO_EDGE);
+		C3D_TexFlush(tex);
+	}
+	free(paint);
+	free(half);
+	return ok;
+}
+
+/* ------------------------------------------------------------ materials -- */
+
+static u32 colour(const float rgb[3], float alpha)
+{
+	const u32 r = (u32)(clampf(rgb[0], 0.0f, 1.0f) * 255.0f + 0.5f);
+	const u32 g = (u32)(clampf(rgb[1], 0.0f, 1.0f) * 255.0f + 0.5f);
+	const u32 b = (u32)(clampf(rgb[2], 0.0f, 1.0f) * 255.0f + 0.5f);
+	const u32 a = (u32)(clampf(alpha, 0.0f, 1.0f) * 255.0f + 0.5f);
+	return r | g << 8 | b << 16 | a << 24;
+}
+
+/* A stage that passes the previous result through. */
+static C3D_TexEnv *stage(int i)
+{
+	C3D_TexEnv *env = C3D_GetTexEnv(i);
+	C3D_TexEnvInit(env);
+	C3D_TexEnvSrc(env, C3D_Both, GPU_PREVIOUS, 0, 0);
+	return env;
+}
+
+static void combine(C3D_TexEnv *env, C3D_TexEnvMode mode, GPU_COMBINEFUNC func, GPU_TEVSRC a,
+	GPU_TEVSRC b, GPU_TEVSRC c)
+{
+	C3D_TexEnvSrc(env, mode, a, b, c);
+	C3D_TexEnvFunc(env, mode, func);
+}
+
+static void fog_stage(int i, const float fog[3])
+{
+	C3D_TexEnv *env = stage(i);
+	combine(env, C3D_RGB, GPU_INTERPOLATE, GPU_CONSTANT, GPU_PREVIOUS, GPU_TEXTURE2);
+	C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+	C3D_TexEnvColor(env, colour(fog, 1.0f));
+}
+
+static void texture_environment(int material)
+{
+	const F3DSScene *s = &s_scene;
+	int used = 1;
+	C3D_TexEnv *env = stage(0);
+	switch (material) {
+	case F3DS_MAT_PAINT:
+	case F3DS_MAT_GLASS:
+	case F3DS_MAT_RIM: {
+		static const float dark[3] = { 0.62f, 0.70f, 0.82f };
+		float tint[3];
+		for (int i = 0; i < 3; ++i)
+			tint[i] = s->envTint[i] * (material == F3DS_MAT_GLASS ? dark[i] : 1.0f);
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE1, GPU_CONSTANT, 0);
+		combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+		C3D_TexEnvColor(env, colour(tint, 1.0f));
+		/* Reflection weighted by the Fresnel factor. */
+		env = stage(1);
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_PREVIOUS, GPU_PRIMARY_COLOR, 0);
+		C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, GPU_TEVOP_RGB_SRC_COLOR);
+		/* Added to the lit paint. */
+		env = stage(2);
+		combine(env, C3D_RGB, GPU_MULTIPLY_ADD, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PREVIOUS);
+		used = 3;
+		break;
+	}
+	case F3DS_MAT_SEA:
+	case F3DS_MAT_WATER:
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE1, GPU_CONSTANT, 0);
+		combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+		C3D_TexEnvColor(env, colour(s->envTint, 1.0f));
+		env = stage(1);
+		combine(env, C3D_RGB, GPU_INTERPOLATE, GPU_PREVIOUS, GPU_PRIMARY_COLOR, GPU_PRIMARY_COLOR);
+		C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+		if (material == F3DS_MAT_WATER) {
+			/* Clearer when seen from above, more opaque at grazing angles. */
+			combine(env, C3D_Alpha, GPU_ADD, GPU_PRIMARY_COLOR, GPU_CONSTANT, 0);
+			C3D_TexEnvColor(env, colour(s->envTint, 0.58f));
+		}
+		env = stage(2);
+		combine(env, C3D_RGB, GPU_ADD_SIGNED, GPU_PREVIOUS, GPU_TEXTURE0, 0);
+		used = 3;
+		break;
+	case F3DS_MAT_TERRAIN:
+		combine(env, C3D_RGB, GPU_INTERPOLATE, GPU_TEXTURE1, GPU_TEXTURE0, GPU_PRIMARY_COLOR);
+		C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+		combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+		env = stage(1);
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_PREVIOUS, GPU_PRIMARY_COLOR, 0);
+		C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
+		used = 2;
+		break;
+	case F3DS_MAT_BUILDING:
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+		/* Lit windows at night. */
+		env = stage(1);
+		combine(env, C3D_RGB, GPU_MULTIPLY_ADD, GPU_TEXTURE0, GPU_CONSTANT, GPU_PREVIOUS);
+		C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_ALPHA, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR);
+		C3D_TexEnvColor(env, colour(s->windowGlow, 1.0f));
+		used = 2;
+		break;
+	case F3DS_MAT_FOLIAGE:
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
+		break;
+	case F3DS_MAT_ROAD:
+		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		break;
+	case F3DS_MAT_SOLID:
+		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
+		break;
+	case F3DS_MAT_SPRITE:
+	case F3DS_MAT_CLOUDS:
+	case F3DS_MAT_SHADOW:
+	case F3DS_MAT_BLOB:
+	case F3DS_MAT_GLOW:
+		combine(env, C3D_RGB, GPU_REPLACE, GPU_PRIMARY_COLOR, 0, 0);
+		combine(env, C3D_Alpha, GPU_MODULATE, GPU_PRIMARY_COLOR, GPU_TEXTURE0, 0);
+		break;
+	default: /* trim, emissive, sky, stars, car shadow, floor */
+		combine(env, C3D_Both, GPU_REPLACE, GPU_PRIMARY_COLOR, 0, 0);
+		break;
+	}
+	const F3DSMaterialLight *light = &s->light[material];
+	const bool fog = material != F3DS_MAT_SHADOW && material != F3DS_MAT_CAR_SHADOW &&
+		material != F3DS_MAT_BLOB && material != F3DS_MAT_GLOW &&
+		(light->fog[0] != 0.0f || light->fog[1] != 0.0f);
+	if (fog)
+		fog_stage(used++, s->fogColor);
+	while (used < 5)
+		stage(used++);
+}
+
+static C3D_Tex *main_texture(int material)
+{
+	switch (material) {
+	case F3DS_MAT_TERRAIN:
+	case F3DS_MAT_SOLID: return &s_textures[F3DS_TEX_GROUND];
+	case F3DS_MAT_ROAD: return &s_textures[F3DS_TEX_ROAD];
+	case F3DS_MAT_BUILDING: return &s_textures[F3DS_TEX_BUILDING];
+	case F3DS_MAT_FOLIAGE: return &s_textures[F3DS_TEX_FOLIAGE];
+	case F3DS_MAT_SEA:
+	case F3DS_MAT_WATER: return &s_textures[F3DS_TEX_WATER];
+	case F3DS_MAT_SPRITE:
+	case F3DS_MAT_SHADOW:
+	case F3DS_MAT_BLOB:
+	case F3DS_MAT_GLOW: return &s_textures[F3DS_TEX_SPRITE];
+	case F3DS_MAT_CLOUDS: return &s_textures[F3DS_TEX_CLOUD];
+	default: return &s_textures[F3DS_TEX_WHITE];
+	}
+}
+
+static void apply_material(int material)
+{
+	const F3DSScene *s = &s_scene;
+	const F3DSMaterialLight *l = &s->light[material];
+	const bool reflective = material == F3DS_MAT_PAINT || material == F3DS_MAT_GLASS ||
+		material == F3DS_MAT_RIM || material == F3DS_MAT_SEA || material == F3DS_MAT_WATER;
+
+	C3D_TexBind(0, main_texture(material));
+	C3D_TexBind(1, &s_textures[reflective ? F3DS_TEX_ENV :
+		material == F3DS_MAT_TERRAIN ? F3DS_TEX_ROCK : F3DS_TEX_WHITE]);
+	C3D_TexBind(2, &s_textures[F3DS_TEX_FOG]);
+	texture_environment(material);
+
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.reflective, reflective);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.shadowPass, material == F3DS_MAT_SHADOW);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.sunCol, l->sun[0], l->sun[1], l->sun[2], 0.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.ambCol, l->ambient[0], l->ambient[1], l->ambient[2], 1.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.hemi, l->hemi[0], l->hemi[1], 0.0f, 0.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.refl, l->reflect[0], l->reflect[1], l->reflect[2], 0.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.fog, l->fog[0], l->fog[1], 0.0f, 0.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.shadowOff, s->shadowOff[0], s->shadowOff[1], 0.0f, 0.0f);
+
+	/* Depth, blending and the tests. */
+	const bool additive = material == F3DS_MAT_STARS || material == F3DS_MAT_SPRITE ||
+		material == F3DS_MAT_GLOW;
+	const bool blended = material == F3DS_MAT_CLOUDS || material == F3DS_MAT_SHADOW ||
+		material == F3DS_MAT_CAR_SHADOW || material == F3DS_MAT_BLOB || material == F3DS_MAT_WATER ||
+		material == F3DS_MAT_FLOOR;
+	if (additive)
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+	else if (blended)
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+			GPU_ZERO, GPU_ONE);
+	else
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+	const bool writeDepth = !additive && material != F3DS_MAT_SKY && material != F3DS_MAT_CLOUDS &&
+		material != F3DS_MAT_SHADOW && material != F3DS_MAT_CAR_SHADOW && material != F3DS_MAT_BLOB &&
+		material != F3DS_MAT_WATER;
+	C3D_DepthTest(true, GPU_GEQUAL, writeDepth ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
+
+	if (material == F3DS_MAT_FOLIAGE)
+		C3D_AlphaTest(true, GPU_GREATER, 0x70);
+	else if (material == F3DS_MAT_SHADOW)
+		C3D_AlphaTest(true, GPU_GREATER, 0x08);
+	else
+		C3D_AlphaTest(false, GPU_ALWAYS, 0);
+
+	/* Overlapping shadows darken the ground only once. */
+	const bool once = material == F3DS_MAT_SHADOW || material == F3DS_MAT_CAR_SHADOW;
+	C3D_StencilTest(once, GPU_EQUAL, 0, 0xFF, 0xFF);
+	C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, once ? GPU_STENCIL_INCR : GPU_STENCIL_KEEP);
+}
+
+static GPU_CULLMODE cull_mode(int material, int flags)
+{
+	switch (material) {
+	case F3DS_MAT_FOLIAGE:
+	case F3DS_MAT_STARS:
+	case F3DS_MAT_SPRITE:
+	case F3DS_MAT_CLOUDS:
+	case F3DS_MAT_SHADOW:
+	case F3DS_MAT_CAR_SHADOW:
+	case F3DS_MAT_BLOB:
+	case F3DS_MAT_WATER:
+	case F3DS_MAT_GLOW:
+		return GPU_CULL_NONE;
+	default:
+		return flags & F3DS_DRAW_MIRRORED ? GPU_CULL_FRONT_CCW : GPU_CULL_BACK_CCW;
+	}
+}
+
+/* ----------------------------------------------------------------- frame -- */
+
+static void bind_buffer(int buffer)
+{
+	const F3DSVertex *data = s_static;
+	if (buffer == F3DS_BUF_FAR)
+		data = s_stream->farData[s_stream->farFront];
+	else if (buffer >= F3DS_BUF_SLOT)
+		data = s_stream->slot[buffer - F3DS_BUF_SLOT].data;
 	C3D_BufInfo *buf = C3D_GetBufInfo();
 	BufInfo_Init(buf);
-	BufInfo_Add(buf, s_vertices, sizeof(F3DSVertex), 2, 0x10);
+	BufInfo_Add(buf, data, sizeof(F3DSVertex), 4, 0x3210);
+}
 
-	C3D_TexEnv *env = C3D_GetTexEnv(0);
-	C3D_TexEnvInit(env);
-	C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
-	C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+static void set_vector(int location, const float v[3])
+{
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, location, v[0], v[1], v[2], 0.0f);
+}
 
-	C3D_CullFace(GPU_CULL_BACK_CCW);
-	C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
-	s_fpsLimit = 0;
-	return true;
+static void submit(void)
+{
+	int material = -1, buffer = -1, cull = -1;
+	for (int i = 0; i < s_scene.count; ++i) {
+		const F3DSDraw *d = &s_scene.draws[i];
+		if (d->material != material) {
+			material = d->material;
+			apply_material(material);
+		}
+		if (d->buffer != buffer) {
+			buffer = d->buffer;
+			bind_buffer(buffer);
+		}
+		const GPU_CULLMODE mode = cull_mode(material, d->flags);
+		if ((int)mode != cull) {
+			cull = (int)mode;
+			C3D_CullFace(mode);
+		}
+		C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_loc.mvp, &d->mvp);
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.tint, d->tint[0], d->tint[1], d->tint[2], d->tint[3]);
+		set_vector(s_loc.sunDir, d->sunDir);
+		set_vector(s_loc.upDir, d->upDir);
+		set_vector(s_loc.sideDir, d->sideDir);
+		set_vector(s_loc.eye, d->eye);
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, d->uv[0], d->uv[1], d->uv[2], d->uv[3]);
+		if (d->flags & F3DS_DRAW_INDEXED) {
+			const uint16_t *indices = buffer == F3DS_BUF_FAR ? s_farIndices :
+				s_terrain[s_stream->slot[buffer - F3DS_BUF_SLOT].mesh.lod];
+			C3D_DrawElements(GPU_TRIANGLES, (int)d->range.count, C3D_UNSIGNED_SHORT,
+				indices + d->range.start);
+		} else {
+			C3D_DrawArrays(GPU_TRIANGLES, (int)d->range.start, (int)d->range.count);
+		}
+	}
 }
 
 void renderer_render(const F3DSView *view, int fpsLimit)
@@ -67,20 +491,16 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		s_fpsLimit = fpsLimit;
 		C3D_FrameRate(fpsLimit == 60 ? 60.0f : 30.0f);
 	}
-	scene_build(&s_scene, &s_meshes, view);
 
-	/* SYNCDRAW paces the loop to the limit and waits for the previous frame,
-	 * so the clear below cannot race with the GPU. */
+	/* SYNCDRAW paces the loop to the limit and waits for the previous frame:
+	 * from here the GPU is idle until the new commands are submitted. */
 	if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))
 		return;
+	update_stream(view);
+	scene_build(&s_scene, &s_meshes, view->garageScene || !view->world ? NULL : s_stream, view);
 	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, s_scene.clearColor, 0);
 	C3D_FrameDrawOn(s_target);
-	for (int i = 0; i < s_scene.count; ++i) {
-		const F3DSDraw *d = &s_scene.draws[i];
-		C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_locProjection, &d->mvp);
-		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_locTint, d->tint[0], d->tint[1], d->tint[2], 1.0f);
-		C3D_DrawArrays(GPU_TRIANGLES, (int)d->range.start, (int)d->range.count);
-	}
+	submit();
 	C3D_FrameEnd(0);
 }
 
@@ -93,20 +513,94 @@ void renderer_stats(F3DSRenderStats *out)
 	out->cmdBufUsage = C3D_GetCmdBufUsage();
 }
 
+/* ------------------------------------------------------------------ setup -- */
+
+static int location(const char *name)
+{
+	return shaderInstanceGetUniformLocation(s_program.vertexShader, name);
+}
+
+static bool buffers_init(void)
+{
+	s_static = linearAlloc(F3DS_MESH_CAPACITY * sizeof(F3DSVertex));
+	s_streamVertices = linearAlloc(STREAM_VERTICES * sizeof(F3DSVertex));
+	s_farVertices = linearAlloc(2 * FAR_VERTICES * sizeof(F3DSVertex));
+	s_terrain[0] = linearAlloc(TERRAIN_INDICES(TERRAIN0_CELLS) * sizeof(uint16_t));
+	s_terrain[1] = linearAlloc(TERRAIN_INDICES(TERRAIN1_CELLS) * sizeof(uint16_t));
+	s_farIndices = linearAlloc(FAR_INDICES * sizeof(uint16_t));
+	s_farScratch = malloc(FAR_INDICES * sizeof(uint16_t));
+	s_stream = malloc(sizeof(*s_stream));
+	if (!s_static || !s_streamVertices || !s_farVertices || !s_terrain[0] || !s_terrain[1] ||
+	    !s_farIndices || !s_farScratch || !s_stream)
+		return false;
+	F3DSRange quads[SECTOR_QUADS];
+	sector_terrain_indices(SECTOR_LOD0, s_terrain[0], quads);
+	sector_terrain_indices(SECTOR_LOD1, s_terrain[1], quads);
+	stream_init(s_stream, s_streamVertices, s_farVertices, s_farIndices, s_farScratch);
+	return true;
+}
+
+bool renderer_init(void)
+{
+	if (!C3D_Init(COMMAND_BUFFER))
+		return false;
+	s_c3d = true;
+	s_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+	s_dvlb = DVLB_ParseFile((u32 *)vshader_shbin, vshader_shbin_size);
+	if (!s_target || !s_dvlb || !buffers_init() || !textures_init() ||
+	    !meshes_build(&s_meshes, s_static, F3DS_MESH_CAPACITY)) {
+		renderer_exit();
+		return false;
+	}
+	C3D_RenderTargetSetOutput(s_target, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+
+	shaderProgramInit(&s_program);
+	shaderProgramSetVsh(&s_program, &s_dvlb->DVLE[0]);
+	C3D_BindProgram(&s_program);
+	s_loc = (Locations){ location("mvp"), location("tint"), location("sunDir"), location("sunCol"),
+		location("ambCol"), location("upDir"), location("sideDir"), location("eye"),
+		location("uvScale"), location("shadowOff"), location("hemi"), location("refl"), location("fog"),
+		location("reflective"), location("shadowPass") };
+
+	C3D_AttrInfo *attr = C3D_GetAttrInfo();
+	AttrInfo_Init(attr);
+	AttrInfo_AddLoader(attr, 0, GPU_FLOAT, 3);
+	AttrInfo_AddLoader(attr, 1, GPU_SHORT, 2);
+	AttrInfo_AddLoader(attr, 2, GPU_BYTE, 4);
+	AttrInfo_AddLoader(attr, 3, GPU_UNSIGNED_BYTE, 4);
+
+	worker_start();
+	s_fpsLimit = 0;
+	return true;
+}
+
 void renderer_exit(void)
 {
+	worker_stop();
 	if (s_dvlb) {
 		shaderProgramFree(&s_program);
 		DVLB_Free(s_dvlb);
 		s_dvlb = NULL;
 	}
-	if (s_vertices) {
-		linearFree(s_vertices);
-		s_vertices = NULL;
-	}
+	for (int i = 0; i < s_textureCount; ++i)
+		C3D_TexDelete(&s_textures[i]);
+	s_textureCount = 0;
+	void *linear[] = { s_static, s_streamVertices, s_farVertices, s_terrain[0], s_terrain[1], s_farIndices };
+	for (unsigned i = 0; i < sizeof(linear) / sizeof(linear[0]); ++i)
+		if (linear[i])
+			linearFree(linear[i]);
+	s_static = s_streamVertices = s_farVertices = NULL;
+	s_terrain[0] = s_terrain[1] = s_farIndices = NULL;
+	free(s_farScratch);
+	free(s_stream);
+	s_farScratch = NULL;
+	s_stream = NULL;
 	if (s_target) {
 		C3D_RenderTargetDelete(s_target);
 		s_target = NULL;
 	}
-	C3D_Fini();
+	if (s_c3d) {
+		C3D_Fini();
+		s_c3d = false;
+	}
 }

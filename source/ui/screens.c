@@ -13,8 +13,8 @@
 #define C_LINE    RGB565C(44, 64, 78)
 #define C_GREEN   RGB565C(60, 210, 110)
 #define C_YELLOW  RGB565C(245, 196, 60)
-#define C_ROAD    RGB565C(150, 160, 170)
-#define C_GRAVEL  RGB565C(150, 112, 72)
+#define C_BLACK   RGB565C(0, 0, 0)
+#define C_SITE    RGB565C(255, 255, 255)
 
 #define ROW_H 15
 #define LIST_TOP 38
@@ -66,7 +66,8 @@ static void names_row(const void *ctx, int row, char *out, int size)
 
 static void draw_main(F3DSCanvas *c, const F3DSApp *app)
 {
-	static const char *items[MAIN_COUNT] = { "Mode Libre", "Mode Progression", "Réglages", "Quitter" };
+	static const char *items[MAIN_COUNT] = {
+		"Mode Libre", "Île : carte et graine", "Mode Progression", "Réglages", "Quitter" };
 	frame(c, "Menu principal", "Croix : choisir   A : valider");
 	list(c, MAIN_COUNT, app->selected, MAIN_COUNT, names_row, items);
 	canvas_text(c, 18, 128, 1, C_TEXT, "Mode Libre : toutes les voitures,");
@@ -154,7 +155,7 @@ static void draw_workshop_page(F3DSCanvas *c, const F3DSApp *app)
 static void pause_row(const void *ctx, int row, char *out, int size)
 {
 	static const char *items[PAUSE_COUNT] = {
-		"Reprendre", "Replacer au départ", "Carte", "Réglages", "Retour à l'atelier",
+		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages", "Retour à l'atelier",
 		"Changer de voiture", "Menu principal"
 	};
 	(void)ctx;
@@ -166,7 +167,7 @@ static void draw_pause(F3DSCanvas *c, const F3DSApp *app)
 	frame(c, "Pause", "A : valider   B/START : reprendre");
 	list(c, PAUSE_COUNT, app->selected, PAUSE_COUNT, pause_row, NULL);
 	if (app->garageDirty)
-		canvas_text(c, 18, 160, 1, C_YELLOW, "Garage modifié non sauvegardé");
+		canvas_text(c, 18, 190, 1, C_YELLOW, "Garage modifié non sauvegardé");
 }
 
 static void settings_row(const void *ctx, int row, char *out, int size)
@@ -195,51 +196,163 @@ static void draw_settings(F3DSCanvas *c, const F3DSApp *app)
 	}
 }
 
-/* World (x, z) to screen: north (+Z) up, and +X to the left as the driver
- * facing north sees it. */
-static void map_point(float wx, float wz, float cx, float cy, float scale, float *sx, float *sy)
+/* Draws the part of a square map picture centred on picture pixel (u, v),
+ * "zoom" screen pixels per picture pixel, clipped to a rectangle. */
+static void blit_map(F3DSCanvas *c, const uint16_t *px, int size, float u, float v, int zoom,
+	int x, int y, int w, int h)
 {
-	*sx = cx - wx * scale;
-	*sy = cy - wz * scale;
+	const int u0 = (int)floorf(u) - w / (2 * zoom), v0 = (int)floorf(v) - h / (2 * zoom);
+	const uint16_t sea = RGB565C(28, 82, 140);
+	for (int j = 0; j < h; ++j)
+		for (int i = 0; i < w; ++i) {
+			const int su = u0 + i / zoom, sv = v0 + j / zoom;
+			const int dx = x + i, dy = y + j;
+			if (dx < 0 || dy < 0 || dx >= CANVAS_W || dy >= CANVAS_H)
+				continue;
+			c->px[canvas_index(dx, dy)] =
+				su >= 0 && sv >= 0 && su < size && sv < size ? px[sv * size + su] : sea;
+		}
 }
 
-static void draw_track_map(F3DSCanvas *c, const F3DSApp *app, float cx, float cy, float scale,
-	int road, bool detail)
+/* The car as an arrow: north (+Z) up and +X to the left. */
+static void car_marker(F3DSCanvas *c, float x, float y, float yaw, float length)
 {
-	for (int i = 0; i < TRACK_POINTS; ++i) {
-		float x0, y0, x1, y1;
-		map_point(app->track.pts[i].x, app->track.pts[i].z, cx, cy, scale, &x0, &y0);
-		map_point(app->track.pts[i + 1].x, app->track.pts[i + 1].z, cx, cy, scale, &x1, &y1);
-		canvas_line(c, x0, y0, x1, y1, road, C_ROAD);
+	const FVec3 f = yaw_forward(yaw);
+	const float tx = x - f.x * length, ty = y - f.z * length;
+	canvas_line(c, x, y, tx, ty, 4, C_BLACK);
+	canvas_disc(c, x, y, length * 0.45f, C_BLACK);
+	canvas_disc(c, x, y, length * 0.45f - 1.5f, C_ACCENT);
+	canvas_line(c, x, y, tx, ty, 2, C_CYAN);
+}
+
+#define MAP_X 8
+#define MAP_Y 35
+
+/* The whole island with its places, ramps and the car. */
+static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
+{
+	if (!app->worldReady)
+		return;
+	const float scale = MAP_OVERVIEW / WORLD_SIZE;
+	blit_map(c, app->map.overview, MAP_OVERVIEW, MAP_OVERVIEW * 0.5f, MAP_OVERVIEW * 0.5f, 1,
+		MAP_X, MAP_Y, MAP_OVERVIEW, MAP_OVERVIEW);
+	for (int i = 0; i < app->world.rampCount; ++i) {
+		const int x = MAP_X + (int)((WORLD_HALF - app->world.ramps[i].x) * scale);
+		const int y = MAP_Y + (int)((WORLD_HALF - app->world.ramps[i].z) * scale);
+		canvas_fill(c, x - 1, y - 1, 3, 3, C_ACCENT);
 	}
-	for (int i = 0; i < app->terrain.slickCount; ++i) {
-		float x, y;
-		map_point(app->terrain.slicks[i].x, app->terrain.slicks[i].z, cx, cy, scale, &x, &y);
-		canvas_disc(c, x, y, fmaxf(app->terrain.slicks[i].radius * scale, 2.0f), C_GRAVEL);
+	for (int i = 0; i < app->world.siteCount; ++i) {
+		const float x = MAP_X + (WORLD_HALF - app->world.sites[i].x) * scale;
+		const float y = MAP_Y + (WORLD_HALF - app->world.sites[i].z) * scale;
+		canvas_disc(c, x, y, i == highlight ? 6.0f : 2.5f, C_BLACK);
+		canvas_disc(c, x, y, i == highlight ? 4.5f : 1.5f, i == highlight ? C_YELLOW : C_SITE);
 	}
-	if (detail) {
-		for (int i = 0; i < app->terrain.rampCount; ++i) {
-			float x, y;
-			map_point(app->terrain.ramps[i].origin.x, app->terrain.ramps[i].origin.z, cx, cy, scale, &x, &y);
-			canvas_fill(c, (int)x - 3, (int)y - 3, 7, 7, C_YELLOW);
-		}
-	}
-	/* Car position and heading. */
-	float x, y;
-	map_point(app->car.pos.x, app->car.pos.z, cx, cy, scale, &x, &y);
-	const FVec3 f = yaw_forward(app->car.yaw);
-	canvas_disc(c, x, y, detail ? 4.0f : 3.0f, C_ACCENT);
-	canvas_line(c, x, y, x - f.x * (detail ? 12.0f : 8.0f), y - f.z * (detail ? 12.0f : 8.0f), 2, C_CYAN);
+	car_marker(c, MAP_X + (WORLD_HALF - app->car.pos.x) * scale,
+		MAP_Y + (WORLD_HALF - app->car.pos.z) * scale, app->car.yaw, 10.0f);
 }
 
 static void draw_map(F3DSCanvas *c, const F3DSApp *app)
 {
 	frame(c, "Carte de l'île", "SELECT : fermer la carte");
-	draw_track_map(c, app, 160.0f, 127.0f, 0.40f, 2, true);
-	canvas_text(c, 12, 40, 1, C_TEXT, "N");
-	canvas_line(c, 15, 62, 15, 50, 1, C_CYAN);
-	canvas_text(c, 230, 196, 1, C_YELLOW, "Rampe");
-	canvas_text(c, 230, 208, 1, C_GRAVEL, "Gravier");
+	draw_overview(c, app, -1);
+	char buf[48];
+	canvas_text(c, 200, 40, 1, C_TEXT, "N en haut");
+	snprintf(buf, sizeof(buf), "Graine %d", (int)app->settings.worldSeed);
+	canvas_text(c, 200, 56, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "%d lieux", app->world.siteCount);
+	canvas_text(c, 200, 72, 1, C_DIM, buf);
+	snprintf(buf, sizeof(buf), "%.0f km", app->world.roadLength / 1000.0f);
+	canvas_text(c, 200, 84, 1, C_DIM, buf);
+	canvas_text(c, 200, 96, 1, C_DIM, "de routes");
+	canvas_fill(c, 200, 120, 5, 5, C_ACCENT);
+	canvas_text(c, 210, 119, 1, C_DIM, "Rampe");
+	canvas_fill(c, 200, 134, 5, 5, C_SITE);
+	canvas_text(c, 210, 133, 1, C_DIM, "Lieu");
+	canvas_fill(c, 200, 148, 5, 5, C_YELLOW);
+	canvas_text(c, 210, 147, 1, C_DIM, "Route");
+	canvas_text(c, 210, 157, 1, C_DIM, "principale");
+	if (app->worldReady) {
+		canvas_text(c, 200, 180, 1, C_TEXT, "Ici :");
+		canvas_text(c, 200, 192, 1, C_GREEN,
+			world_biome_name(world_biome(&app->world, app->car.pos.x, app->car.pos.z)));
+	}
+}
+
+static void draw_travel(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Voyage rapide", "A:y aller  B:retour  < >:page");
+	draw_overview(c, app, app->selected < app->world.siteCount ? app->selected : -1);
+	const int count = app->world.siteCount + 1, visible = 11;
+	int first = app->selected - visible / 2;
+	if (first > count - visible) first = count - visible;
+	if (first < 0) first = 0;
+	for (int i = 0; i < visible && first + i < count; ++i) {
+		const int row = first + i, y = LIST_TOP + i * 16;
+		const bool sel = row == app->selected;
+		/* Names longer than the column are cut. */
+		char name[16];
+		const char *full = row < app->world.siteCount ? app->world.sites[row].name : "Retour";
+		int n = 0, glyphs = 0;
+		while (full[n] && n < (int)sizeof(name) - 1) {
+			if (((unsigned char)full[n] & 0xC0) != 0x80 && ++glyphs > 14)
+				break;
+			name[n] = full[n];
+			++n;
+		}
+		while (n > 0 && full[n] && ((unsigned char)full[n] & 0xC0) == 0x80)
+			--n;
+		name[n] = '\0';
+		canvas_fill(c, 196, y, 120, 15, sel ? C_SELECT : C_ROW);
+		canvas_text(c, 200, y + 4, 1, sel ? C_TEXT : C_DIM, name);
+	}
+}
+
+static void island_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	switch (row) {
+	case ISLAND_SEED: snprintf(out, size, "Graine : < %d >", app->seedChoice); break;
+	case ISLAND_RANDOM: snprintf(out, size, "Graine au hasard"); break;
+	case ISLAND_GENERATE: snprintf(out, size, "GÉNÉRER CETTE ÎLE"); break;
+	default: snprintf(out, size, "Retour"); break;
+	}
+}
+
+static void draw_island(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Île procédurale", "A:valider  B:retour  < >:graine");
+	list(c, ISLAND_COUNT, app->selected, ISLAND_COUNT, island_row, app);
+	if (!app->worldReady)
+		return;
+	/* Half size picture of the island in play. */
+	for (int j = 0; j < MAP_OVERVIEW / 2; ++j)
+		for (int i = 0; i < MAP_OVERVIEW / 2; ++i)
+			c->px[canvas_index(214 + i, 106 + j)] = app->map.overview[2 * j * MAP_OVERVIEW + 2 * i];
+	char buf[48];
+	canvas_text(c, 18, 110, 1, C_CYAN, "Île actuelle");
+	snprintf(buf, sizeof(buf), "Graine %d", (int)app->settings.worldSeed);
+	canvas_text(c, 18, 124, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "%.0f km de routes", app->world.roadLength / 1000.0f);
+	canvas_text(c, 18, 138, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "%d lieux, %d rampes", app->world.siteCount, app->world.rampCount);
+	canvas_text(c, 18, 152, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "Sommet : %.0f m", app->world.peakHeight);
+	canvas_text(c, 18, 166, 1, C_TEXT, buf);
+	canvas_text(c, 18, 206, 1, C_DIM, "Une graine = toujours la même île");
+}
+
+void screens_draw_loading(F3DSCanvas *c, int seed, int percent, const char *step)
+{
+	frame(c, "Chargement de l'île", "Patiente quelques secondes");
+	char buf[48];
+	snprintf(buf, sizeof(buf), "Graine %d", seed);
+	canvas_text(c, 18, 70, 2, C_TEXT, buf);
+	canvas_fill(c, 18, 118, 284, 16, C_ROW);
+	canvas_fill(c, 20, 120, (int)(280.0f * clampf(percent / 100.0f, 0.0f, 1.0f)), 12, C_CYAN);
+	snprintf(buf, sizeof(buf), "%d %%", percent);
+	canvas_text(c, 160 - canvas_text_width(buf, 1) / 2, 142, 1, C_TEXT, buf);
+	if (step)
+		canvas_text(c, 18, 164, 1, C_DIM, step);
 }
 
 static void arc_gauge(F3DSCanvas *c, float cx, float cy, float radius, float value, float redline)
@@ -304,12 +417,22 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 	indicator(c, 80, 218, "DRIFT", car->slip[1] > 0.25f, C_ACCENT);
 	indicator(c, 118, 218, "AIR", car->airborne, C_CYAN);
 
-	/* Mini map. */
-	canvas_fill(c, 196, 8, 120, 128, C_HEADER);
-	draw_track_map(c, app, 256.0f, 72.0f, 0.23f, 1, false);
-	canvas_text(c, 200, 144, 1, car->surface == F3DS_SURFACE_ASPHALT ? C_GREEN : C_YELLOW,
+	/* Mini map: about a kilometre around the car. */
+	if (app->worldReady) {
+		const float u = (WORLD_HALF - car->pos.x) / MAP_DETAIL_METRES;
+		const float v = (WORLD_HALF - car->pos.z) / MAP_DETAIL_METRES;
+		canvas_fill(c, 195, 7, 122, 122, C_LINE);
+		blit_map(c, app->map.detail, MAP_DETAIL, u, v, 2, 196, 8, 120, 120);
+		car_marker(c, 256.0f + 2.0f * (u - floorf(u)), 68.0f + 2.0f * (v - floorf(v)), car->yaw, 11.0f);
+		canvas_text(c, 200, 134, 1, C_CYAN,
+			world_biome_name(world_biome(&app->world, car->pos.x, car->pos.z)));
+	}
+	canvas_text(c, 200, 148, 1, car->surface == F3DS_SURFACE_ASPHALT ? C_GREEN : C_YELLOW,
 		surface_name(car->surface));
-	canvas_text(c, 200, 160, 1, C_DIM, catalog_info(app->garage.selected)->name);
+	canvas_text(c, 200, 162, 1, C_DIM, catalog_info(app->garage.selected)->name);
+	const int minutes = (int)(app->hour * 60.0f) % (24 * 60);
+	snprintf(buf, sizeof(buf), "%02d:%02d", minutes / 60, minutes % 60);
+	canvas_text(c, 200, 176, 1, C_TEXT, buf);
 	canvas_text(c, 200, 196, 1, C_DIM, "SELECT carte");
 	canvas_text(c, 200, 208, 1, C_DIM, "START pause");
 }
@@ -335,6 +458,8 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 18, 92, 1, C_DIM, "et économie arrivent à l'étape 11.");
 		canvas_text(c, 18, 116, 1, C_TEXT, "Le Mode Libre est jouable.");
 		break;
+	case F3DS_SCREEN_TRAVEL: draw_travel(c, app); break;
+	case F3DS_SCREEN_ISLAND: draw_island(c, app); break;
 	case F3DS_SCREEN_CONFIRM_QUIT:
 		frame(c, "Quitter ?", "A : quitter   B : retour");
 		canvas_text(c, 18, 70, 1, C_YELLOW, "Le garage Libre a des changements");

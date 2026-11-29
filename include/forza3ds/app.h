@@ -6,10 +6,11 @@
 #include "camera.h"
 #include "core.h"
 #include "garage.h"
+#include "mapimage.h"
 #include "settings.h"
 #include "synth.h"
-#include "terrain.h"
-#include "track.h"
+#include "physics.h"
+#include "props.h"
 #include "workshop.h"
 
 typedef enum {
@@ -21,16 +22,19 @@ typedef enum {
 	F3DS_SCREEN_PAUSE,
 	F3DS_SCREEN_SETTINGS,
 	F3DS_SCREEN_PROGRESSION,
+	F3DS_SCREEN_TRAVEL,       /* pick a destination on the island */
+	F3DS_SCREEN_ISLAND,       /* seed of the island */
 	F3DS_SCREEN_CONFIRM_QUIT
 } F3DSScreen;
 
-enum { MAIN_FREE = 0, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
+enum { MAIN_FREE = 0, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
+enum { ISLAND_SEED = 0, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
 	HOME_ENGINE = 0, HOME_GEARBOX, HOME_DIFF, HOME_SUSPENSION, HOME_TIRES, HOME_LOOK,
 	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_CARS, HOME_COUNT
 };
 enum {
-	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_WORKSHOP, PAUSE_CARS,
+	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_WORKSHOP, PAUSE_CARS,
 	PAUSE_MAIN, PAUSE_COUNT
 };
 
@@ -52,8 +56,15 @@ typedef struct {
 	char message[64];
 	float messageTime;
 
-	F3DSTrack track;
-	F3DSTerrain terrain;
+	F3DSWorld world;
+	F3DSScenery scenery;       /* obstacles around the car */
+	F3DSMapImages map;
+	bool worldReady;
+	bool loadPending;          /* the host must call app_load_world() */
+	uint32_t worldRevision;    /* bumps with every new island */
+	int seedChoice;            /* edited on the island screen */
+	float hour;                /* time of day, 0..24 */
+	float time;                /* seconds since start, for animations */
 	F3DSVehicleState car;
 	FVec3 prevPos;
 	float prevYaw;
@@ -83,10 +94,21 @@ typedef struct {
 	const F3DSVehicleState *state;
 	int shadows;
 	int drawDistance;
+	float hour, time;
+	bool braking;
+	const F3DSWorld *world;    /* NULL until an island is loaded */
+	uint32_t worldRevision;
 } F3DSView;
 
-/* dataDir is the folder holding settings.bin and saves/. */
+/* dataDir is the folder holding settings.bin and saves/. The island is not
+ * built yet: call app_load_world() next. */
 void app_init(F3DSApp *app, const char *dataDir);
+/* Builds the island of the saved seed (and again whenever loadPending is set).
+ * Nothing may be using the previous island. False when memory runs out. */
+bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user);
+void app_free(F3DSApp *app);
+/* The island as seen by the physics. */
+void app_ground(const F3DSApp *app, F3DSGround *out);
 void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed);
 /* Lid closed or HOME pressed: pause and wait for an explicit resume. */
 void app_suspend(F3DSApp *app);

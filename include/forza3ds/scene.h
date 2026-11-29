@@ -1,30 +1,87 @@
-/* Forza3DS - turns the application view into an ordered draw list. Uses the
- * citro3d maths library only, so it also runs in host tests. */
+/* Forza3DS - turns the application view into an ordered draw list with its
+ * lighting. Uses the citro3d maths library only, so it also runs in host
+ * tests. */
 #ifndef F3DS_SCENE_H
 #define F3DS_SCENE_H
 
 #include <c3d/maths.h>
 #include "app.h"
+#include "daylight.h"
 #include "meshes.h"
+#include "stream.h"
 
-#define F3DS_SCENE_MAX_DRAWS 128
-#define F3DS_NEAR_PLANE 0.20f
-#define F3DS_FAR_PLANE 900.0f
+#define F3DS_SCENE_MAX_DRAWS 1024
+#define F3DS_NEAR_CHASE 0.40f
+#define F3DS_NEAR_COCKPIT 0.15f
+#define F3DS_FAR_PLANE 3400.0f
 #define F3DS_FOV_Y (60.0f * F3DS_PI / 180.0f)
 
+#define F3DS_SHADOW_RANGE 150.0f
+#define F3DS_PARKED_RANGE 90.0f
+#define F3DS_PARKED_DRAWN 10
+
+/* Everything the renderer must change between two kinds of surfaces. */
+typedef enum {
+	F3DS_MAT_PAINT = 0,   /* car bodywork: lit, reflective */
+	F3DS_MAT_GLASS,
+	F3DS_MAT_RIM,
+	F3DS_MAT_TRIM,        /* lit, untextured */
+	F3DS_MAT_EMISSIVE,    /* own colour, untextured */
+	F3DS_MAT_TERRAIN,
+	F3DS_MAT_ROAD,
+	F3DS_MAT_BUILDING,
+	F3DS_MAT_SOLID,       /* ground detail texture */
+	F3DS_MAT_FOLIAGE,
+	F3DS_MAT_SEA,
+	F3DS_MAT_SKY,
+	F3DS_MAT_STARS,
+	F3DS_MAT_SPRITE,      /* sun and moon, additive */
+	F3DS_MAT_CLOUDS,
+	F3DS_MAT_SHADOW,      /* scenery shadows cast along the ground */
+	F3DS_MAT_CAR_SHADOW,  /* car projected onto the ground */
+	F3DS_MAT_BLOB,        /* soft contact shadow */
+	F3DS_MAT_WATER,       /* translucent lakes and rivers */
+	F3DS_MAT_GLOW,        /* lamp light, additive */
+	F3DS_MAT_FLOOR,       /* polished workshop floor */
+	F3DS_MAT_COUNT
+} F3DSMaterial;
+
+/* Vertex buffers. F3DS_BUF_SLOT + n is slot n of the stream. */
+enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_SLOT = 2 };
+/* Indexed draws use the far indices or the terrain pattern of the level. */
+enum { F3DS_DRAW_INDEXED = 1, F3DS_DRAW_MIRRORED = 2 };
+
 typedef struct {
-	F3DSRange range;
-	C3D_Mtx mvp;      /* projection * view * model */
-	float tint[3];
+	uint8_t material, flags;
+	uint16_t buffer;
+	F3DSRange range;      /* vertices, or indices when indexed */
+	C3D_Mtx mvp;          /* projection * view * model */
+	float tint[4];
+	/* Directions and camera position in model space. */
+	float sunDir[3], upDir[3], sideDir[3], eye[3];
+	float uv[4];          /* texture coordinate scale and offset */
 } F3DSDraw;
 
 typedef struct {
+	float sun[3], ambient[3];
+	float hemi[2];        /* sky light: by n.up, constant */
+	float reflect[3];     /* base, grazing, highlight */
+	float fog[2];         /* fog = distance * x + y */
+} F3DSMaterialLight;
+
+typedef struct {
 	F3DSDraw draws[F3DS_SCENE_MAX_DRAWS];
-	int count;
+	int count, dropped;
 	uint32_t vertices;
-	uint32_t clearColor; /* RGBA8 */
+	uint32_t clearColor;  /* RGBA8 */
+	F3DSMaterialLight light[F3DS_MAT_COUNT];
+	float fogColor[3], envTint[3], windowGlow[3];
+	float shadowOff[2];
 } F3DSScene;
 
-void scene_build(F3DSScene *scene, const F3DSMeshes *meshes, const F3DSView *view);
+float scene_view_distance(int drawDistance);
+/* "stream" may be NULL (workshop, or island not loaded). */
+void scene_build(F3DSScene *scene, const F3DSMeshes *meshes, const F3DSStream *stream,
+	const F3DSView *view);
 
 #endif

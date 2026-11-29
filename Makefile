@@ -150,6 +150,11 @@ $(OFILES_SOURCES) : $(HFILES)
 
 $(OUTPUT).elf   :   $(OFILES)
 
+# Induction variable optimisation turns the village table of this file into
+# "address minus a large constant", which the 3DSX format cannot relocate
+# (checked by tools/check3dsx.py).
+gen_sites.o : CFLAGS += -fno-ivopts
+
 %.bin.o	%_bin.h :	%.bin
 	@echo $(notdir $<)
 	@$(bin2o)

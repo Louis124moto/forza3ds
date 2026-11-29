@@ -11,9 +11,12 @@ typedef struct {
 	float cmdBufUsage;       /* 0..1 */
 } F3DSRenderStats;
 
-/* Builds all geometry. Returns false on allocation or GPU failure. */
-bool renderer_init(const F3DSTrack *track, const F3DSTerrain *terrain);
+/* Builds textures and fixed geometry and starts the sector builder. Returns
+ * false on allocation or GPU failure. */
+bool renderer_init(void);
 void renderer_exit(void);
+/* Stops using the island: call before it is freed or regenerated. */
+void renderer_wait_idle(void);
 /* Waits for the frame slot of the chosen limit (30 or 60) and draws. */
 void renderer_render(const F3DSView *view, int fpsLimit);
 void renderer_stats(F3DSRenderStats *out);

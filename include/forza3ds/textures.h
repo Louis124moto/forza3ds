@@ -1,0 +1,57 @@
+/* Forza3DS - textures painted by the game itself (original, nothing to
+ * license) and their conversion to the PICA200 memory layout. Hardware
+ * independent. */
+#ifndef F3DS_TEXTURES_H
+#define F3DS_TEXTURES_H
+
+#include "common.h"
+
+typedef enum {
+	F3DS_TEX_WHITE = 0,
+	F3DS_TEX_GROUND,    /* grass and soil detail, tinted by the vertex colour */
+	F3DS_TEX_ROCK,
+	F3DS_TEX_ROAD,      /* 8 columns, see F3DS_ROADTEX_* */
+	F3DS_TEX_BUILDING,  /* 8 columns; alpha marks the windows lit at night */
+	F3DS_TEX_FOLIAGE,   /* 8 columns, alpha tested */
+	F3DS_TEX_WATER,     /* ripples around middle grey */
+	F3DS_TEX_ENV,       /* what paint and water reflect */
+	F3DS_TEX_SPRITE,    /* left: soft disc, right: sun disc with halo */
+	F3DS_TEX_CLOUD,
+	F3DS_TEX_FOG,       /* alpha ramp used as the fog curve */
+	F3DS_TEX_COUNT
+} F3DSTextureId;
+
+/* Columns of the road atlas, in road type order, then the extra ones. */
+enum { F3DS_ROADTEX_CONCRETE = 5, F3DS_ROADTEX_STRIPES = 6 };
+/* Columns of the building atlas. */
+enum {
+	F3DS_WALL_APARTMENT = 0, F3DS_WALL_TOWER, F3DS_WALL_HOUSE, F3DS_WALL_SHOP,
+	F3DS_WALL_WAREHOUSE, F3DS_WALL_ROOF, F3DS_WALL_PLAIN, F3DS_WALL_PLANKS
+};
+/* Columns of the foliage atlas. */
+enum {
+	F3DS_LEAF_PINE = 0, F3DS_LEAF_CEDAR, F3DS_LEAF_SAKURA, F3DS_LEAF_MAPLE,
+	F3DS_LEAF_BAMBOO, F3DS_LEAF_PALM, F3DS_LEAF_BUSH, F3DS_LEAF_SNOWPINE
+};
+
+typedef enum { F3DS_FMT_RGB565 = 0, F3DS_FMT_RGB5A1, F3DS_FMT_RGBA4, F3DS_FMT_A8 } F3DSTexFormat;
+
+typedef struct {
+	uint16_t width, height;
+	uint8_t format;     /* F3DSTexFormat */
+	uint8_t levels;     /* mipmap levels, at least 1 */
+	uint8_t repeatU, repeatV;
+} F3DSTextureInfo;
+
+#define F3DS_TEX_MAX_PIXELS (512 * 128)
+
+const F3DSTextureInfo *texture_info(F3DSTextureId id);
+int texture_bytes_per_pixel(int format);
+/* Fills width * height pixels, 4 bytes each (r, g, b, a). Row 0 is v = 0. */
+void texture_paint(F3DSTextureId id, uint8_t *rgba);
+/* Halves both dimensions. "cutout" keeps alpha tested shapes from thinning. */
+void texture_downsample(const uint8_t *src, int width, int height, uint8_t *dst, bool cutout);
+/* Writes one level in the tiled GPU layout; returns the number of bytes. */
+size_t texture_encode(const uint8_t *rgba, int width, int height, int format, void *out);
+
+#endif

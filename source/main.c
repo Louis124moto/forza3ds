@@ -39,6 +39,30 @@ static void present_lower(void)
 	gfxScreenSwapBuffers(GFX_BOTTOM, false);
 }
 
+/* The generator reports its progress: show it on the lower screen. */
+static void loading_progress(void *user, int percent, const char *step)
+{
+	(void)user;
+	F3DSCanvas canvas = { s_lower, consoleGetDefault()->font.gfx, 0 };
+	screens_draw_loading(&canvas, s_app.settings.worldSeed, percent, step);
+	u16 width = 0, height = 0;
+	u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
+	memcpy(fb, s_lower, sizeof(s_lower));
+	GSPGPU_FlushDataCache(fb, sizeof(s_lower));
+	gfxScreenSwapBuffers(GFX_BOTTOM, false);
+}
+
+static bool load_island(void)
+{
+	/* The sector builder must not read the island being replaced. */
+	renderer_wait_idle();
+	engine_audio_pause(true);
+	aptSetSleepAllowed(false);
+	const bool ok = app_load_world(&s_app, loading_progress, NULL);
+	aptSetSleepAllowed(true);
+	return ok;
+}
+
 /* Shows a message and waits for START; used when the game cannot run. */
 static void fatal(const char *message)
 {
@@ -103,7 +127,7 @@ int main(void)
 	}
 
 	app_init(&s_app, DATA_DIR);
-	if (!renderer_init(&s_app.track, &s_app.terrain)) {
+	if (!renderer_init()) {
 		fatal("Impossible d'initialiser le rendu 3D\n(mémoire insuffisante).");
 		gfxExit();
 		return 1;
@@ -111,17 +135,18 @@ int main(void)
 	gfxSetScreenFormat(GFX_BOTTOM, GSP_RGB565_OES);
 	input_hw_init();
 	if (!engine_audio_init())
-		snprintf(s_app.message, sizeof(s_app.message), "Son indisponible : dspfirm.cdc manquant");
+		snprintf(s_app.message, sizeof(s_app.message), "Pas de son : dspfirm.cdc manquant");
 	if (s_app.message[0])
 		s_app.messageTime = 6.0f;
 
 	aptHookCookie hook;
 	aptHook(&hook, apt_hook, NULL);
+	bool failed = !load_island();
 
 	u64 previous = svcGetSystemTick();
 	uint32_t drawnRevision = 0;
 	float hudTimer = 0.0f;
-	while (aptMainLoop()) {
+	while (!failed && aptMainLoop()) {
 		const u64 now = svcGetSystemTick();
 		float elapsed = (float)(now - previous) / (float)SYSCLOCK_ARM11;
 		previous = now;
@@ -137,6 +162,16 @@ int main(void)
 		app_update(&s_app, &raw, elapsed);
 		if (s_app.quit)
 			break;
+		if (s_app.loadPending) {
+			failed = !load_island();
+			if (failed)
+				break;
+			snprintf(s_app.message, sizeof(s_app.message), "Nouvelle île prête");
+			s_app.messageTime = 4.0f;
+			/* The time spent loading is not simulated. */
+			previous = svcGetSystemTick();
+			drawnRevision = 0;
+		}
 
 		F3DSSynthParams sound;
 		app_audio_params(&s_app, &sound);
@@ -165,10 +200,15 @@ int main(void)
 #endif
 	}
 
+	if (failed) {
+		engine_audio_pause(true);
+		fatal("Impossible de créer l'île\n(mémoire insuffisante).");
+	}
 	app_shutdown(&s_app);
 	aptUnhook(&hook);
 	engine_audio_exit();
 	renderer_exit();
+	app_free(&s_app);
 	gfxExit();
-	return 0;
+	return failed ? 1 : 0;
 }

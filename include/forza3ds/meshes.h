@@ -1,49 +1,43 @@
-/* Forza3DS - built-in low-poly geometry. Hardware independent: the caller
- * provides the vertex buffer (linear memory on the console). */
+/* Forza3DS - fixed geometry: cars, sky, sea and the workshop. Hardware
+ * independent: the caller provides the vertex buffer (linear memory on the
+ * console). The island itself is built sector by sector (sectormesh.h). */
 #ifndef F3DS_MESHES_H
 #define F3DS_MESHES_H
 
 #include "catalog.h"
-#include "terrain.h"
-#include "track.h"
+#include "meshbuild.h"
 
-#define F3DS_MESH_CAPACITY 90000u
-#define F3DS_CHUNK_AXIS 8
-#define F3DS_CHUNK_COUNT (F3DS_CHUNK_AXIS * F3DS_CHUNK_AXIS)
-
-typedef struct {
-	float x, y, z;
-	uint8_t r, g, b, a;
-} F3DSVertex;
-
-typedef struct {
-	uint32_t start, count;
-} F3DSRange;
-
-/* A square of the world, culled as a whole. */
-typedef struct {
-	F3DSRange range;
-	float cx, cz, radius;
-} F3DSChunk;
+#define F3DS_MESH_CAPACITY 72000u
 
 /* Car local frame: +Z forward, +X left, origin on the ground under the middle
  * of the wheelbase. "paint" ranges are tinted with the body colour. */
 typedef struct {
-	F3DSRange paint, trim;
+	F3DSRange paint;       /* reflective */
+	F3DSRange glass;       /* reflective, dark */
+	F3DSRange trim;        /* matte */
+	F3DSRange heads;       /* head lamps, self lit */
+	F3DSRange tails;       /* tail lamps, self lit */
 	F3DSRange cockpitPaint, cockpitTrim;
+	F3DSRange cockpitGlow; /* instruments */
 	F3DSRange steering;    /* wheel centred on the origin, facing -Z */
+	F3DSRange parkedWheels;/* the four wheels at rest, for parked cars */
 } F3DSCarMesh;
 
 typedef struct {
 	F3DSVertex *data;
-	uint32_t count, capacity;
-	bool overflow;
-	F3DSRange sea, horizon, garage;
-	F3DSChunk chunks[F3DS_CHUNK_COUNT];
+	uint32_t count;
+	F3DSRange sky;         /* unit dome; normal.y is the height in the gradient */
+	F3DSRange stars;       /* on the unit dome */
+	F3DSRange sunDisc;     /* unit square in XY, facing -Z */
+	F3DSRange glow;        /* same with the soft sprite */
+	F3DSRange clouds;      /* unit radius disc at y = 0, seen from below */
+	F3DSRange sea;         /* y = 0, texture coordinates = metres / 256 */
+	F3DSRange garage, garageFloor, garageLamps;
 	F3DSCarMesh cars[F3DS_CAR_COUNT];
 	F3DSRange tyre, rim;   /* unit radius and half width, axle along X */
 	F3DSRange needle;      /* unit length along +Y, facing -Z */
-	F3DSRange shadow;      /* unit half extents in X and Z */
+	F3DSRange blob;        /* soft disc, unit half extents in X and Z */
+	F3DSRange beam;        /* head light patch ahead of the car */
 } F3DSMeshes;
 
 /* Cockpit instrument placement relative to the driver's eye. */
@@ -55,8 +49,10 @@ typedef struct {
 #define F3DS_STEERING_Z 0.45f
 #define F3DS_STEERING_TILT 0.30f
 
+#define F3DS_SEA_TILE 256.0f    /* metres per stored texture unit of the sea */
+#define F3DS_SEA_REACH 3200.0f
+
 /* Returns false when the buffer is too small. */
-bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity,
-	const F3DSTrack *track, const F3DSTerrain *terrain);
+bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity);
 
 #endif

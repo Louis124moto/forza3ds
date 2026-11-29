@@ -1,0 +1,1061 @@
+#include "sectormesh.h"
+#include <string.h>
+#include "catalog.h"
+#include "noise.h"
+#include "rng.h"
+#include "textures.h"
+
+#define HALF_SECTOR (WORLD_SECTOR * 0.5f)
+
+static const F3DSColor WHITE = { 1.0f, 1.0f, 1.0f };
+
+static F3DSColor shade(F3DSColor c, float k) { return RGBF(c.r * k, c.g * k, c.b * k); }
+
+static F3DSColor mix(F3DSColor a, F3DSColor b, float t)
+{
+	return RGBF(lerpf(a.r, b.r, t), lerpf(a.g, b.g, t), lerpf(a.b, b.b, t));
+}
+
+/* --------------------------------------------------------------- ground -- */
+
+static const F3DSColor biomeColour[F3DS_BIOME_COUNT] = {
+	[F3DS_BIOME_OCEAN] = { 0.50f, 0.47f, 0.34f },
+	[F3DS_BIOME_BEACH] = { 0.90f, 0.81f, 0.57f },
+	[F3DS_BIOME_COAST] = { 0.46f, 0.56f, 0.25f },
+	[F3DS_BIOME_PLAIN] = { 0.40f, 0.62f, 0.20f },
+	[F3DS_BIOME_FARM] = { 0.58f, 0.48f, 0.24f },
+	[F3DS_BIOME_FOREST] = { 0.20f, 0.38f, 0.13f },
+	[F3DS_BIOME_BAMBOO] = { 0.42f, 0.55f, 0.18f },
+	[F3DS_BIOME_HIGHLAND] = { 0.52f, 0.50f, 0.27f },
+	[F3DS_BIOME_ROCK] = { 0.55f, 0.50f, 0.44f },
+	[F3DS_BIOME_SNOW] = { 0.93f, 0.96f, 1.00f },
+	[F3DS_BIOME_LAKE] = { 0.52f, 0.48f, 0.34f },
+	[F3DS_BIOME_RIVER] = { 0.56f, 0.52f, 0.38f },
+	[F3DS_BIOME_VILLAGE] = { 0.55f, 0.55f, 0.30f },
+	[F3DS_BIOME_CITY] = { 0.60f, 0.59f, 0.58f },
+	[F3DS_BIOME_INDUSTRY] = { 0.52f, 0.47f, 0.42f },
+};
+
+static const float biomeRock[F3DS_BIOME_COUNT] = {
+	[F3DS_BIOME_HIGHLAND] = 0.18f, [F3DS_BIOME_ROCK] = 0.85f, [F3DS_BIOME_SNOW] = 0.25f,
+	[F3DS_BIOME_LAKE] = 0.35f, [F3DS_BIOME_RIVER] = 0.45f, [F3DS_BIOME_CITY] = 0.30f,
+	[F3DS_BIOME_INDUSTRY] = 0.45f,
+};
+
+static F3DSColor biome_at(const F3DSWorld *w, float x, float z, float *rock)
+{
+	const F3DSBiome b = world_biome(w, x, z);
+	*rock = biomeRock[b];
+	if (b != F3DS_BIOME_FARM)
+		return biomeColour[b];
+	/* A patchwork of fields. */
+	static const F3DSColor field[4] = {
+		{ 0.50f, 0.66f, 0.18f }, { 0.82f, 0.66f, 0.24f }, { 0.56f, 0.38f, 0.22f }, { 0.30f, 0.50f, 0.15f }
+	};
+	const int i = (int)floorf(x / 48.0f), j = (int)floorf(z / 40.0f);
+	return field[hash_2d(w->seed ^ 0xF1E1Du, i, j) & 3u];
+}
+
+F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, float slope, float *rock)
+{
+	/* Average around the point so that biomes blend into each other. */
+	F3DSColor sum = { 0.0f, 0.0f, 0.0f };
+	float stone = 0.0f;
+	for (int k = 0; k < 4; ++k) {
+		float r;
+		const F3DSColor c = biome_at(w, x + (k & 1 ? 9.0f : -9.0f), z + (k & 2 ? 9.0f : -9.0f), &r);
+		sum.r += c.r * 0.25f;
+		sum.g += c.g * 0.25f;
+		sum.b += c.b * 0.25f;
+		stone += r * 0.25f;
+	}
+	const float steep = clampf((slope - 0.50f) / 0.45f, 0.0f, 1.0f);
+	if (world_biome(w, x, z) != F3DS_BIOME_SNOW)
+		sum = mix(sum, RGBF(0.56f, 0.50f, 0.44f), steep);
+	else
+		sum = mix(sum, RGBF(0.60f, 0.60f, 0.64f), steep);
+	stone = clampf(stone + steep, 0.0f, 1.0f);
+	const float vary = 1.0f + 0.14f * noise2(w->seed ^ 0xC01u, x / 61.0f, z / 61.0f) +
+		0.07f * noise2(w->seed ^ 0xC02u, x / 17.0f, z / 17.0f);
+	sum = shade(sum, vary);
+	const float water = world_water_level(w, x, z);
+	if (water != WORLD_DRY && water > y) {
+		/* Wet bed, darker with depth. */
+		const float depth = clampf((water - y) / 3.0f, 0.0f, 1.0f);
+		sum = mix(sum, RGBF(0.10f, 0.22f, 0.22f), 0.35f + 0.55f * depth);
+	}
+	*rock = stone;
+	return sum;
+}
+
+float sector_sun_visibility(const F3DSWorld *w, float x, float y, float z, FVec3 sun)
+{
+	if (sun.y <= 0.02f)
+		return 1.0f;
+	static const float reach[] = { 10.0f, 20.0f, 34.0f, 54.0f, 82.0f, 122.0f, 180.0f, 262.0f, 380.0f };
+	float visible = 1.0f;
+	for (unsigned i = 0; i < sizeof(reach) / sizeof(reach[0]); ++i) {
+		const float t = reach[i];
+		const float px = x + sun.x * t, pz = z + sun.z * t;
+		if (fabsf(px) > WORLD_HALF || fabsf(pz) > WORLD_HALF)
+			break;
+		const float clear = y + 0.8f + sun.y * t - world_terrain_height(w, px, pz);
+		visible = fminf(visible, clampf(0.6f + clear / (1.5f + t * 0.05f), 0.0f, 1.0f));
+		if (visible <= 0.0f)
+			break;
+	}
+	return visible;
+}
+
+/* -------------------------------------------------------------- terrain -- */
+
+void sector_terrain_indices(int lod, uint16_t *out, F3DSRange quads[SECTOR_QUADS])
+{
+	const int n = lod == SECTOR_LOD0 ? TERRAIN0_CELLS : TERRAIN1_CELLS, row = n + 1;
+	const int skirt = row * row, half = n / 2;
+	uint32_t count = 0;
+	for (int q = 0; q < SECTOR_QUADS; ++q) {
+		const int i0 = (q & 1) * half, j0 = (q >> 1) * half;
+		quads[q].start = count;
+		for (int j = j0; j < j0 + half; ++j)
+			for (int i = i0; i < i0 + half; ++i) {
+				const uint16_t a = (uint16_t)(j * row + i), b = (uint16_t)(a + row);
+				const uint16_t c = (uint16_t)(b + 1), d = (uint16_t)(a + 1);
+				const uint16_t tri[6] = { a, b, c, a, c, d };
+				memcpy(&out[count], tri, sizeof(tri));
+				count += 6;
+			}
+		/* Skirts along the two outer edges of the quadrant: z = min or max
+		 * (edges 0 and 1), x = min or max (edges 2 and 3). */
+		for (int side = 0; side < 2; ++side) {
+			const bool alongX = side == 0;
+			const int edge = alongX ? (q >> 1) : 2 + (q & 1);
+			const int from = alongX ? i0 : j0;
+			const bool flip = edge == 1 || edge == 2;
+			for (int k = from; k < from + half; ++k) {
+				const int g0 = edge == 0 ? k : edge == 1 ? n * row + k : edge == 2 ? k * row : k * row + n;
+				const int g1 = alongX ? g0 + 1 : g0 + row;
+				const int s0 = skirt + edge * row + k, s1 = s0 + 1;
+				const int plain[6] = { g0, g1, s0, g1, s1, s0 };
+				const int turned[6] = { g0, s0, g1, g1, s0, s1 };
+				for (int v = 0; v < 6; ++v)
+					out[count++] = (uint16_t)(flip ? turned[v] : plain[v]);
+			}
+		}
+		quads[q].count = count - quads[q].start;
+	}
+}
+
+static void terrain(const F3DSWorld *w, F3DSBuilder *b, int lod, float ox, float oz, FVec3 sun)
+{
+	const int n = lod == SECTOR_LOD0 ? TERRAIN0_CELLS : TERRAIN1_CELLS;
+	const float step = WORLD_SECTOR / n;
+	const uint32_t base = b->count;
+	for (int j = 0; j <= n; ++j)
+		for (int i = 0; i <= n; ++i) {
+			const float lx = i * step, lz = j * step, x = ox + lx, z = oz + lz;
+			const float y = world_terrain_height(w, x, z);
+			const float gx = (world_terrain_height(w, x + step, z) - world_terrain_height(w, x - step, z)) /
+				(2.0f * step);
+			const float gz = (world_terrain_height(w, x, z + step) - world_terrain_height(w, x, z - step)) /
+				(2.0f * step);
+			float rock;
+			const F3DSColor c = sector_ground_colour(w, x, z, y, hypotf(gx, gz), &rock);
+			b->factor = rock;
+			b->sun = sector_sun_visibility(w, x, y, z, sun);
+			mb_vertex(b, fvec3(lx, y, lz), fvec3_normalize(fvec3(-gx, 1.0f, -gz)), lx / 8.0f, lz / 8.0f, c);
+		}
+	/* Skirt vertices hang below the edges and hide cracks between levels. */
+	const int row = n + 1;
+	for (int edge = 0; edge < 4; ++edge)
+		for (int k = 0; k <= n; ++k) {
+			const int g = edge == 0 ? k : edge == 1 ? n * row + k : edge == 2 ? k * row : k * row + n;
+			if (b->count >= b->capacity) {
+				b->overflow = true;
+				return;
+			}
+			F3DSVertex v = b->data[base + g];
+			v.y -= lod == SECTOR_LOD0 ? 4.0f : 12.0f;
+			b->data[b->count++] = v;
+		}
+	b->factor = 1.0f;
+	b->sun = 1.0f;
+}
+
+/* ------------------------------------------------------------- context -- */
+
+typedef struct {
+	const F3DSWorld *w;
+	const F3DSSector *props;
+	F3DSBuilder *b;
+	F3DSSectorMesh *m;
+	int sx, sz, lod, quad;
+	float ox, oz;
+	FVec3 sun;
+} Build;
+
+static bool in_quad(const Build *c, float x, float z)
+{
+	const int qx = x - c->ox >= HALF_SECTOR, qz = z - c->oz >= HALF_SECTOR;
+	return qx + 2 * qz == c->quad;
+}
+
+static FVec3 local(const Build *c, float x, float y, float z) { return fvec3(x - c->ox, y, z - c->oz); }
+
+/* The ground as drawn by the coarse level: 16 m triangles. */
+static float coarse_height(const F3DSWorld *w, float x, float z)
+{
+	const float step = WORLD_SECTOR / TERRAIN1_CELLS;
+	const float fx = floorf((x + WORLD_HALF) / step) * step - WORLD_HALF;
+	const float fz = floorf((z + WORLD_HALF) / step) * step - WORLD_HALF;
+	const float u = (x - fx) / step, v = (z - fz) / step;
+	const float h00 = world_terrain_height(w, fx, fz), h11 = world_terrain_height(w, fx + step, fz + step);
+	if (u > v) {
+		const float h10 = world_terrain_height(w, fx + step, fz);
+		return h00 + (h10 - h00) * u + (h11 - h10) * v;
+	}
+	const float h01 = world_terrain_height(w, fx, fz + step);
+	return h00 + (h11 - h01) * u + (h01 - h00) * v;
+}
+
+/* ---------------------------------------------------------------- roads -- */
+
+static void road_side(const F3DSWorld *w, int s, float *nx, float *nz)
+{
+	const F3DSRoadSample *p = &w->samples[s];
+	const F3DSRoadSample *a = s > 0 && !(p[-1].flags & F3DS_SAMPLE_LAST) ? p - 1 : p;
+	const F3DSRoadSample *e = s + 1 < w->sampleCount && !(p->flags & F3DS_SAMPLE_LAST) ? p + 1 : p;
+	const float dx = e->x - a->x, dz = e->z - a->z;
+	const float len = hypotf(dx, dz);
+	*nx = len > 0.01f ? -dz / len : 1.0f;
+	*nz = len > 0.01f ? dx / len : 0.0f;
+}
+
+static float deck(const Build *c, float x, float z, float centre, float lift)
+{
+	if (c->lod == SECTOR_LOD0) {
+		const float ramp = world_ramp_height(c->w, x, z);
+		return world_height(c->w, x, z) - fmaxf(ramp, 0.0f) + lift;
+	}
+	return fmaxf(centre, coarse_height(c->w, x, z)) + 0.25f + lift;
+}
+
+static void road_segment(Build *c, int s)
+{
+	const F3DSWorld *w = c->w;
+	F3DSBuilder *b = c->b;
+	const F3DSRoadSample *p = &w->samples[s], *q = p + 1;
+	const float half = road_half_width(p->type);
+	const float lift = 0.09f + (F3DS_ROAD_HIDDEN - p->type) * 0.014f;
+	float n0x, n0z, n1x, n1z;
+	road_side(w, s, &n0x, &n0z);
+	road_side(w, s + 1, &n1x, &n1z);
+	const int pieces = c->lod == SECTOR_LOD0 ? 2 : 1, lanes = c->lod == SECTOR_LOD0 ? 2 : 1;
+	const float column = (float)p->type / 8.0f;
+	const float v0 = (float)(s & 7);
+	b->sun = sector_sun_visibility(w, p->x, p->y + 0.2f, p->z, c->sun);
+	for (int i = 0; i < pieces; ++i) {
+		FVec3 edge[2][3];
+		for (int end = 0; end < 2; ++end) {
+			const float t = (float)(i + end) / pieces;
+			const float mx = lerpf(p->x, q->x, t), mz = lerpf(p->z, q->z, t), my = lerpf(p->y, q->y, t);
+			const float nx = lerpf(n0x, n1x, t), nz = lerpf(n0z, n1z, t);
+			for (int k = 0; k <= lanes; ++k) {
+				const float off = half * (2.0f * k / lanes - 1.0f);
+				const float x = mx + nx * off, z = mz + nz * off;
+				edge[end][k] = local(c, x, deck(c, x, z, my, lift), z);
+			}
+		}
+		for (int k = 0; k < lanes; ++k) {
+			const float u0 = column + (0.012f + 0.976f * k / lanes) / 8.0f;
+			const float u1 = column + (0.012f + 0.976f * (k + 1) / lanes) / 8.0f;
+			mb_quad_uv(b, edge[0][k], edge[0][k + 1], edge[1][k + 1], edge[1][k],
+				u0, v0 + (float)i / pieces, u1, v0 + (float)(i + 1) / pieces, fvec3(0, 1, 0), WHITE);
+		}
+	}
+}
+
+/* Edges and pillars of a bridge deck. */
+static void bridge_segment(Build *c, int s)
+{
+	const F3DSWorld *w = c->w;
+	const F3DSRoadSample *p = &w->samples[s], *q = p + 1;
+	const float half = road_half_width(p->type) + 0.25f;
+	float n0x, n0z, n1x, n1z;
+	road_side(w, s, &n0x, &n0z);
+	road_side(w, s + 1, &n1x, &n1z);
+	const F3DSColor concrete = RGBF(0.62f, 0.60f, 0.56f);
+	for (int side = -1; side <= 1; side += 2) {
+		const FVec3 a = local(c, p->x + n0x * half * side, p->y + 0.12f, p->z + n0z * half * side);
+		const FVec3 e = local(c, q->x + n1x * half * side, q->y + 0.12f, q->z + n1z * half * side);
+		mb_quad(c->b, a, e, fvec3(e.x, e.y - 1.0f, e.z), fvec3(a.x, a.y - 1.0f, a.z),
+			fvec3(n0x * side, 0.0f, n0z * side), concrete);
+	}
+	if (s % 3 == 0) {
+		const float ground = world_terrain_height(w, p->x, p->z);
+		if (p->y - ground > 2.0f)
+			mb_cylinder(c->b, local(c, p->x, ground - 1.0f, p->z), 1.1f, 0.8f, p->y - ground + 0.2f, 6,
+				concrete, false);
+	}
+}
+
+/* Calls "emit" for each road segment starting in the current quadrant. */
+static void for_segments(Build *c, void (*emit)(Build *, int), bool bridgesOnly)
+{
+	const F3DSWorld *w = c->w;
+	const int per = (int)(WORLD_SECTOR / WORLD_ROAD_CELL);
+	for (int cj = c->sz * per; cj < (c->sz + 1) * per; ++cj)
+		for (int ci = c->sx * per; ci < (c->sx + 1) * per; ++ci) {
+			const int cell = cj * WORLD_ROAD_CELLS + ci;
+			for (uint32_t k = w->cellStart[cell]; k < w->cellStart[cell + 1]; ++k) {
+				const int s = w->cellItems[k];
+				const F3DSRoadSample *a = &w->samples[s];
+				if ((int)((a->x + WORLD_HALF) / WORLD_ROAD_CELL) != ci ||
+				    (int)((a->z + WORLD_HALF) / WORLD_ROAD_CELL) != cj || !in_quad(c, a->x, a->z))
+					continue;
+				if (bridgesOnly && !(a->flags & a[1].flags & F3DS_SAMPLE_BRIDGE))
+					continue;
+				emit(c, s);
+			}
+		}
+}
+
+static void ramp_shape(Build *c, const F3DSRamp *r)
+{
+	F3DSBuilder *b = c->b;
+	const float s = sinf(r->yaw), co = cosf(r->yaw), half = r->width * 0.5f;
+	b->sun = sector_sun_visibility(c->w, r->x, r->y + 1.0f, r->z, c->sun);
+	const float u0 = F3DS_ROADTEX_STRIPES / 8.0f + 0.004f, u1 = u0 + 0.117f;
+	const float p0 = F3DS_ROADTEX_CONCRETE / 8.0f + 0.004f, p1 = p0 + 0.117f;
+	FVec3 low[2], high[2], foot[2];
+	for (int e = 0; e < 2; ++e) {
+		const float side = e ? 1.0f : -1.0f;
+		const float x = r->x + co * half * side, z = r->z - s * half * side;
+		const float fx = x + s * r->length, fz = z + co * r->length;
+		const float endY = world_height(c->w, r->x + s * (r->length + 0.2f), r->z + co * (r->length + 0.2f));
+		low[e] = local(c, x, r->y + 0.14f, z);
+		high[e] = local(c, fx, endY + r->height + 0.12f, fz);
+		foot[e] = local(c, fx, endY - 0.1f, fz);
+	}
+	mb_quad_uv(b, low[0], low[1], high[1], high[0], u0, 0.0f, u1, 1.0f, fvec3(0, 1, 0), WHITE);
+	for (int e = 0; e < 2; ++e) {
+		const FVec3 tri[3] = { low[e], high[e], foot[e] };
+		const float uv[6] = { p0, 0.0f, p1, 1.0f, p1, 0.0f };
+		const float side = e ? 1.0f : -1.0f;
+		mb_tri(b, tri, uv, fvec3(co * side, 0.0f, -s * side), RGBF(0.75f, 0.72f, 0.70f));
+	}
+	mb_quad_uv(b, foot[0], foot[1], high[1], high[0], p0, 0.0f, p1, 0.5f, fvec3(s, 0.0f, co),
+		RGBF(0.62f, 0.60f, 0.58f));
+}
+
+static void part_road(Build *c)
+{
+	for_segments(c, road_segment, false);
+	for (int i = 0; i < c->w->rampCount; ++i)
+		if (c->w->ramps[i].x >= c->ox && c->w->ramps[i].x < c->ox + WORLD_SECTOR &&
+		    c->w->ramps[i].z >= c->oz && c->w->ramps[i].z < c->oz + WORLD_SECTOR &&
+		    in_quad(c, c->w->ramps[i].x, c->w->ramps[i].z))
+			ramp_shape(c, &c->w->ramps[i]);
+}
+
+/* ------------------------------------------------------------ buildings -- */
+
+typedef struct { const F3DSBuilding *b; float co, si; } Frame;
+
+/* u across, h above the base, v along the depth. */
+static FVec3 at(const Build *c, const Frame *f, float u, float h, float v)
+{
+	return local(c, f->b->x + u * f->co + v * f->si, f->b->y + h, f->b->z - u * f->si + v * f->co);
+}
+
+static FVec3 turned(const Frame *f, float u, float h, float v)
+{
+	return fvec3(u * f->co + v * f->si, h, -u * f->si + v * f->co);
+}
+
+/* A textured wall from (u0, v0) to (u1, v1) between two heights. */
+static void wall(Build *c, const Frame *f, float u0, float v0, float u1, float v1, float h0, float h1,
+	int column, F3DSColor colour)
+{
+	const float len = hypotf(u1 - u0, v1 - v0);
+	const float repeat = c->lod == SECTOR_LOD0 ? 8.0f : 16.0f;
+	const int pieces = (int)ceilf(len / repeat - 0.05f) > 1 ? (int)ceilf(len / repeat - 0.05f) : 1;
+	/* Outward: away from the centre of the footprint. */
+	const FVec3 out = turned(f, (u0 + u1) * 0.5f, 0.0f, (v0 + v1) * 0.5f);
+	for (int i = 0; i < pieces; ++i) {
+		const float a = (float)i / pieces, e = (float)(i + 1) / pieces;
+		const float au = lerpf(u0, u1, a), av = lerpf(v0, v1, a);
+		const float eu = lerpf(u0, u1, e), ev = lerpf(v0, v1, e);
+		const float width = clampf(len / pieces / repeat, 0.1f, 1.0f);
+		const float tu = (column + 0.008f) / 8.0f;
+		mb_quad_uv(c->b, at(c, f, au, h0, av), at(c, f, eu, h0, ev), at(c, f, eu, h1, ev), at(c, f, au, h1, av),
+			tu, h0 / 12.0f, tu + width * 0.984f / 8.0f, h1 / 12.0f, out, colour);
+	}
+}
+
+static void walls(Build *c, const Frame *f, float hx, float hz, float h0, float h1, int column, F3DSColor col)
+{
+	wall(c, f, -hx, -hz, hx, -hz, h0, h1, column, col);
+	wall(c, f, hx, -hz, hx, hz, h0, h1, column, col);
+	wall(c, f, hx, hz, -hx, hz, h0, h1, column, col);
+	wall(c, f, -hx, hz, -hx, -hz, h0, h1, column, col);
+}
+
+static void flat_roof(Build *c, const Frame *f, float hx, float hz, float h, F3DSColor col)
+{
+	const float u = (F3DS_WALL_PLAIN + 0.05f) / 8.0f;
+	mb_quad_uv(c->b, at(c, f, -hx, h, -hz), at(c, f, hx, h, -hz), at(c, f, hx, h, hz), at(c, f, -hx, h, hz),
+		u, 0.0f, u + 0.11f, 0.9f, fvec3(0, 1, 0), col);
+}
+
+/* Pitched roof with its ridge along the depth. */
+static void gable_roof(Build *c, const Frame *f, float hx, float hz, float eaves, float ridge,
+	float over, F3DSColor tiles, F3DSColor gable)
+{
+	const float u = (F3DS_WALL_ROOF + 0.008f) / 8.0f;
+	const int pieces = 1 + (int)(hz * 2.0f / 8.0f);
+	for (int side = -1; side <= 1; side += 2) {
+		for (int i = 0; i < pieces; ++i) {
+			const float v0 = lerpf(-hz - over, hz + over, (float)i / pieces);
+			const float v1 = lerpf(-hz - over, hz + over, (float)(i + 1) / pieces);
+			mb_quad_uv(c->b, at(c, f, side * (hx + over), eaves, v0), at(c, f, side * (hx + over), eaves, v1),
+				at(c, f, 0.0f, ridge, v1), at(c, f, 0.0f, ridge, v0), u, 0.0f, u + 0.122f, 0.5f,
+				turned(f, (float)side, 1.0f, 0.0f), tiles);
+		}
+		const FVec3 tri[3] = { at(c, f, -hx, eaves, side * hz), at(c, f, hx, eaves, side * hz),
+			at(c, f, 0.0f, ridge, side * hz) };
+		const float p = (F3DS_WALL_PLAIN + 0.05f) / 8.0f;
+		const float uv[6] = { p, 0.0f, p + 0.11f, 0.0f, p + 0.055f, 0.3f };
+		mb_tri(c->b, tri, uv, turned(f, 0.0f, 0.0f, (float)side), gable);
+	}
+}
+
+/* A plain textured prism or cone, used for tanks, chimneys and towers. */
+static void round_part(Build *c, const Frame *f, float r0, float r1, float h0, float h1, int sides,
+	F3DSColor col, bool cap)
+{
+	const float u = (F3DS_WALL_PLAIN + 0.05f) / 8.0f;
+	for (int i = 0; i < sides; ++i) {
+		const float a0 = (float)i / sides * 2.0f * F3DS_PI, a1 = (float)(i + 1) / sides * 2.0f * F3DS_PI;
+		const FVec3 out = turned(f, cosf(a0) + cosf(a1), 0.0f, sinf(a0) + sinf(a1));
+		mb_quad_uv(c->b, at(c, f, cosf(a0) * r0, h0, sinf(a0) * r0), at(c, f, cosf(a1) * r0, h0, sinf(a1) * r0),
+			at(c, f, cosf(a1) * r1, h1, sinf(a1) * r1), at(c, f, cosf(a0) * r1, h1, sinf(a0) * r1),
+			u, h0 / 12.0f, u + 0.11f, h1 / 12.0f, out, col);
+		if (cap) {
+			const FVec3 tri[3] = { at(c, f, 0.0f, h1 + r1 * 0.18f, 0.0f), at(c, f, cosf(a0) * r1, h1, sinf(a0) * r1),
+				at(c, f, cosf(a1) * r1, h1, sinf(a1) * r1) };
+			const float uv[6] = { u + 0.05f, 0.5f, u, 0.0f, u + 0.11f, 0.0f };
+			mb_tri(c->b, tri, uv, fvec3(0, 1, 0), shade(col, 0.9f));
+		}
+	}
+}
+
+static void solid_box(Build *c, const Frame *f, float u0, float v0, float u1, float v1, float h0, float h1,
+	F3DSColor col, int column)
+{
+	const float u = (column + 0.05f) / 8.0f;
+	const FVec3 k[8] = {
+		at(c, f, u0, h0, v0), at(c, f, u1, h0, v0), at(c, f, u1, h0, v1), at(c, f, u0, h0, v1),
+		at(c, f, u0, h1, v0), at(c, f, u1, h1, v0), at(c, f, u1, h1, v1), at(c, f, u0, h1, v1)
+	};
+	static const int idx[5][4] = { { 4, 5, 6, 7 }, { 0, 1, 5, 4 }, { 3, 2, 6, 7 }, { 1, 2, 6, 5 }, { 0, 3, 7, 4 } };
+	const FVec3 mid = at(c, f, (u0 + u1) * 0.5f, (h0 + h1) * 0.5f, (v0 + v1) * 0.5f);
+	for (int i = 0; i < 5; ++i) {
+		const FVec3 a = k[idx[i][0]], b2 = k[idx[i][1]], d = k[idx[i][2]], e = k[idx[i][3]];
+		const FVec3 centre = fvec3_scale(fvec3_add(fvec3_add(a, b2), fvec3_add(d, e)), 0.25f);
+		mb_quad_uv(c->b, a, b2, d, e, u, 0.0f, u + 0.11f, fminf((h1 - h0) / 12.0f, 1.0f),
+			fvec3_sub(centre, mid), col);
+	}
+}
+
+static void building(Build *c, const F3DSBuilding *bd)
+{
+	static const F3DSColor apartments[4] = {
+		{ 0.96f, 0.90f, 0.80f }, { 0.80f, 0.87f, 0.95f }, { 0.98f, 0.80f, 0.68f }, { 0.86f, 0.87f, 0.86f } };
+	static const F3DSColor towers[4] = {
+		{ 0.72f, 0.86f, 1.0f }, { 0.92f, 0.96f, 1.0f }, { 0.68f, 0.95f, 0.90f }, { 0.98f, 0.88f, 0.76f } };
+	static const F3DSColor plaster[4] = {
+		{ 1.0f, 0.97f, 0.90f }, { 0.96f, 0.88f, 0.72f }, { 0.82f, 0.76f, 0.70f }, { 0.90f, 0.93f, 0.92f } };
+	static const F3DSColor tiles[4] = {
+		{ 0.34f, 0.40f, 0.52f }, { 0.68f, 0.30f, 0.20f }, { 0.28f, 0.36f, 0.32f }, { 0.46f, 0.30f, 0.22f } };
+	static const F3DSColor metal[4] = {
+		{ 0.76f, 0.82f, 0.88f }, { 0.90f, 0.66f, 0.42f }, { 0.66f, 0.78f, 0.66f }, { 0.80f, 0.80f, 0.82f } };
+	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
+	const float hx = bd->hx, hz = bd->hz, h = bd->height;
+	const int v = bd->variant & 3;
+	const bool fine = c->lod == SECTOR_LOD0;
+	c->b->sun = sector_sun_visibility(c->w, bd->x, bd->y + h * 0.6f, bd->z, c->sun);
+	const F3DSColor stone = RGBF(0.60f, 0.58f, 0.55f), red = RGBF(0.86f, 0.18f, 0.10f);
+	if (fine && bd->kind != F3DS_BUILD_PIER && bd->kind != F3DS_BUILD_TORII &&
+	    bd->kind != F3DS_BUILD_TANK && bd->kind != F3DS_BUILD_CHIMNEY && bd->kind != F3DS_BUILD_LIGHTHOUSE)
+		walls(c, &f, hx, hz, -1.8f, 0.02f, F3DS_WALL_PLAIN, shade(stone, 0.75f));
+	switch (bd->kind) {
+	case F3DS_BUILD_HOUSE: {
+		const float eaves = h * 0.66f;
+		walls(c, &f, hx, hz, 0.0f, eaves, F3DS_WALL_HOUSE, plaster[v]);
+		gable_roof(c, &f, hx, hz, eaves, h, fine ? 0.5f : 0.2f, tiles[(bd->variant >> 2) & 3], plaster[v]);
+		break;
+	}
+	case F3DS_BUILD_SHOP:
+		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_SHOP, plaster[v]);
+		flat_roof(c, &f, hx, hz, h, shade(tiles[v], 1.1f));
+		break;
+	case F3DS_BUILD_BLOCK:
+		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_APARTMENT, apartments[v]);
+		flat_roof(c, &f, hx, hz, h, shade(apartments[v], 0.62f));
+		if (fine)
+			solid_box(c, &f, -hx * 0.35f, -hz * 0.35f, hx * 0.15f, hz * 0.25f, h, h + 1.6f, stone, F3DS_WALL_PLAIN);
+		break;
+	case F3DS_BUILD_TOWER:
+		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_TOWER, towers[v]);
+		flat_roof(c, &f, hx, hz, h, stone);
+		solid_box(c, &f, -hx * 0.5f, -hz * 0.5f, hx * 0.5f, hz * 0.5f, h, h + 3.0f, shade(towers[v], 0.6f),
+			F3DS_WALL_PLAIN);
+		if (fine)
+			solid_box(c, &f, -0.15f, -0.15f, 0.15f, 0.15f, h + 3.0f, h + 9.0f, red, F3DS_WALL_PLAIN);
+		break;
+	case F3DS_BUILD_WAREHOUSE:
+		walls(c, &f, hx, hz, 0.0f, h * 0.82f, F3DS_WALL_WAREHOUSE, metal[v]);
+		gable_roof(c, &f, hx, hz, h * 0.82f, h, 0.15f, shade(metal[v], 0.78f), metal[v]);
+		break;
+	case F3DS_BUILD_FACTORY: {
+		walls(c, &f, hx, hz, 0.0f, h * 0.7f, F3DS_WALL_WAREHOUSE, metal[v]);
+		/* Saw tooth roof. */
+		const int teeth = 3;
+		const float p = (F3DS_WALL_PLAIN + 0.05f) / 8.0f;
+		for (int i = 0; i < teeth; ++i) {
+			const float v0 = -hz + 2.0f * hz * i / teeth, v1 = -hz + 2.0f * hz * (i + 1) / teeth;
+			mb_quad_uv(c->b, at(c, &f, -hx, h * 0.7f, v0), at(c, &f, hx, h * 0.7f, v0),
+				at(c, &f, hx, h, v1), at(c, &f, -hx, h, v1), p, 0.0f, p + 0.11f, 0.6f,
+				turned(&f, 0.0f, 1.0f, -0.5f), shade(metal[v], 0.7f));
+			wall(c, &f, hx, v1, -hx, v1, h * 0.7f, h, F3DS_WALL_TOWER, towers[0]);
+			for (int side = -1; side <= 1; side += 2) {
+				const FVec3 tri[3] = { at(c, &f, side * hx, h * 0.7f, v0), at(c, &f, side * hx, h * 0.7f, v1),
+					at(c, &f, side * hx, h, v1) };
+				const float uv[6] = { p, 0.0f, p + 0.11f, 0.0f, p + 0.11f, 0.3f };
+				mb_tri(c->b, tri, uv, turned(&f, (float)side, 0.0f, 0.0f), metal[v]);
+			}
+		}
+		break;
+	}
+	case F3DS_BUILD_TANK:
+		round_part(c, &f, hx, hx, -1.0f, h, fine ? 10 : 6, v & 1 ? RGBF(0.90f, 0.90f, 0.86f) : metal[v], true);
+		break;
+	case F3DS_BUILD_CHIMNEY: {
+		const int bands = fine ? 6 : 3;
+		for (int i = 0; i < bands; ++i)
+			round_part(c, &f, lerpf(hx, hx * 0.65f, (float)i / bands),
+				lerpf(hx, hx * 0.65f, (float)(i + 1) / bands), i ? h * i / bands : -1.0f,
+				h * (i + 1) / bands, 6, i & 1 ? red : RGBF(0.90f, 0.88f, 0.84f), false);
+		break;
+	}
+	case F3DS_BUILD_LIGHTHOUSE: {
+		for (int i = 0; i < 4; ++i)
+			round_part(c, &f, lerpf(hx, hx * 0.6f, i / 4.0f), lerpf(hx, hx * 0.6f, (i + 1) / 4.0f),
+				i ? h * 0.8f * i / 4.0f : -1.5f, h * 0.8f * (i + 1) / 4.0f, 8,
+				i & 1 ? red : RGBF(0.96f, 0.95f, 0.92f), false);
+		round_part(c, &f, hx * 0.52f, hx * 0.52f, h * 0.8f, h * 0.92f, 8, RGBF(1.0f, 0.92f, 0.55f), false);
+		round_part(c, &f, hx * 0.75f, 0.05f, h * 0.92f, h, 8, red, false);
+		break;
+	}
+	case F3DS_BUILD_SHRINE:
+		solid_box(c, &f, -hx - 0.6f, -hz - 0.6f, hx + 0.6f, hz + 0.6f, -1.0f, 0.7f, stone, F3DS_WALL_PLAIN);
+		walls(c, &f, hx * 0.85f, hz * 0.85f, 0.7f, h * 0.6f, F3DS_WALL_PLANKS, red);
+		gable_roof(c, &f, hx, hz, h * 0.58f, h, 1.3f, RGBF(0.22f, 0.30f, 0.30f), red);
+		break;
+	case F3DS_BUILD_PIER:
+		solid_box(c, &f, -hx, -hz, hx, hz, h - 0.35f, h, RGBF(0.62f, 0.46f, 0.30f), F3DS_WALL_PLANKS);
+		for (float d = -hz + 1.0f; fine && d < hz; d += 7.0f)
+			for (int side = -1; side <= 1; side += 2)
+				solid_box(c, &f, side * (hx - 0.5f) - 0.2f, d - 0.2f, side * (hx - 0.5f) + 0.2f, d + 0.2f,
+					-5.0f, h - 0.3f, RGBF(0.36f, 0.27f, 0.18f), F3DS_WALL_PLANKS);
+		break;
+	default: /* torii */
+		for (int side = -1; side <= 1; side += 2)
+			solid_box(c, &f, side * hx - 0.28f, -0.28f, side * hx + 0.28f, 0.28f, -1.0f, h, red, F3DS_WALL_PLANKS);
+		solid_box(c, &f, -hx - 0.5f, -0.2f, hx + 0.5f, 0.2f, h - 1.2f, h - 0.8f, red, F3DS_WALL_PLANKS);
+		solid_box(c, &f, -hx - 1.1f, -0.36f, hx + 1.1f, 0.36f, h, h + 0.5f, RGBF(0.16f, 0.12f, 0.12f),
+			F3DS_WALL_PLANKS);
+		break;
+	}
+}
+
+static void for_buildings(Build *c, void (*emit)(Build *, const F3DSBuilding *))
+{
+	const F3DSWorld *w = c->w;
+	const int cell = c->sz * WORLD_SECTORS + c->sx;
+	for (int k = w->sectorBuildings[cell]; k < w->sectorBuildings[cell + 1]; ++k)
+		if (in_quad(c, w->buildings[k].x, w->buildings[k].z))
+			emit(c, &w->buildings[k]);
+}
+
+static void part_building(Build *c) { for_buildings(c, building); }
+
+/* -------------------------------------------------------------- scenery -- */
+
+typedef struct { float width, height; int column; } Tree;
+
+static bool tree_of(const F3DSProp *p, Tree *t)
+{
+	switch (p->kind) {
+	case F3DS_PROP_PINE: *t = (Tree){ 5.2f, 9.5f, p->variant ? F3DS_LEAF_SNOWPINE : F3DS_LEAF_PINE }; break;
+	case F3DS_PROP_CEDAR: *t = (Tree){ 5.6f, 14.0f, F3DS_LEAF_CEDAR }; break;
+	case F3DS_PROP_SAKURA: *t = (Tree){ 6.4f, 7.0f, F3DS_LEAF_SAKURA }; break;
+	case F3DS_PROP_MAPLE: *t = (Tree){ 6.8f, 8.0f, F3DS_LEAF_MAPLE }; break;
+	case F3DS_PROP_BAMBOO: *t = (Tree){ 4.4f, 10.5f, F3DS_LEAF_BAMBOO }; break;
+	case F3DS_PROP_PALM: *t = (Tree){ 6.0f, 8.0f, F3DS_LEAF_PALM }; break;
+	case F3DS_PROP_BUSH: *t = (Tree){ 2.2f, 1.5f, F3DS_LEAF_BUSH }; break;
+	default: return false;
+	}
+	t->width *= p->scale;
+	t->height *= p->scale;
+	return true;
+}
+
+static void part_foliage(Build *c)
+{
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		Tree t;
+		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z))
+			continue;
+		if (c->lod == SECTOR_LOD1) {
+			/* Fewer, larger trees far away. */
+			if (p->kind == F3DS_PROP_BUSH || (k & 1))
+				continue;
+			t.width *= 1.45f;
+			t.height *= 1.12f;
+		}
+		c->b->sun = sector_sun_visibility(c->w, p->x, p->y + t.height * 0.6f, p->z, c->sun);
+		const float u0 = (t.column + 0.01f) / 8.0f, u1 = (t.column + 0.99f) / 8.0f;
+		const float tint = 0.90f + 0.20f * (float)((k * 37) & 7) / 7.0f;
+		for (int q = 0; q < 2; ++q) {
+			const float a = p->yaw + q * F3DS_PI * 0.5f;
+			const float dx = cosf(a) * t.width * 0.5f, dz = sinf(a) * t.width * 0.5f;
+			const FVec3 b0 = local(c, p->x - dx, p->y - 0.25f, p->z - dz);
+			const FVec3 b1 = local(c, p->x + dx, p->y - 0.25f, p->z + dz);
+			const FVec3 t1 = fvec3(b1.x, b1.y + t.height, b1.z), t0 = fvec3(b0.x, b0.y + t.height, b0.z);
+			const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
+			const F3DSColor low = shade(WHITE, 0.68f * tint), high = shade(WHITE, fminf(tint, 1.0f));
+			mb_vertex(c->b, b0, up, u0, 0.0f, low);
+			mb_vertex(c->b, b1, up, u1, 0.0f, low);
+			mb_vertex(c->b, t1, up, u1, 1.0f, high);
+			mb_vertex(c->b, b0, up, u0, 0.0f, low);
+			mb_vertex(c->b, t1, up, u1, 1.0f, high);
+			mb_vertex(c->b, t0, up, u0, 1.0f, high);
+		}
+	}
+}
+
+/* Texture coordinates of the ground detail used by plain solids. */
+static void rock(Build *c, const F3DSProp *p)
+{
+	F3DSRng r = rng_make(hash_2d(7u, (int)(p->x * 8.0f), (int)(p->z * 8.0f)));
+	const float s = p->scale * (p->variant ? 1.0f : 0.9f);
+	const FVec3 o = local(c, p->x, p->y, p->z);
+	FVec3 ring[5];
+	for (int i = 0; i < 5; ++i) {
+		const float a = p->yaw + i / 5.0f * 2.0f * F3DS_PI, d = s * rng_range(&r, 0.75f, 1.25f);
+		ring[i] = fvec3(o.x + cosf(a) * d, o.y + s * rng_range(&r, 0.05f, 0.45f), o.z + sinf(a) * d);
+	}
+	const FVec3 top = fvec3(o.x + rng_range(&r, -0.3f, 0.3f) * s, o.y + s * rng_range(&r, 0.9f, 1.4f),
+		o.z + rng_range(&r, -0.3f, 0.3f) * s);
+	const bool snow = c->w && world_biome(c->w, p->x, p->z) == F3DS_BIOME_SNOW;
+	const F3DSColor grey = RGBF(0.50f, 0.47f, 0.43f), cap = snow ? RGBF(0.94f, 0.96f, 1.0f) : RGBF(0.60f, 0.56f, 0.50f);
+	for (int i = 0; i < 5; ++i) {
+		const FVec3 a = ring[i], e = ring[(i + 1) % 5];
+		const float uv[6] = { 0.0f, 0.0f, s * 0.4f, 0.0f, s * 0.2f, s * 0.4f };
+		const FVec3 upper[3] = { a, e, top };
+		mb_tri(c->b, upper, uv, fvec3(a.x + e.x - 2.0f * o.x, s, a.z + e.z - 2.0f * o.z), cap);
+		const FVec3 lower[4] = { a, e, fvec3(e.x, o.y - 0.5f, e.z), fvec3(a.x, o.y - 0.5f, a.z) };
+		mb_quad(c->b, lower[0], lower[1], lower[2], lower[3],
+			fvec3(a.x + e.x - 2.0f * o.x, 0.0f, a.z + e.z - 2.0f * o.z), grey);
+	}
+}
+
+static void rail(Build *c, const F3DSRail *r)
+{
+	const FVec3 a = local(c, r->ax, r->ay, r->az), e = local(c, r->bx, r->by, r->bz);
+	const float dx = e.x - a.x, dz = e.z - a.z, len = fmaxf(hypotf(dx, dz), 0.1f);
+	const FVec3 side = fvec3(-dz / len, 0.0f, dx / len);
+	const F3DSColor steel = RGBF(0.78f, 0.80f, 0.82f);
+	for (int face = -1; face <= 1; face += 2)
+		mb_quad(c->b, fvec3(a.x, a.y + 0.48f, a.z), fvec3(e.x, e.y + 0.48f, e.z),
+			fvec3(e.x, e.y + 0.80f, e.z), fvec3(a.x, a.y + 0.80f, a.z), fvec3_scale(side, (float)face), steel);
+	const float px = dx / len * 0.09f, pz = dz / len * 0.09f;
+	for (int face = -1; face <= 1; face += 2)
+		mb_quad(c->b, fvec3(a.x - px, a.y - 0.2f, a.z - pz), fvec3(a.x + px, a.y - 0.2f, a.z + pz),
+			fvec3(a.x + px, a.y + 0.74f, a.z + pz), fvec3(a.x - px, a.y + 0.74f, a.z - pz),
+			fvec3_scale(side, (float)face), RGBF(0.45f, 0.46f, 0.48f));
+}
+
+static void part_solid(Build *c)
+{
+	for_segments(c, bridge_segment, true);
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		if (!in_quad(c, p->x, p->z))
+			continue;
+		const bool fine = c->lod == SECTOR_LOD0;
+		const bool wanted = p->kind == F3DS_PROP_ROCK ? fine || p->scale > 1.1f :
+			p->kind == F3DS_PROP_BOAT || (fine && (p->kind == F3DS_PROP_HAY ||
+			p->kind == F3DS_PROP_LAMP || p->kind == F3DS_PROP_POLE));
+		if (!wanted)
+			continue;
+		c->b->sun = sector_sun_visibility(c->w, p->x, p->y + 2.0f, p->z, c->sun);
+		const FVec3 o = local(c, p->x, p->y, p->z), f = yaw_forward(p->yaw), l = yaw_left(p->yaw);
+		switch (p->kind) {
+		case F3DS_PROP_ROCK:
+			rock(c, p);
+			break;
+		case F3DS_PROP_HAY:
+			mb_cylinder(c->b, fvec3(o.x, o.y - 0.15f, o.z), 0.75f * p->scale, 0.70f * p->scale, 1.35f, 7,
+				RGBF(0.88f, 0.70f, 0.25f), true);
+			break;
+		case F3DS_PROP_LAMP: {
+			const F3DSColor iron = RGBF(0.30f, 0.32f, 0.36f);
+			mb_beam(c->b, fvec3(o.x, o.y - 0.3f, o.z), fvec3(o.x, o.y + 6.4f, o.z), 0.09f, iron);
+			const FVec3 head = fvec3(o.x + f.x * 1.5f, o.y + 6.7f, o.z + f.z * 1.5f);
+			mb_beam(c->b, fvec3(o.x, o.y + 6.35f, o.z), head, 0.06f, iron);
+			mb_box(c->b, head.x - 0.28f, head.y - 0.12f, head.z - 0.28f, head.x + 0.28f, head.y + 0.08f,
+				head.z + 0.28f, RGBF(0.85f, 0.84f, 0.76f), MB_ALL);
+			break;
+		}
+		case F3DS_PROP_POLE: {
+			const F3DSColor wood = RGBF(0.40f, 0.32f, 0.25f);
+			mb_beam(c->b, fvec3(o.x, o.y - 0.3f, o.z), fvec3(o.x, o.y + 8.0f, o.z), 0.13f, wood);
+			mb_beam(c->b, fvec3(o.x - l.x * 1.1f, o.y + 7.4f, o.z - l.z * 1.1f),
+				fvec3(o.x + l.x * 1.1f, o.y + 7.4f, o.z + l.z * 1.1f), 0.07f, wood);
+			break;
+		}
+		default: { /* boat */
+			static const F3DSColor hull[4] = {
+				{ 0.92f, 0.92f, 0.90f }, { 0.20f, 0.42f, 0.72f }, { 0.82f, 0.24f, 0.18f }, { 0.20f, 0.55f, 0.42f } };
+			const float s = p->scale;
+			const float w0 = 0.7f * s, w1 = 1.15f * s, len = 2.8f * s;
+			#define HULL(sd, al, up, wd) fvec3(o.x + l.x * (sd) * (wd) + f.x * (al), o.y + (up), \
+				o.z + l.z * (sd) * (wd) + f.z * (al))
+			const FVec3 k8[8] = {
+				HULL(-1, -len, -0.3f, w0), HULL(1, -len, -0.3f, w0), HULL(1, len * 0.7f, -0.3f, w0 * 0.6f),
+				HULL(-1, len * 0.7f, -0.3f, w0 * 0.6f), HULL(-1, -len, 0.65f, w1), HULL(1, -len, 0.65f, w1),
+				HULL(1, len, 0.75f, 0.12f), HULL(-1, len, 0.75f, 0.12f) };
+			mb_hexa(c->b, k8, hull[p->variant & 3], MB_SOLID);
+			const FVec3 cab = HULL(0, -len * 0.45f, 0.65f, 0.0f);
+			mb_box(c->b, cab.x - 0.55f * s, cab.y, cab.z - 0.55f * s, cab.x + 0.55f * s, cab.y + 0.9f * s,
+				cab.z + 0.55f * s, RGBF(0.94f, 0.93f, 0.88f), MB_SOLID);
+			#undef HULL
+			break;
+		}
+		}
+	}
+	if (c->lod == SECTOR_LOD0)
+		for (int k = 0; k < c->props->railCount; ++k)
+			if (in_quad(c, c->props->rails[k].ax, c->props->rails[k].az))
+				rail(c, &c->props->rails[k]);
+}
+
+/* -------------------------------------------------------------- shadows -- */
+
+/* A shadow vertex lies on the ground; the shader pushes it away from the sun
+ * by "height" metres of cast length, following the slope (gx, gz). */
+static void shadow_vertex(Build *c, float x, float y, float z, float gx, float gz, float height,
+	float u, float v)
+{
+	const F3DSColor h = RGBF(clampf(height / 127.5f, 0.0f, 1.0f), 0.0f, 0.0f);
+	mb_vertex(c->b, local(c, x, y, z), fvec3(gx, 0.0f, gz), u, v, h);
+}
+
+static void building_shadow(Build *c, const F3DSBuilding *bd)
+{
+	if (bd->kind == F3DS_BUILD_PIER || bd->kind == F3DS_BUILD_TORII)
+		return;
+	const float co = cosf(bd->yaw), si = sinf(bd->yaw);
+	const bool round = bd->kind == F3DS_BUILD_TANK || bd->kind == F3DS_BUILD_CHIMNEY ||
+		bd->kind == F3DS_BUILD_LIGHTHOUSE;
+	const float k = round ? 0.8f : 1.0f;
+	const float h = bd->height * (bd->kind == F3DS_BUILD_HOUSE ? 0.82f : 1.0f);
+	float x[4], z[4];
+	for (int i = 0; i < 4; ++i) {
+		const float u = (i == 1 || i == 2 ? bd->hx : -bd->hx) * k, v = (i >= 2 ? bd->hz : -bd->hz) * k;
+		x[i] = bd->x + u * co + v * si;
+		z[i] = bd->z - u * si + v * co;
+	}
+	/* The roof, moved away, and the sweep of each side towards it. */
+	static const int top[6] = { 0, 1, 2, 0, 2, 3 };
+	for (int i = 0; i < 6; ++i)
+		shadow_vertex(c, x[top[i]], bd->y, z[top[i]], 0, 0, h, 0.25f, 0.5f);
+	for (int i = 0; i < 4; ++i) {
+		const int j = (i + 1) % 4;
+		const int corner[6] = { i, j, j, i, j, i };
+		const bool raised[6] = { false, false, true, false, true, true };
+		for (int n = 0; n < 6; ++n)
+			shadow_vertex(c, x[corner[n]], bd->y, z[corner[n]], 0, 0, raised[n] ? h : 0.0f, 0.25f, 0.5f);
+	}
+}
+
+static void blob_shadow(Build *c, float px, float pz, float half, float nearH, float farH)
+{
+	const F3DSWorld *w = c->w;
+	const float y = world_terrain_height(w, px, pz);
+	const float gx = (world_terrain_height(w, px + 4.0f, pz) - world_terrain_height(w, px - 4.0f, pz)) / 8.0f;
+	const float gz = (world_terrain_height(w, px, pz + 4.0f) - world_terrain_height(w, px, pz - 4.0f)) / 8.0f;
+	static const float cx[6] = { -1, 1, 1, -1, 1, -1 }, cz[6] = { -1, -1, 1, -1, 1, 1 };
+	for (int i = 0; i < 6; ++i)
+		shadow_vertex(c, px + cx[i] * half, y + gx * cx[i] * half + gz * cz[i] * half, pz + cz[i] * half,
+			gx, gz, cx[i] < 0.0f ? nearH : farH, (cx[i] + 1.0f) * 0.25f, (cz[i] + 1.0f) * 0.5f);
+}
+
+static void part_shadow(Build *c)
+{
+	if (c->lod != SECTOR_LOD0)
+		return;
+	for_buildings(c, building_shadow);
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		if (!in_quad(c, p->x, p->z))
+			continue;
+		Tree t;
+		if (tree_of(p, &t)) {
+			if (p->kind == F3DS_PROP_BUSH)
+				blob_shadow(c, p->x, p->z, t.width * 0.62f, 0.2f, 0.7f);
+			else
+				blob_shadow(c, p->x, p->z, t.width * 0.66f, t.height * 0.28f, t.height * 0.74f);
+		} else if (p->kind == F3DS_PROP_ROCK) {
+			blob_shadow(c, p->x, p->z, p->scale * 1.5f, 0.2f, p->scale);
+		} else if (p->kind == F3DS_PROP_CAR) {
+			blob_shadow(c, p->x, p->z, 2.6f, 0.3f, 0.9f);
+		} else if (p->kind == F3DS_PROP_HAY) {
+			blob_shadow(c, p->x, p->z, 1.2f, 0.2f, 1.1f);
+		}
+	}
+}
+
+/* ---------------------------------------------------------------- water -- */
+
+static float water_at(const F3DSWorld *w, int i, int j)
+{
+	if (i < 0 || j < 0 || i >= WORLD_BN || j >= WORLD_BN)
+		return WORLD_DRY;
+	const int v = w->water[j * WORLD_BN + i];
+	return v == WORLD_NO_WATER ? WORLD_DRY : v * WORLD_HEIGHT_UNIT;
+}
+
+/* Water height at a grid corner, borrowed from the neighbours on the banks so
+ * that adjacent cells meet without steps. */
+static float water_corner(const F3DSWorld *w, int i, int j)
+{
+	float level = water_at(w, i, j);
+	if (level != WORLD_DRY)
+		return level;
+	for (int dj = -1; dj <= 1; ++dj)
+		for (int di = -1; di <= 1; ++di)
+			level = fmaxf(level, water_at(w, i + di, j + dj));
+	return level;
+}
+
+static void part_water(Build *c)
+{
+	const F3DSWorld *w = c->w;
+	const int per = (int)(WORLD_SECTOR / WORLD_BIOME_CELL), half = per / 2;
+	const int i0 = c->sx * per + (c->quad & 1) * half, j0 = c->sz * per + (c->quad >> 1) * half;
+	const F3DSColor deep = RGBF(0.07f, 0.30f, 0.36f);
+	c->b->sun = 1.0f;
+	for (int j = j0; j < j0 + half; ++j)
+		for (int i = i0; i < i0 + half; ++i) {
+			float top = WORLD_DRY;
+			for (int k = 0; k < 4; ++k)
+				top = fmaxf(top, water_at(w, i + (k & 1), j + (k >> 1)));
+			if (top == WORLD_DRY || top < 0.06f)
+				continue;
+			const float x = i * WORLD_BIOME_CELL - WORLD_HALF, z = j * WORLD_BIOME_CELL - WORLD_HALF;
+			float lowest = top;
+			for (int k = 0; k < 9; ++k)
+				lowest = fminf(lowest, world_terrain_height(w, x + (k % 3) * 8.0f, z + (k / 3) * 8.0f));
+			if (lowest >= top - 0.02f)
+				continue;
+			FVec3 p[4];
+			for (int k = 0; k < 4; ++k) {
+				const int di = k == 1 || k == 2, dj = k >= 2;
+				float level = water_corner(w, i + di, j + dj);
+				if (level == WORLD_DRY)
+					level = top;
+				p[k] = local(c, x + di * WORLD_BIOME_CELL, level + 0.03f, z + dj * WORLD_BIOME_CELL);
+			}
+			static const int order[6] = { 0, 2, 1, 0, 3, 2 };
+			for (int n = 0; n < 6; ++n) {
+				const FVec3 q = p[order[n]];
+				mb_vertex(c->b, q, fvec3(0.0f, 1.0f, 0.0f), q.x / 256.0f, q.z / 256.0f, deep);
+			}
+		}
+}
+
+/* ----------------------------------------------------------- lamp light -- */
+
+static void part_glow(Build *c)
+{
+	if (c->lod != SECTOR_LOD0)
+		return;
+	const F3DSColor amber = RGBF(1.0f, 0.80f, 0.46f);
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		if (p->kind != F3DS_PROP_LAMP || !in_quad(c, p->x, p->z))
+			continue;
+		const FVec3 f = yaw_forward(p->yaw), o = local(c, p->x + f.x * 1.5f, p->y, p->z + f.z * 1.5f);
+		/* Two halos around the bulb and a pool on the ground. */
+		for (int q = 0; q < 2; ++q) {
+			const float dx = q ? 0.0f : 0.9f, dz = q ? 0.9f : 0.0f, y = o.y + 6.6f;
+			mb_quad_uv(c->b, fvec3(o.x - dx, y - 0.9f, o.z - dz), fvec3(o.x + dx, y - 0.9f, o.z + dz),
+				fvec3(o.x + dx, y + 0.9f, o.z + dz), fvec3(o.x - dx, y + 0.9f, o.z - dz),
+				0.0f, 0.0f, 0.5f, 1.0f, fvec3(0.0f, 0.0f, 1.0f), amber);
+		}
+		float y[4];
+		static const float cx[4] = { -1, 1, 1, -1 }, cz[4] = { -1, -1, 1, 1 };
+		for (int n = 0; n < 4; ++n)
+			y[n] = world_height(c->w, p->x + f.x * 2.0f + cx[n] * 5.5f, p->z + f.z * 2.0f + cz[n] * 5.5f) + 0.22f;
+		const float gx = o.x + f.x * 0.5f, gz = o.z + f.z * 0.5f;
+		mb_quad_uv(c->b, fvec3(gx - 5.5f, y[0], gz - 5.5f), fvec3(gx + 5.5f, y[1], gz - 5.5f),
+			fvec3(gx + 5.5f, y[2], gz + 5.5f), fvec3(gx - 5.5f, y[3], gz + 5.5f),
+			0.0f, 0.0f, 0.5f, 1.0f, fvec3(0.0f, 1.0f, 0.0f), shade(amber, 0.7f));
+	}
+}
+
+/* ------------------------------------------------------------- assembly -- */
+
+bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
+	FVec3 sun, F3DSVertex *out, uint32_t capacity, F3DSSectorMesh *m)
+{
+	memset(m, 0, sizeof(*m));
+	m->sx = sx;
+	m->sz = sz;
+	m->lod = lod;
+	m->ox = sx * WORLD_SECTOR - WORLD_HALF;
+	m->oz = sz * WORLD_SECTOR - WORLD_HALF;
+	F3DSBuilder b;
+	mb_init(&b, out, capacity);
+	terrain(w, &b, lod, m->ox, m->oz, sun);
+
+	static uint16_t indices[TERRAIN_INDICES(TERRAIN0_CELLS)];
+	F3DSRange quads[SECTOR_QUADS];
+	sector_terrain_indices(lod, indices, quads);
+	for (int q = 0; q < SECTOR_QUADS; ++q)
+		m->quad[q].terrain = quads[q];
+
+	static void (*const emit[SPART_COUNT])(Build *) = {
+		[SPART_ROAD] = part_road, [SPART_BUILDING] = part_building, [SPART_SOLID] = part_solid,
+		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
+		[SPART_GLOW] = part_glow
+	};
+	Build c = { w, props, &b, m, sx, sz, lod, 0, m->ox, m->oz, sun };
+	/* One part after the other, so that neighbouring quadrants of a part can
+	 * be drawn together. */
+	for (int part = 0; part < SPART_COUNT; ++part)
+		for (int q = 0; q < SECTOR_QUADS; ++q) {
+			const uint32_t start = b.count;
+			c.quad = q;
+			b.sun = 1.0f;
+			b.factor = 1.0f;
+			emit[part](&c);
+			m->quad[q].part[part].start = start;
+			m->quad[q].part[part].count = (b.count - start) / 3 * 3;
+		}
+	m->vertices = b.count;
+
+	if (lod == SECTOR_LOD0)
+		for (int k = 0; k < props->propCount && m->parkedCount < SECTOR_PARKED_MAX; ++k) {
+			const F3DSProp *p = &props->props[k];
+			if (p->kind != F3DS_PROP_CAR)
+				continue;
+			m->parked[m->parkedCount++] = (F3DSParked){ p->x, p->y, p->z, p->yaw,
+				(uint8_t)(p->variant % F3DS_CAR_COUNT),
+				(uint8_t)(hash_2d(5u, (int)p->x, (int)p->z) % F3DS_PAINT_COUNT) };
+		}
+
+	/* Bounds of each quadrant. */
+	const int n = lod == SECTOR_LOD0 ? TERRAIN0_CELLS : TERRAIN1_CELLS, half = n / 2;
+	for (int q = 0; q < SECTOR_QUADS; ++q) {
+		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+		#define GROW(v) do { const float p3[3] = { (v)->x, (v)->y, (v)->z }; \
+			for (int a = 0; a < 3; ++a) { lo[a] = fminf(lo[a], p3[a]); hi[a] = fmaxf(hi[a], p3[a]); } } while (0)
+		for (int j = (q >> 1) * half; j <= (q >> 1) * half + half; ++j)
+			for (int i = (q & 1) * half; i <= (q & 1) * half + half; ++i)
+				if ((uint32_t)(j * (n + 1) + i) < b.count)
+					GROW(&out[j * (n + 1) + i]);
+		for (int part = 0; part < SPART_COUNT; ++part) {
+			if (part == SPART_SHADOW)
+				continue;
+			const F3DSRange r = m->quad[q].part[part];
+			for (uint32_t v = r.start; v < r.start + r.count; ++v)
+				GROW(&out[v]);
+		}
+		#undef GROW
+		F3DSQuad *quad = &m->quad[q];
+		quad->cx = (lo[0] + hi[0]) * 0.5f;
+		quad->cy = (lo[1] + hi[1]) * 0.5f;
+		quad->cz = (lo[2] + hi[2]) * 0.5f;
+		quad->radius = 0.5f * sqrtf((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
+			(hi[2] - lo[2]) * (hi[2] - lo[2]));
+	}
+	return !b.overflow;
+}
+
+/* ------------------------------------------------------------ far mesh --- */
+
+void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m)
+{
+	F3DSBuilder b;
+	mb_init(&b, vertices, FAR_VERTICES);
+	const int row = FAR_CELLS + 1;
+	for (int j = 0; j <= FAR_CELLS; ++j)
+		for (int i = 0; i <= FAR_CELLS; ++i) {
+			const float x = i * FAR_STEP - WORLD_HALF, z = j * FAR_STEP - WORLD_HALF;
+			const float ground = world_terrain_height(w, x, z);
+			const float water = world_water_level(w, x, z);
+			const float gx = (world_terrain_height(w, x + FAR_STEP, z) -
+				world_terrain_height(w, x - FAR_STEP, z)) / (2.0f * FAR_STEP);
+			const float gz = (world_terrain_height(w, x, z + FAR_STEP) -
+				world_terrain_height(w, x, z - FAR_STEP)) / (2.0f * FAR_STEP);
+			float rock;
+			F3DSColor c = sector_ground_colour(w, x, z, ground, hypotf(gx, gz), &rock);
+			float y = ground - 0.8f;
+			FVec3 normal = fvec3_normalize(fvec3(-gx, 1.0f, -gz));
+			const F3DSBiome biome = world_biome(w, x, z);
+			if (biome == F3DS_BIOME_FOREST || biome == F3DS_BIOME_BAMBOO)
+				c = shade(c, 0.82f); /* canopy */
+			/* At kilometres the depth buffer cannot separate a shallow sea
+			 * floor from the surface: sink it well out of the way. */
+			if (ground < 0.2f && !(water > 0.06f))
+				y = fminf(y, -6.0f);
+			if (water != WORLD_DRY && water > ground + 0.2f && water > 0.06f) {
+				y = water - 0.3f;
+				c = RGBF(0.16f, 0.40f, 0.54f);
+				rock = 0.0f;
+				normal = fvec3(0.0f, 1.0f, 0.0f);
+			}
+			b.factor = rock;
+			b.sun = sector_sun_visibility(w, x, y + 1.0f, z, sun);
+			mb_vertex(&b, fvec3(x, y, z), normal, x / 128.0f, z / 128.0f, c);
+		}
+	uint32_t count = 0;
+	for (int sz = 0; sz < WORLD_SECTORS; ++sz)
+		for (int sx = 0; sx < WORLD_SECTORS; ++sx) {
+			const int s = sz * WORLD_SECTORS + sx;
+			float lo = 1e9f, hi = -1e9f;
+			for (int j = sz * FAR_PER_SECTOR; j <= (sz + 1) * FAR_PER_SECTOR; ++j)
+				for (int i = sx * FAR_PER_SECTOR; i <= (sx + 1) * FAR_PER_SECTOR; ++i) {
+					lo = fminf(lo, vertices[j * row + i].y);
+					hi = fmaxf(hi, vertices[j * row + i].y);
+				}
+			m->sector[s].start = count;
+			m->cy[s] = (lo + hi) * 0.5f;
+			m->radius[s] = sqrtf(2.0f * HALF_SECTOR * HALF_SECTOR + 0.25f * (hi - lo) * (hi - lo));
+			if (hi > -1.2f)
+				for (int j = sz * FAR_PER_SECTOR; j < (sz + 1) * FAR_PER_SECTOR; ++j)
+					for (int i = sx * FAR_PER_SECTOR; i < (sx + 1) * FAR_PER_SECTOR; ++i) {
+						const uint16_t a = (uint16_t)(j * row + i), n = (uint16_t)(a + row);
+						const uint16_t tri[6] = { a, n, (uint16_t)(n + 1), a, (uint16_t)(n + 1), (uint16_t)(a + 1) };
+						memcpy(&indices[count], tri, sizeof(tri));
+						count += 6;
+					}
+			m->sector[s].count = count - m->sector[s].start;
+		}
+}

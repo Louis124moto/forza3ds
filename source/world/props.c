@@ -369,7 +369,7 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 			}
 		}
 		const F3DSCollider end = { r->x + s * (r->length + 0.05f), r->z + c * (r->length + 0.05f),
-			half, 0.08f, r->yaw, r->y - 1.0f, r->y + r->height - 0.3f, F3DS_COLLIDER_BOX };
+			half, 0.08f, r->yaw, r->y - 1.0f, r->y + r->height - 0.75f, F3DS_COLLIDER_BOX };
 		n = keep(&end, x, z, radius, out, n, max);
 	}
 	/* Props and rails belong to the sector their position starts in; rails and

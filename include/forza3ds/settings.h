@@ -7,6 +7,12 @@
 
 enum { F3DS_SIM_PERFORMANCE = 0, F3DS_SIM_PRECISE = 1 };
 enum { F3DS_DRAW_NEAR = 0, F3DS_DRAW_MEDIUM, F3DS_DRAW_FAR, F3DS_DRAW_COUNT };
+/* Time of day: a running cycle or a fixed hour. */
+enum { F3DS_TIME_CYCLE = 0, F3DS_TIME_MORNING, F3DS_TIME_NOON, F3DS_TIME_EVENING, F3DS_TIME_NIGHT,
+	F3DS_TIME_COUNT };
+
+#define F3DS_SEED_MAX 9999
+#define F3DS_DAY_SECONDS 720.0f  /* length of a full day in the cycle */
 
 typedef struct {
 	F3DSInputConfig input;
@@ -18,14 +24,19 @@ typedef struct {
 	int32_t abs, tcs;
 	int32_t drawDistance, shadows;
 	float engineVolume, ambienceVolume;
+	/* Added in version 4: keep new fields at the end. */
+	int32_t worldSeed;     /* 1..F3DS_SEED_MAX */
+	int32_t timeMode;
 } F3DSSettings;
 
 void settings_defaults(F3DSSettings *s);
 bool settings_valid(const F3DSSettings *s);
-/* Loads the current format, or migrates the version 2 file. */
+/* Loads the current format, or migrates a version 3 or 2 file. */
 bool settings_load(F3DSSettings *s, const char *path);
 bool settings_save(const F3DSSettings *s, const char *path);
 float settings_sim_dt(const F3DSSettings *s);
+/* The hour of a fixed time mode; the starting hour of the cycle. */
+float settings_hour(int timeMode);
 
 int settings_item_count(void);
 void settings_item_text(const F3DSSettings *s, int item, char *out, int size);
