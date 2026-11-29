@@ -101,6 +101,26 @@ Jeu de conduite 3D natif pour New Nintendo 3DS, écrit en C avec devkitARM, libc
 - [x] Faire en sorte que les modifications moteur changent aussi réellement la signature sonore, le régime et la réponse à la charge.
 - [x] Écrire des tests numériques déterministes pour les fonctions physiques critiques.
 
+
+### Comportement de simulation et aides à la conduite — exigences validées le 29/11/2026
+Toutes les exigences ci-dessous décrivent le comportement attendu. Elles restent décochées tant qu'elles ne sont pas implémentées et vérifiées ; les éléments dépendant du matériel doivent aussi être essayés sur New 3DS.
+
+- [ ] Supprimer toute assistance artificielle qui corrige directement la trajectoire ou le braquage pour empêcher le sous-virage : la direction doit transmettre la demande du conducteur, et les pneus doivent pouvoir saturer et faire naturellement sous-virer la voiture.
+- [ ] Gérer le sous-virage et le survirage uniquement par les forces et limites d'adhérence des pneus, sans correction automatique de lacet, de cap ou de trajectoire.
+- [ ] Laisser le contre-braquage entièrement au conducteur ; aucune contre-braquage automatique ni stabilisation cachée lorsque les aides sont désactivées.
+- [ ] Conserver une démultiplication/sensibilité de direction dépendante de la vitesse : moins de braquage pour une même commande à haute vitesse, sans confondre cette réduction de sensibilité avec une assistance qui augmente artificiellement le grip.
+- [ ] Faire décroître progressivement l'adhérence à l'approche et au-delà de la limite, avec une transition contrôlable entre grip et glisse plutôt qu'une perte brutale ou un grip artificiellement restauré.
+- [ ] Ajouter un menu dédié « Aides à la conduite » avec commandes indépendantes pour ABS, antipatinage (TCS) et contrôle de stabilité (ESC), chacun activable ou désactivable séparément.
+- [ ] ABS activé : moduler le freinage des roues concernées pour limiter leur blocage ; désactivé : ne pas appliquer cette intervention.
+- [ ] TCS activé : réduire/intervenir sur le couple transmis lorsque les roues motrices patinent ; désactivé : ne pas appliquer cette intervention.
+- [ ] Contrôle de stabilité activé : intervenir uniquement par réduction du couple moteur lorsqu'une perte de stabilité est détectée ; ne jamais freiner sélectivement les roues pour cette aide.
+- [ ] Contrôle de stabilité désactivé : aucune intervention de stabilité, la voiture conserve ses réactions physiques naturelles.
+- [ ] Approfondir les surfaces meubles (gravier, herbe, terre, sable) avec réponses distinctes : glissement, motricité variable, irrégularités et ornières qui influencent le contact et le comportement des roues.
+- [ ] Pousser la simulation des suspensions : comportement individuel des quatre roues, transferts de charge, compression/détente, débattement et réactions cohérentes aux irrégularités, dans les limites de calcul de la New 3DS.
+- [ ] Simuler les sauts et réceptions de façon cohérente : phase de vol sans forces de contact au sol, roues/suspensions libres, puis impacts et mauvaises réceptions pouvant déstabiliser la voiture ou endommager son comportement, sans correction artificielle.
+- [ ] Ajouter des tests déterministes couvrant sous-virage, survirage, saturation progressive des pneus, contre-braquage manuel, direction selon la vitesse, chaque aide activée/désactivée, surfaces meubles, débattement des suspensions et réceptions de sauts.
+- [ ] Vérifier sur New 3DS réelle que chaque aide est effectivement indépendante et que sa désactivation supprime bien son intervention, sans régression de la conduite ni des performances.
+
 ## Modèles 3D générés et personnalisables
 ### Modèles intégrés
 - [x] Générer en C des maillages simples pour voitures, roues, routes et objets de test.
