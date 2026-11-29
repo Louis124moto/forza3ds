@@ -2,7 +2,7 @@
 
 A native 3D driving game for **New Nintendo 3DS / New Nintendo 3DS XL**, written in C for ARM11 with **devkitARM, libctru and Citro3D**. It is a standalone homebrew application, not an emulator or a port of the original Forza engine.
 
-The current build is a playable free-driving prototype built around a procedurally generated 8 × 8 km island, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. It has been tried on real New 3DS hardware; the 30 FPS target is not a measured or guaranteed performance figure.
+The current build is a playable free-driving prototype built around a procedurally generated 8 × 8 km island, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. The user reports that the game runs at a stable **60 FPS with every graphics setting at maximum**, with no observed frame-rate drops, on their New 3DS hardware.
 
 ## Current features
 
@@ -128,7 +128,7 @@ A successful host test or cross-compilation does **not** prove correct behaviour
 - Positional audio, reverb and biome-specific ambient soundscapes are not implemented.
 - Texture quality is not a user-adjustable setting.
 - Stereoscopic 3D is not part of the current build.
-- Stable 30 FPS across the island has not yet been established by published real-hardware profiling.
+- The user reports stable 60 FPS at maximum graphics settings with no observed drops on their New 3DS. This is a user-reported real-hardware result; no independent benchmark log is currently published in the repository.
 
 ## Documentation
 
