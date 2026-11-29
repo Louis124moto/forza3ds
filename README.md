@@ -99,7 +99,7 @@ make PROFILE=1
 Copy the 3DSX to the SD card and launch it with the Homebrew Launcher. The DSP firmware dump is required for sound:
 
 ```
-sdmc:/3ds/forza3ds/dspfirm.cdc
+sdmc:/3ds/dspfirm.cdc
 ```
 
 ## Tests and CI
