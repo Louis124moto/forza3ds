@@ -58,6 +58,9 @@ static void check_scene(void)
 			ok &= !(d->flags & F3DS_DRAW_INDEXED) && end <= s_meshes.count;
 		} else if (d->buffer == F3DS_BUF_FAR) {
 			ok &= (d->flags & F3DS_DRAW_INDEXED) && end <= FAR_INDICES;
+		} else if (d->buffer == F3DS_BUF_FX) {
+			ok &= !(d->flags & F3DS_DRAW_INDEXED) && end <= s_scene.fxCount &&
+				s_scene.fxCount <= s_scene.fxCapacity;
 		} else {
 			const int slot = d->buffer - F3DS_BUF_SLOT;
 			ok &= slot >= 0 && slot < STREAM_SLOTS && s_stream.slot[slot].ready;
@@ -383,6 +386,39 @@ static void scenes(void)
 	CHECK(find(F3DS_MAT_GLOW) && find(F3DS_MAT_STARS) && contains(s_meshes.beam) &&
 		s_scene.windowGlow[0] > 0.5f);
 
+	/* Tracks and clouds are drawn from the room the renderer supplies. */
+	static F3DSEffects fx;
+	static F3DSVertex room[F3DS_FX_VERTICES];
+	effects_reset(&fx, 3);
+	fx.markCount = fx.nextMark = 1;
+	for (int k = 0; k < 4; ++k)
+		fx.mark[0].corner[k] = fvec3(v.pos.x + (k == 1 || k == 2), v.pos.y, v.pos.z + (k >= 2));
+	fx.mark[0].alpha[0] = fx.mark[0].alpha[1] = 0.5f;
+	fx.mark[0].surface = F3DS_SURFACE_DIRT;
+	fx.particle[0] = (F3DSParticle){ .pos = v.pos, .age = 0.2f, .life = 1.0f, .size = 0.5f,
+		.alpha = 0.5f, .colour = { 0.5f, 0.4f, 0.3f } };
+	v.effects = &fx;
+	scene_build(&s_scene, &s_meshes, &s_stream, &v);
+	check_scene();
+	CHECK(!find(F3DS_MAT_MARK) && !find(F3DS_MAT_PARTICLE)); /* no room given */
+	s_scene.fx = room;
+	s_scene.fxCapacity = F3DS_FX_VERTICES;
+	scene_build(&s_scene, &s_meshes, &s_stream, &v);
+	check_scene();
+	const F3DSDraw *mark = find(F3DS_MAT_MARK), *cloud = find(F3DS_MAT_PARTICLE);
+	CHECK(mark && cloud && s_scene.fxCount == 12);
+	if (mark && cloud) {
+		CHECK(mark < cloud && mark->range.count == 6 && cloud->range.start == 6);
+		/* Night darkens them. */
+		CHECK(cloud->tint[0] > 0.0f && cloud->tint[0] < 0.6f);
+		float sx, sy;
+		const F3DSVertex *q = &room[cloud->range.start];
+		CHECK(project(&cloud->mvp, q->x, q->y, q->z, &sx, &sy));
+		CHECK(fabsf(sx) < 1.0f && fabsf(sy) < 1.0f);
+	}
+	s_scene.fx = NULL;
+	s_scene.fxCapacity = s_scene.fxCount = 0;
+
 	s_app.camera.mode = F3DS_CAM_COCKPIT;
 	F3DSInputState still;
 	memset(&still, 0, sizeof(still));
@@ -403,6 +439,30 @@ static void scenes(void)
 		needles++;
 	}
 	CHECK(needles == 2);
+}
+
+/* What is drawn: the deck over each road, the terrain elsewhere. */
+static void drawn_ground(const F3DSWorld *w)
+{
+	int sunk = 0, checked = 0, far = 0;
+	for (int s = 0; s + 1 < w->sampleCount; s += 7) {
+		const F3DSRoadSample *p = &w->samples[s];
+		if (p->flags & F3DS_SAMPLE_LAST) continue;
+		const float lift = world_deck_lift(w, p->x, p->z);
+		sunk += !(lift >= 0.085f && lift <= 0.15f) ||
+			world_visual_height(w, p->x, p->z) < world_height(w, p->x, p->z) + 0.085f;
+		checked++;
+	}
+	CHECKF(checked > 100 && sunk == 0, "%d of %d road points", sunk, checked);
+	for (float x = -3000.0f; x < 3000.0f; x += 97.0f) {
+		F3DSRoadHit hit;
+		const float z = x * 0.37f;
+		if (world_road_nearest(w, x, z, 12.0f, &hit) || world_ramp_height(w, x, z) >= 0.0f) continue;
+		far++;
+		CHECK(world_deck_lift(w, x, z) == 0.0f &&
+			world_visual_height(w, x, z) == world_terrain_height(w, x, z));
+	}
+	CHECK(far > 20);
 }
 
 static void canvas(void)
@@ -445,6 +505,7 @@ void test_render(void)
 		stream_init(&s_stream, vertices, far, s_farIndices, s_farScratch);
 		streaming(&s_app.world);
 		scenes();
+		drawn_ground(&s_app.world);
 		canvas();
 	}
 	free(vertices);

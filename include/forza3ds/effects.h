@@ -1,0 +1,74 @@
+/* Forza3DS - what the tires leave behind: dust, smoke, thrown stones and
+ * grass, water spray and skid marks. Driven by the simulation state only,
+ * deterministic and hardware independent. */
+#ifndef F3DS_EFFECTS_H
+#define F3DS_EFFECTS_H
+
+#include "meshbuild.h"
+#include "physics.h"
+#include "rng.h"
+
+#define F3DS_FX_PARTICLES 128
+#define F3DS_FX_MARKS 256
+/* Vertices needed to draw everything at once. */
+#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS) * 6)
+#define F3DS_FX_PARTICLE_RANGE 90.0f
+#define F3DS_FX_MARK_RANGE 130.0f
+
+typedef enum {
+	F3DS_FX_DUST = 0,
+	F3DS_FX_SMOKE,
+	F3DS_FX_CHIP,   /* stones, clods and blades of grass */
+	F3DS_FX_SPRAY
+} F3DSParticleKind;
+
+typedef struct {
+	FVec3 pos, vel;
+	float age, life;      /* s; a particle with age >= life is free */
+	float size, grow;     /* half width, m and m/s */
+	float floor;          /* ground height where it was born */
+	float alpha;
+	F3DSColor colour;
+	uint8_t kind;
+} F3DSParticle;
+
+/* One stretch of the track of a tire: left and right edge at its start, then
+ * right and left edge at its end. */
+typedef struct {
+	FVec3 corner[4];
+	float alpha[2];       /* start, end */
+	uint8_t surface;
+} F3DSMark;
+
+typedef struct {
+	FVec3 centre, left, right;
+	float alpha;
+	uint8_t surface;
+	bool laid;
+} F3DSTrail;
+
+typedef struct {
+	F3DSParticle particle[F3DS_FX_PARTICLES];
+	F3DSMark mark[F3DS_FX_MARKS];
+	int nextParticle, nextMark, markCount;
+	F3DSTrail trail[F3DS_WHEELS];
+	float pending[F3DS_WHEELS][2];  /* fractions of a cloud and of a chip */
+	float air[F3DS_WHEELS];         /* wheelAir at the previous update */
+	F3DSRng rng;
+} F3DSEffects;
+
+/* Clears everything, as after a change of place. */
+void effects_reset(F3DSEffects *fx, uint32_t seed);
+/* Advances the particles by dt and emits what the tires of the car produce.
+ * "floor" supplies the height of the ground as it is drawn. */
+void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicleState *car,
+	const F3DSGround *floor, float dt);
+int effects_particle_count(const F3DSEffects *fx);
+
+/* Append the visible geometry, positioned relative to the eye. Texture
+ * coordinates address the soft disc of the sprite atlas. */
+F3DSRange effects_mesh_marks(const F3DSEffects *fx, F3DSBuilder *b, FVec3 eye);
+F3DSRange effects_mesh_particles(const F3DSEffects *fx, F3DSBuilder *b, FVec3 eye, FVec3 right,
+	FVec3 up);
+
+#endif

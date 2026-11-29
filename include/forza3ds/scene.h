@@ -43,11 +43,14 @@ typedef enum {
 	F3DS_MAT_WATER,       /* translucent lakes and rivers */
 	F3DS_MAT_GLOW,        /* lamp light, additive */
 	F3DS_MAT_FLOOR,       /* polished workshop floor */
+	F3DS_MAT_MARK,        /* tire tracks laid on the ground */
+	F3DS_MAT_PARTICLE,    /* dust, smoke, stones and spray */
 	F3DS_MAT_COUNT
 } F3DSMaterial;
 
-/* Vertex buffers. F3DS_BUF_SLOT + n is slot n of the stream. */
-enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_SLOT = 2 };
+/* Vertex buffers: the fixed meshes, the horizon, the vertices rebuilt every
+ * frame for the effects, and F3DS_BUF_SLOT + n for slot n of the stream. */
+enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_FX = 2, F3DS_BUF_SLOT = 3 };
 /* Indexed draws use the far indices or the terrain pattern of the level. */
 enum { F3DS_DRAW_INDEXED = 1, F3DS_DRAW_MIRRORED = 2 };
 
@@ -77,6 +80,9 @@ typedef struct {
 	F3DSMaterialLight light[F3DS_MAT_COUNT];
 	float fogColor[3], envTint[3], windowGlow[3];
 	float shadowOff[2];
+	/* Room for the effect geometry, supplied by the owner (may be NULL). */
+	F3DSVertex *fx;
+	uint32_t fxCapacity, fxCount;
 } F3DSScene;
 
 float scene_view_distance(int drawDistance);

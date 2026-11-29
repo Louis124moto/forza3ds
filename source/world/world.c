@@ -117,6 +117,24 @@ float world_height(const F3DSWorld *w, float x, float z)
 	return ramp >= 0.0f ? deck + ramp : deck;
 }
 
+float world_deck_lift(const F3DSWorld *w, float x, float z)
+{
+	if (w->rampCount && world_ramp_height(w, x, z) >= 0.0f)
+		return 0.13f;
+	F3DSRoadHit hit;
+	if (!world_road_nearest(w, x, z, 7.0f, &hit))
+		return 0.0f;
+	const float cover = clampf((hit.half + 0.6f - hit.distance) / 0.6f, 0.0f, 1.0f);
+	return cover * road_deck_lift(w->samples[hit.sample].type);
+}
+
+float world_visual_height(const F3DSWorld *w, float x, float z)
+{
+	const float terrain = world_terrain_height(w, x, z);
+	const float lift = world_deck_lift(w, x, z);
+	return lift > 0.0f ? fmaxf(terrain, world_height(w, x, z) + lift) : terrain;
+}
+
 float world_ramp_height(const F3DSWorld *w, float x, float z)
 {
 	for (int i = 0; i < w->rampCount; ++i) {

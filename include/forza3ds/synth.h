@@ -26,7 +26,7 @@ typedef struct {
 
 typedef struct {
 	float phase, subPhase, lopePhase, turboPhase, squealPhase;
-	float rpm, load, boost, wind, squeal, roll, thump, blowoff;
+	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float lpEngine, lpEngine2, lpWind, lpRoll, hpPrev, lpOut;
 	uint32_t rng;
 	bool primed;

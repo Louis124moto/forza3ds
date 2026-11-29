@@ -1,0 +1,340 @@
+#include "effects.h"
+#include <string.h>
+
+#define TRAIL_STEP 0.55f    /* m between two marks of a track */
+#define TRAIL_BREAK 6.0f    /* a longer jump starts a new track */
+#define TRAIL_LIFT 0.03f
+#define TRAIL_FADE 48       /* the oldest marks fade out */
+
+/* How each surface answers a tire. */
+typedef struct {
+	float dust, chips;      /* emission, 0 = none */
+	float markRoll;         /* opacity of the track of a rolling tire */
+	float markSlip;         /* added when sliding or spinning */
+	F3DSColor cloud, chip, mark;
+} Look;
+
+static const Look LOOK[F3DS_SURFACE_COUNT] = {
+	[F3DS_SURFACE_ASPHALT] = { 0.0f, 0.0f, 0.0f, 0.72f,
+		{ 0.82f, 0.82f, 0.84f }, { 0.30f, 0.30f, 0.30f }, { 0.02f, 0.02f, 0.025f } },
+	[F3DS_SURFACE_GRAVEL] = { 0.85f, 1.00f, 0.24f, 0.45f,
+		{ 0.84f, 0.79f, 0.69f }, { 0.36f, 0.33f, 0.29f }, { 0.20f, 0.17f, 0.13f } },
+	[F3DS_SURFACE_GRASS] = { 0.15f, 0.90f, 0.10f, 0.62f,
+		{ 0.48f, 0.45f, 0.30f }, { 0.22f, 0.40f, 0.10f }, { 0.17f, 0.12f, 0.05f } },
+	[F3DS_SURFACE_DIRT] = { 1.00f, 0.80f, 0.30f, 0.42f,
+		{ 0.80f, 0.66f, 0.47f }, { 0.28f, 0.18f, 0.09f }, { 0.17f, 0.10f, 0.05f } },
+	[F3DS_SURFACE_SAND] = { 1.20f, 0.55f, 0.28f, 0.38f,
+		{ 0.93f, 0.84f, 0.61f }, { 0.68f, 0.55f, 0.34f }, { 0.44f, 0.34f, 0.19f } },
+	[F3DS_SURFACE_WATER] = { 1.00f, 0.0f, 0.0f, 0.0f,
+		{ 0.82f, 0.89f, 0.94f }, { 0.60f, 0.70f, 0.75f }, { 0.0f, 0.0f, 0.0f } },
+};
+
+void effects_reset(F3DSEffects *fx, uint32_t seed)
+{
+	memset(fx, 0, sizeof(*fx));
+	fx->rng = rng_make(seed);
+}
+
+int effects_particle_count(const F3DSEffects *fx)
+{
+	int count = 0;
+	for (int i = 0; i < F3DS_FX_PARTICLES; ++i)
+		count += fx->particle[i].age < fx->particle[i].life ? 1 : 0;
+	return count;
+}
+
+static float floor_at(const F3DSGround *g, float x, float z)
+{
+	return g && g->height ? g->height(g->ctx, x, z) : 0.0f;
+}
+
+/* -------------------------------------------------------------- emission -- */
+
+/* What is known about one wheel while it throws material. */
+typedef struct {
+	FVec3 point, forward, side;   /* contact point and wheel directions */
+	FVec3 velocity;               /* of the car, horizontal */
+	float speed, spin;            /* ground speed, tread speed minus it */
+	float outward;                /* +1 left wheels, -1 right wheels */
+	float intensity;              /* 0..1 sliding or spinning */
+	float floor;
+	const Look *look;
+} Source;
+
+static void spawn(F3DSEffects *fx, const Source *src, F3DSParticleKind kind, float dt)
+{
+	F3DSParticle *p = &fx->particle[fx->nextParticle];
+	fx->nextParticle = (fx->nextParticle + 1) % F3DS_FX_PARTICLES;
+	F3DSRng *r = &fx->rng;
+	memset(p, 0, sizeof(*p));
+	p->kind = (uint8_t)kind;
+	p->floor = src->floor;
+	/* Spread along the distance covered since the previous update. */
+	p->pos = fvec3_sub(src->point, fvec3_scale(src->velocity, rng_float(r) * dt));
+	p->pos = fvec3_add(p->pos, fvec3_scale(src->side, rng_range(r, -0.15f, 0.15f)));
+	p->colour = kind == F3DS_FX_CHIP ? src->look->chip : src->look->cloud;
+	switch (kind) {
+	case F3DS_FX_DUST:
+		p->size = rng_range(r, 0.28f, 0.50f);
+		p->grow = rng_range(r, 1.0f, 1.7f);
+		p->life = rng_range(r, 0.7f, 1.3f);
+		p->alpha = 0.45f + 0.25f * src->intensity;
+		p->vel = fvec3_scale(src->velocity, 0.22f);
+		p->vel.y = rng_range(r, 0.3f, 1.1f);
+		break;
+	case F3DS_FX_SMOKE:
+		p->size = rng_range(r, 0.20f, 0.34f);
+		p->grow = rng_range(r, 1.0f, 1.6f);
+		p->life = rng_range(r, 0.8f, 1.4f);
+		p->alpha = 0.18f + 0.34f * src->intensity;
+		p->vel = fvec3_scale(src->velocity, 0.15f);
+		p->vel.y = rng_range(r, 0.5f, 1.2f);
+		break;
+	case F3DS_FX_SPRAY:
+		p->size = rng_range(r, 0.12f, 0.28f);
+		p->grow = rng_range(r, 0.6f, 1.1f);
+		p->life = rng_range(r, 0.45f, 0.85f);
+		p->alpha = 0.65f;
+		p->vel = fvec3_add(fvec3_scale(src->velocity, 0.35f),
+			fvec3_scale(src->side, src->outward * rng_range(r, 1.0f, 3.5f)));
+		p->vel.y = rng_range(r, 1.5f, 3.8f);
+		break;
+	case F3DS_FX_CHIP:
+	default: {
+		p->size = rng_range(r, 0.025f, 0.060f);
+		p->life = rng_range(r, 0.6f, 1.1f);
+		p->alpha = 1.0f;
+		const float shade = rng_range(r, 0.75f, 1.25f);
+		p->colour.r *= shade;
+		p->colour.g *= shade;
+		p->colour.b *= shade;
+		/* Thrown against the way the tread moves over the ground. */
+		const float throwSpeed = -copysignf(fminf(fabsf(src->spin), 14.0f), src->spin) * 0.45f;
+		p->vel = fvec3_add(fvec3_scale(src->velocity, 0.45f), fvec3_scale(src->forward, throwSpeed));
+		p->vel = fvec3_add(p->vel, fvec3_scale(src->side, rng_range(r, -1.4f, 1.4f)));
+		p->vel.y = rng_range(r, 1.2f, 3.8f);
+		break;
+	}
+	}
+	p->pos.y = p->floor + p->size * 0.8f;
+}
+
+static void emit(F3DSEffects *fx, const Source *src, F3DSParticleKind kind, float *pending,
+	float rate, float dt)
+{
+	*pending = fminf(*pending + rate * dt, 4.0f);
+	while (*pending >= 1.0f) {
+		spawn(fx, src, kind, dt);
+		*pending -= 1.0f;
+	}
+}
+
+/* ----------------------------------------------------------------- tracks -- */
+
+static void lay(F3DSEffects *fx, int wheel, const Source *src, uint8_t surface, float alpha,
+	const F3DSGround *ground)
+{
+	F3DSTrail *t = &fx->trail[wheel];
+	if (alpha < 0.04f) {
+		t->laid = false;
+		return;
+	}
+	const float dx = src->point.x - t->centre.x, dz = src->point.z - t->centre.z;
+	const float distance = sqrtf(dx * dx + dz * dz);
+	const bool restart = !t->laid || t->surface != surface || distance > TRAIL_BREAK;
+	if (!restart && distance < TRAIL_STEP)
+		return;
+	FVec3 along;
+	if (!restart)
+		along = fvec3(dx / distance, 0.0f, dz / distance);
+	else if (src->speed > 1.0f)
+		along = fvec3_scale(src->velocity, 1.0f / src->speed);
+	else
+		along = fvec3_normalize(fvec3(src->forward.x, 0.0f, src->forward.z));
+	FVec3 across = fvec3(along.z, 0.0f, -along.x);
+	/* Reversing must not twist the strip. */
+	if (!restart && across.x * (t->left.x - t->right.x) + across.z * (t->left.z - t->right.z) < 0.0f)
+		across = fvec3_scale(across, -1.0f);
+	const float half = 0.12f + 0.05f * src->intensity;
+	FVec3 left = fvec3_add(src->point, fvec3_scale(across, half));
+	FVec3 right = fvec3_sub(src->point, fvec3_scale(across, half));
+	left.y = floor_at(ground, left.x, left.z) + TRAIL_LIFT;
+	right.y = floor_at(ground, right.x, right.z) + TRAIL_LIFT;
+	if (!restart) {
+		F3DSMark *m = &fx->mark[fx->nextMark];
+		fx->nextMark = (fx->nextMark + 1) % F3DS_FX_MARKS;
+		if (fx->markCount < F3DS_FX_MARKS)
+			fx->markCount++;
+		m->corner[0] = t->left;
+		m->corner[1] = t->right;
+		m->corner[2] = right;
+		m->corner[3] = left;
+		m->alpha[0] = t->alpha;
+		m->alpha[1] = alpha;
+		m->surface = surface;
+	}
+	t->centre = src->point;
+	t->left = left;
+	t->right = right;
+	t->alpha = alpha;
+	t->surface = surface;
+	t->laid = true;
+}
+
+/* ----------------------------------------------------------------- update -- */
+
+static void advance(F3DSParticle *p, float dt)
+{
+	if (p->age >= p->life)
+		return;
+	p->age += dt;
+	static const float drag[] = { 2.2f, 1.6f, 0.3f, 0.8f }; /* by kind */
+	const float keep = clampf(1.0f - drag[p->kind & 3] * dt, 0.0f, 1.0f);
+	p->vel.x *= keep;
+	p->vel.z *= keep;
+	if (p->kind == F3DS_FX_CHIP || p->kind == F3DS_FX_SPRAY) {
+		p->vel.y -= (p->kind == F3DS_FX_CHIP ? 1.0f : 0.8f) * F3DS_GRAVITY * dt;
+	} else {
+		p->vel.y = p->vel.y * keep + (p->kind == F3DS_FX_SMOKE ? 0.9f : 0.15f) * dt;
+	}
+	p->pos = fvec3_add(p->pos, fvec3_scale(p->vel, dt));
+	p->size += p->grow * dt;
+	if ((p->kind == F3DS_FX_CHIP || p->kind == F3DS_FX_SPRAY) && p->vel.y < 0.0f && p->pos.y < p->floor)
+		p->age = p->life; /* fallen back */
+	else if (p->pos.y < p->floor + p->size * 0.6f)
+		p->pos.y = p->floor + p->size * 0.6f; /* mostly above the ground */
+}
+
+void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicleState *car,
+	const F3DSGround *ground, float dt)
+{
+	if (dt <= 0.0f)
+		return;
+	dt = fminf(dt, 0.1f);
+	for (int i = 0; i < F3DS_FX_PARTICLES; ++i)
+		advance(&fx->particle[i], dt);
+
+	const F3DSBasis b = quat_basis(car->orient);
+	const FVec3 velocity = fvec3(car->vx, 0.0f, car->vz);
+	const float speed = sqrtf(car->vx * car->vx + car->vz * car->vz);
+	for (int i = 0; i < F3DS_WHEELS; ++i) {
+		const float before = fx->air[i];
+		fx->air[i] = car->wheelAir[i];
+		if (!car->wheelContact[i]) {
+			fx->trail[i].laid = false;
+			continue;
+		}
+		const uint8_t surface = car->wheelSurface[i] < F3DS_SURFACE_COUNT ? car->wheelSurface[i] : 0;
+		const bool front = i < 2;
+		const float steer = front ? car->steerAngle + vehicle_toe(car, i) : vehicle_toe(car, i);
+		Source src = { .look = &LOOK[surface], .velocity = velocity, .speed = speed };
+		src.forward = fvec3_add(fvec3_scale(b.z, cosf(steer)), fvec3_scale(b.x, sinf(steer)));
+		src.side = fvec3_sub(fvec3_scale(b.x, cosf(steer)), fvec3_scale(b.z, sinf(steer)));
+		src.outward = (i & 1) ? -1.0f : 1.0f;
+		src.floor = floor_at(ground, car->contact[i].x, car->contact[i].z);
+		src.point = fvec3(car->contact[i].x, src.floor, car->contact[i].z);
+		src.spin = car->wheelOmega[i] * def->wheelRadius - fvec3_dot(velocity, src.forward);
+		const float spinning = clampf((fabsf(src.spin) - 1.5f) / 8.0f, 0.0f, 1.0f);
+		src.intensity = fmaxf(spinning, clampf(car->slipAmount[i], 0.0f, 1.0f));
+		const bool moving = speed > 0.8f || fabsf(src.spin) > 2.0f;
+		const float axle = front ? 0.45f : 1.0f; /* the rear wheels show most */
+		const float fast = clampf((speed - 4.0f) / 20.0f, 0.0f, 1.0f);
+		const Look *look = src.look;
+
+		if (surface == F3DS_SURFACE_ASPHALT) {
+			const float smoke = clampf((src.intensity - 0.35f) / 0.5f, 0.0f, 1.0f);
+			if (moving && (fabsf(src.spin) > 3.0f || speed > 5.0f))
+				emit(fx, &src, F3DS_FX_SMOKE, &fx->pending[i][0], 24.0f * smoke * axle, dt);
+		} else if (surface == F3DS_SURFACE_WATER) {
+			const float rate = 26.0f * clampf((speed - 1.5f) / 10.0f, 0.0f, 1.0f) + 16.0f * spinning;
+			emit(fx, &src, F3DS_FX_SPRAY, &fx->pending[i][0], rate * axle, dt);
+		} else {
+			const float cloud = look->dust * (11.0f * fast + (moving ? 22.0f * src.intensity : 0.0f));
+			emit(fx, &src, F3DS_FX_DUST, &fx->pending[i][0], cloud * axle, dt);
+			const float thrown = moving && src.intensity > 0.12f ? 22.0f * src.intensity : 0.0f;
+			emit(fx, &src, F3DS_FX_CHIP, &fx->pending[i][1], look->chips * (thrown + 3.0f * fast) * axle,
+				dt);
+		}
+
+		/* A wheel coming down throws up whatever it lands on. */
+		if (before > 0.25f && car->wheelAir[i] <= 0.0f) {
+			const F3DSParticleKind kind = surface == F3DS_SURFACE_ASPHALT ? F3DS_FX_SMOKE :
+				surface == F3DS_SURFACE_WATER ? F3DS_FX_SPRAY : F3DS_FX_DUST;
+			const int burst = surface == F3DS_SURFACE_ASPHALT ? (speed > 8.0f ? 2 : 0) : 5;
+			src.intensity = clampf(before, 0.0f, 1.0f);
+			for (int k = 0; k < burst; ++k)
+				spawn(fx, &src, kind, dt);
+		}
+
+		float opacity = 0.0f;
+		if (surface == F3DS_SURFACE_ASPHALT) {
+			if (speed > 1.5f || fabsf(src.spin) > 4.0f)
+				opacity = look->markSlip * clampf((src.intensity - 0.3f) / 0.5f, 0.0f, 1.0f);
+		} else if (moving && surface != F3DS_SURFACE_WATER) {
+			const float worn = surface == F3DS_SURFACE_GRASS ?
+				fmaxf(src.intensity, car->dig[i]) : src.intensity;
+			opacity = look->markRoll + look->markSlip * worn;
+		}
+		lay(fx, i, &src, surface, clampf(opacity, 0.0f, 0.85f), ground);
+	}
+}
+
+/* --------------------------------------------------------------- geometry -- */
+
+F3DSRange effects_mesh_marks(const F3DSEffects *fx, F3DSBuilder *b, FVec3 eye)
+{
+	const uint32_t start = b->count;
+	static const int order[6] = { 0, 1, 2, 0, 2, 3 };
+	static const float across[4] = { 0.96f, 0.04f, 0.04f, 0.96f };
+	const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
+	/* Oldest first, so that newer tracks cover older ones. */
+	for (int age = fx->markCount - 1; age >= 0; --age) {
+		const F3DSMark *m = &fx->mark[(fx->nextMark - 1 - age + 2 * F3DS_FX_MARKS) % F3DS_FX_MARKS];
+		const float dx = m->corner[0].x - eye.x, dz = m->corner[0].z - eye.z;
+		if (dx * dx + dz * dz > F3DS_FX_MARK_RANGE * F3DS_FX_MARK_RANGE || b->count + 6 > b->capacity)
+			continue;
+		const float fade = clampf((float)(F3DS_FX_MARKS - age) / TRAIL_FADE, 0.0f, 1.0f);
+		for (int k = 0; k < 6; ++k) {
+			const int c = order[k];
+			b->factor = m->alpha[c >= 2] * fade;
+			mb_vertex(b, fvec3_sub(m->corner[c], eye), up, 0.25f, across[c],
+				LOOK[m->surface].mark);
+		}
+	}
+	b->factor = 1.0f;
+	return mb_since(b, start);
+}
+
+F3DSRange effects_mesh_particles(const F3DSEffects *fx, F3DSBuilder *b, FVec3 eye, FVec3 right,
+	FVec3 up)
+{
+	const uint32_t start = b->count;
+	for (int i = 0; i < F3DS_FX_PARTICLES; ++i) {
+		const F3DSParticle *p = &fx->particle[i];
+		if (p->age >= p->life || b->count + 6 > b->capacity)
+			continue;
+		const FVec3 c = fvec3_sub(p->pos, eye);
+		const float distance = fvec3_len(c);
+		if (distance > F3DS_FX_PARTICLE_RANGE)
+			continue;
+		const float t = p->age / p->life;
+		const bool chip = p->kind == F3DS_FX_CHIP;
+		float alpha = p->alpha * (chip ? 1.0f - t * t * t * t : 1.0f - t) *
+			clampf(0.3f + p->age / 0.08f, 0.0f, 1.0f);
+		/* A cloud against the lens would hide the road. */
+		alpha *= clampf((distance - 1.2f) / 3.0f, 0.0f, 1.0f);
+		if (alpha < 0.02f)
+			continue;
+		b->factor = alpha;
+		const FVec3 r = fvec3_scale(right, p->size), u = fvec3_scale(up, p->size);
+		const FVec3 p0 = fvec3_sub(fvec3_sub(c, r), u), p1 = fvec3_sub(fvec3_add(c, r), u);
+		const FVec3 p2 = fvec3_add(fvec3_add(c, r), u), p3 = fvec3_add(fvec3_sub(c, r), u);
+		const FVec3 facing = fvec3_scale(c, -1.0f);
+		if (chip) /* solid: the middle of the disc everywhere */
+			mb_quad_uv(b, p0, p1, p2, p3, 0.25f, 0.5f, 0.25f, 0.5f, facing, p->colour);
+		else
+			mb_quad_uv(b, p0, p1, p2, p3, 0.0f, 0.0f, 0.5f, 1.0f, facing, p->colour);
+	}
+	b->factor = 1.0f;
+	return mb_since(b, start);
+}

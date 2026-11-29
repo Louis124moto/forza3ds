@@ -5,6 +5,7 @@
 
 #include "camera.h"
 #include "core.h"
+#include "effects.h"
 #include "garage.h"
 #include "mapimage.h"
 #include "settings.h"
@@ -73,6 +74,7 @@ typedef struct {
 	float prevYaw;
 	FQuat prevOrient;
 	F3DSCamera camera;
+	F3DSEffects effects;       /* dust, smoke and tire tracks */
 	F3DSLoopState loop;
 	F3DSInputState input;
 	int pendingGearUp, pendingGearDown;
@@ -101,6 +103,7 @@ typedef struct {
 	bool braking;
 	const F3DSWorld *world;    /* NULL until an island is loaded */
 	uint32_t worldRevision;
+	const F3DSEffects *effects;
 } F3DSView;
 
 /* dataDir is the folder holding settings.bin and saves/. The island is not

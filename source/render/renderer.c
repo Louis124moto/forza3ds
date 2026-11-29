@@ -323,6 +323,8 @@ static void texture_environment(int material)
 	case F3DS_MAT_SHADOW:
 	case F3DS_MAT_BLOB:
 	case F3DS_MAT_GLOW:
+	case F3DS_MAT_MARK:
+	case F3DS_MAT_PARTICLE:
 		combine(env, C3D_RGB, GPU_REPLACE, GPU_PRIMARY_COLOR, 0, 0);
 		combine(env, C3D_Alpha, GPU_MODULATE, GPU_PRIMARY_COLOR, GPU_TEXTURE0, 0);
 		break;
@@ -353,7 +355,9 @@ static C3D_Tex *main_texture(int material)
 	case F3DS_MAT_SPRITE:
 	case F3DS_MAT_SHADOW:
 	case F3DS_MAT_BLOB:
-	case F3DS_MAT_GLOW: return &s_textures[F3DS_TEX_SPRITE];
+	case F3DS_MAT_GLOW:
+	case F3DS_MAT_MARK:
+	case F3DS_MAT_PARTICLE: return &s_textures[F3DS_TEX_SPRITE];
 	case F3DS_MAT_CLOUDS: return &s_textures[F3DS_TEX_CLOUD];
 	default: return &s_textures[F3DS_TEX_WHITE];
 	}
@@ -386,7 +390,7 @@ static void apply_material(int material)
 		material == F3DS_MAT_GLOW;
 	const bool blended = material == F3DS_MAT_CLOUDS || material == F3DS_MAT_SHADOW ||
 		material == F3DS_MAT_CAR_SHADOW || material == F3DS_MAT_BLOB || material == F3DS_MAT_WATER ||
-		material == F3DS_MAT_FLOOR;
+		material == F3DS_MAT_FLOOR || material == F3DS_MAT_MARK || material == F3DS_MAT_PARTICLE;
 	if (additive)
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
 	else if (blended)
@@ -396,7 +400,7 @@ static void apply_material(int material)
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
 	const bool writeDepth = !additive && material != F3DS_MAT_SKY && material != F3DS_MAT_CLOUDS &&
 		material != F3DS_MAT_SHADOW && material != F3DS_MAT_CAR_SHADOW && material != F3DS_MAT_BLOB &&
-		material != F3DS_MAT_WATER;
+		material != F3DS_MAT_WATER && material != F3DS_MAT_MARK && material != F3DS_MAT_PARTICLE;
 	C3D_DepthTest(true, GPU_GEQUAL, writeDepth ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
 
 	if (material == F3DS_MAT_FOLIAGE)
@@ -424,6 +428,8 @@ static GPU_CULLMODE cull_mode(int material, int flags)
 	case F3DS_MAT_BLOB:
 	case F3DS_MAT_WATER:
 	case F3DS_MAT_GLOW:
+	case F3DS_MAT_MARK:
+	case F3DS_MAT_PARTICLE:
 		return GPU_CULL_NONE;
 	default:
 		return flags & F3DS_DRAW_MIRRORED ? GPU_CULL_FRONT_CCW : GPU_CULL_BACK_CCW;
@@ -437,6 +443,8 @@ static void bind_buffer(int buffer)
 	const F3DSVertex *data = s_static;
 	if (buffer == F3DS_BUF_FAR)
 		data = s_stream->farData[s_stream->farFront];
+	else if (buffer == F3DS_BUF_FX)
+		data = s_scene.fx;
 	else if (buffer >= F3DS_BUF_SLOT)
 		data = s_stream->slot[buffer - F3DS_BUF_SLOT].data;
 	C3D_BufInfo *buf = C3D_GetBufInfo();
@@ -498,6 +506,9 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		return;
 	update_stream(view);
 	scene_build(&s_scene, &s_meshes, view->garageScene || !view->world ? NULL : s_stream, view);
+	if (s_scene.fxCount)
+		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)s_scene.fx,
+			s_scene.fxCount * sizeof(F3DSVertex));
 	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, s_scene.clearColor, 0);
 	C3D_FrameDrawOn(s_target);
 	submit();
@@ -530,8 +541,10 @@ static bool buffers_init(void)
 	s_farIndices = linearAlloc(FAR_INDICES * sizeof(uint16_t));
 	s_farScratch = malloc(FAR_INDICES * sizeof(uint16_t));
 	s_stream = malloc(sizeof(*s_stream));
+	s_scene.fx = linearAlloc(F3DS_FX_VERTICES * sizeof(F3DSVertex));
+	s_scene.fxCapacity = F3DS_FX_VERTICES;
 	if (!s_static || !s_streamVertices || !s_farVertices || !s_terrain[0] || !s_terrain[1] ||
-	    !s_farIndices || !s_farScratch || !s_stream)
+	    !s_farIndices || !s_farScratch || !s_stream || !s_scene.fx)
 		return false;
 	F3DSRange quads[SECTOR_QUADS];
 	sector_terrain_indices(SECTOR_LOD0, s_terrain[0], quads);
@@ -585,12 +598,15 @@ void renderer_exit(void)
 	for (int i = 0; i < s_textureCount; ++i)
 		C3D_TexDelete(&s_textures[i]);
 	s_textureCount = 0;
-	void *linear[] = { s_static, s_streamVertices, s_farVertices, s_terrain[0], s_terrain[1], s_farIndices };
+	void *linear[] = { s_static, s_streamVertices, s_farVertices, s_terrain[0], s_terrain[1], s_farIndices,
+		s_scene.fx };
 	for (unsigned i = 0; i < sizeof(linear) / sizeof(linear[0]); ++i)
 		if (linear[i])
 			linearFree(linear[i]);
 	s_static = s_streamVertices = s_farVertices = NULL;
 	s_terrain[0] = s_terrain[1] = s_farIndices = NULL;
+	s_scene.fx = NULL;
+	s_scene.fxCapacity = 0;
 	free(s_farScratch);
 	free(s_stream);
 	s_farScratch = NULL;

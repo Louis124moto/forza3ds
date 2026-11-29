@@ -138,7 +138,8 @@ static void lighting(Ctx *c)
 		}
 	}
 	static const F3DSMaterial own[] = { F3DS_MAT_EMISSIVE, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS,
-		F3DS_MAT_SHADOW, F3DS_MAT_CAR_SHADOW, F3DS_MAT_BLOB, F3DS_MAT_GLOW };
+		F3DS_MAT_SHADOW, F3DS_MAT_CAR_SHADOW, F3DS_MAT_BLOB, F3DS_MAT_GLOW, F3DS_MAT_MARK,
+		F3DS_MAT_PARTICLE };
 	for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); ++i)
 		set_light(&s->light[own[i]], black, white, 0.0f, 1.0f);
 	set_light(&s->light[F3DS_MAT_SKY], sky, d->horizon, 0.0f, 1.0f);
@@ -557,6 +558,29 @@ static void add_parked(Ctx *c, const Shown *shown, int count)
 	}
 }
 
+/* Tire tracks or particles, rebuilt in the vertex room of the scene. */
+static void add_effects(Ctx *c, F3DSMaterial material)
+{
+	F3DSScene *s = c->s;
+	const F3DSEffects *fx = c->v->effects;
+	if (!fx || !s->fx || s->fxCount >= s->fxCapacity)
+		return;
+	F3DSBuilder b;
+	mb_init(&b, s->fx, s->fxCapacity);
+	b.count = s->fxCount;
+	const F3DSRange r = material == F3DS_MAT_MARK ? effects_mesh_marks(fx, &b, c->v->eye) :
+		effects_mesh_particles(fx, &b, c->v->eye, c->right, c->up);
+	s->fxCount = b.count;
+	/* Both take the colour of the light of the hour. */
+	float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	for (int i = 0; i < 3; ++i)
+		tint[i] = clampf(c->day.ambient[i] + 0.6f * c->day.sunColor[i], 0.0f, 1.0f);
+	/* Positions are already relative to the camera. */
+	C3D_Mtx model;
+	place(&model, c, c->v->eye.x, c->v->eye.y, c->v->eye.z);
+	add(c, material, F3DS_BUF_FX, r, &model, tint, 0);
+}
+
 static void add_island(Ctx *c)
 {
 	static uint8_t covered[WORLD_SECTORS * WORLD_SECTORS];
@@ -590,6 +614,7 @@ static void add_island(Ctx *c)
 		const float tint[4] = { 0.02f, 0.03f, 0.08f, c->day.shadow };
 		add_part(c, shown, count, SPART_SHADOW, F3DS_MAT_SHADOW, tint);
 	}
+	add_effects(c, F3DS_MAT_MARK);
 	add_car_shadows(c);
 	add_part(c, shown, count, SPART_WATER, F3DS_MAT_WATER, WHITE);
 	if (c->day.night > 0.05f) {
@@ -602,6 +627,7 @@ static void add_island(Ctx *c)
 			basis_from_up(c->v->yaw, c->v->groundNormal));
 		add_static(c, F3DS_MAT_GLOW, c->m->beam, &model, beam, 0);
 	}
+	add_effects(c, F3DS_MAT_PARTICLE);
 }
 
 static void add_workshop(Ctx *c)
@@ -620,6 +646,7 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	Ctx c = { .s = s, .m = m, .stream = stream, .v = v };
 	s->count = s->dropped = 0;
 	s->vertices = 0;
+	s->fxCount = 0;
 	daylight_compute(v->hour, &c.day);
 	c.light = v->garageScene ? fvec3_normalize(fvec3(0.35f, 0.82f, 0.45f)) : c.day.light;
 

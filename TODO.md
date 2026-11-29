@@ -14,7 +14,7 @@
 - [x] Obstacles sur la route, virage trop serré du tracé, arbres traversables, téléportation sur les rampes : corrigés (tracé relissé).
 - [x] Changements de rapport perdus, absence de rupteur, marche arrière inutilisable, freinage irréaliste (~12 g), amortisseurs sans effet : corrigés.
 - [x] Limiteur FPS, interpolation, annulation de la réattribution des touches, sauvegardes non atomiques, coupures audio, pause clapet, sortie immédiate par SELECT : corrigés dans le code (à confirmer sur console).
-- [x] Direction progressive limitée selon l'adhérence, contre-braquage et amortissement du lacet ajoutés ; la formule cinématique du 25/11 est remplacée par un modèle de bicyclette dynamique à forces de pneus.
+- [x] Direction progressive limitée selon l'adhérence, contre-braquage et amortissement du lacet ajoutés ; la formule cinématique du 25/11 est remplacée par un modèle de bicyclette dynamique à forces de pneus. (Le 29/11, la limite d'adhérence, le contre-braquage automatique et l'amortissement du lacet ont été retirés à la demande du porteur du projet.)
 - [ ] Essais sur New 3DS : suivre la liste « Console checklist » du README et rapporter perf.csv.
 
 ## Graphismes de la démo (repris de main) — 27/11/2026
@@ -25,8 +25,8 @@ La série de commits de `main` (jour/nuit puis retours arrière, textures) a ét
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.
 - Boîte de vitesses : 10 rapports au maximum (le texte demande de ne pas plafonner les réglages).
 - Garage Libre : sauvegarde manuelle depuis l'atelier.
-- « Qualité des textures » : le jeu n'a pas encore de textures.
-- Surfaces sonores : asphalte, gravier et herbe ; la « terre » n'est pas une surface distincte.
+- « Qualité des textures » : les textures sont générées par le code, en une seule qualité ; aucun réglage n'est proposé.
+- Réparations : une voiture retournée plus de 2 s est remise sur ses roues (dégâts conservés) ; « Replacer sur la route », le voyage rapide et la sortie d'eau réparent le train. À confirmer.
 - Mesures : journal sur carte SD avec `make PROFILE=1`, aucun panneau de statistiques en jeu.
 
 ## Objectif
@@ -105,20 +105,20 @@ Jeu de conduite 3D natif pour New Nintendo 3DS, écrit en C avec devkitARM, libc
 ### Comportement de simulation et aides à la conduite — exigences validées le 29/11/2026
 Toutes les exigences ci-dessous décrivent le comportement attendu. Elles restent décochées tant qu'elles ne sont pas implémentées et vérifiées ; les éléments dépendant du matériel doivent aussi être essayés sur New 3DS.
 
-- [ ] Supprimer toute assistance artificielle qui corrige directement la trajectoire ou le braquage pour empêcher le sous-virage : la direction doit transmettre la demande du conducteur, et les pneus doivent pouvoir saturer et faire naturellement sous-virer la voiture.
-- [ ] Gérer le sous-virage et le survirage uniquement par les forces et limites d'adhérence des pneus, sans correction automatique de lacet, de cap ou de trajectoire.
-- [ ] Laisser le contre-braquage entièrement au conducteur ; aucune contre-braquage automatique ni stabilisation cachée lorsque les aides sont désactivées.
-- [ ] Conserver une démultiplication/sensibilité de direction dépendante de la vitesse : moins de braquage pour une même commande à haute vitesse, sans confondre cette réduction de sensibilité avec une assistance qui augmente artificiellement le grip.
-- [ ] Faire décroître progressivement l'adhérence à l'approche et au-delà de la limite, avec une transition contrôlable entre grip et glisse plutôt qu'une perte brutale ou un grip artificiellement restauré.
-- [ ] Ajouter un menu dédié « Aides à la conduite » avec commandes indépendantes pour ABS, antipatinage (TCS) et contrôle de stabilité (ESC), chacun activable ou désactivable séparément.
-- [ ] ABS activé : moduler le freinage des roues concernées pour limiter leur blocage ; désactivé : ne pas appliquer cette intervention.
-- [ ] TCS activé : réduire/intervenir sur le couple transmis lorsque les roues motrices patinent ; désactivé : ne pas appliquer cette intervention.
-- [ ] Contrôle de stabilité activé : intervenir uniquement par réduction du couple moteur lorsqu'une perte de stabilité est détectée ; ne jamais freiner sélectivement les roues pour cette aide.
-- [ ] Contrôle de stabilité désactivé : aucune intervention de stabilité, la voiture conserve ses réactions physiques naturelles.
-- [ ] Approfondir les surfaces meubles (gravier, herbe, terre, sable) avec réponses distinctes : glissement, motricité variable, irrégularités et ornières qui influencent le contact et le comportement des roues.
-- [ ] Pousser la simulation des suspensions : comportement individuel des quatre roues, transferts de charge, compression/détente, débattement et réactions cohérentes aux irrégularités, dans les limites de calcul de la New 3DS.
-- [ ] Simuler les sauts et réceptions de façon cohérente : phase de vol sans forces de contact au sol, roues/suspensions libres, puis impacts et mauvaises réceptions pouvant déstabiliser la voiture ou endommager son comportement, sans correction artificielle.
-- [ ] Ajouter des tests déterministes couvrant sous-virage, survirage, saturation progressive des pneus, contre-braquage manuel, direction selon la vitesse, chaque aide activée/désactivée, surfaces meubles, débattement des suspensions et réceptions de sauts.
+- [x] Supprimer toute assistance artificielle qui corrige directement la trajectoire ou le braquage pour empêcher le sous-virage : la direction doit transmettre la demande du conducteur, et les pneus doivent pouvoir saturer et faire naturellement sous-virer la voiture.
+- [x] Gérer le sous-virage et le survirage uniquement par les forces et limites d'adhérence des pneus, sans correction automatique de lacet, de cap ou de trajectoire.
+- [x] Laisser le contre-braquage entièrement au conducteur ; aucune contre-braquage automatique ni stabilisation cachée lorsque les aides sont désactivées.
+- [x] Conserver une démultiplication/sensibilité de direction dépendante de la vitesse : moins de braquage pour une même commande à haute vitesse, sans confondre cette réduction de sensibilité avec une assistance qui augmente artificiellement le grip.
+- [x] Faire décroître progressivement l'adhérence à l'approche et au-delà de la limite, avec une transition contrôlable entre grip et glisse plutôt qu'une perte brutale ou un grip artificiellement restauré.
+- [x] Ajouter un menu dédié « Aides à la conduite » avec commandes indépendantes pour ABS, antipatinage (TCS) et contrôle de stabilité (ESC), chacun activable ou désactivable séparément.
+- [x] ABS activé : moduler le freinage des roues concernées pour limiter leur blocage ; désactivé : ne pas appliquer cette intervention.
+- [x] TCS activé : réduire/intervenir sur le couple transmis lorsque les roues motrices patinent ; désactivé : ne pas appliquer cette intervention.
+- [x] Contrôle de stabilité activé : intervenir uniquement par réduction du couple moteur lorsqu'une perte de stabilité est détectée ; ne jamais freiner sélectivement les roues pour cette aide.
+- [x] Contrôle de stabilité désactivé : aucune intervention de stabilité, la voiture conserve ses réactions physiques naturelles.
+- [x] Approfondir les surfaces meubles (gravier, herbe, terre, sable) avec réponses distinctes : glissement, motricité variable, irrégularités et ornières qui influencent le contact et le comportement des roues.
+- [x] Pousser la simulation des suspensions : comportement individuel des quatre roues, transferts de charge, compression/détente, débattement et réactions cohérentes aux irrégularités, dans les limites de calcul de la New 3DS.
+- [x] Simuler les sauts et réceptions de façon cohérente : phase de vol sans forces de contact au sol, roues/suspensions libres, puis impacts et mauvaises réceptions pouvant déstabiliser la voiture ou endommager son comportement, sans correction artificielle.
+- [x] Ajouter des tests déterministes couvrant sous-virage, survirage, saturation progressive des pneus, contre-braquage manuel, direction selon la vitesse, chaque aide activée/désactivée, surfaces meubles, débattement des suspensions et réceptions de sauts.
 - [ ] Vérifier sur New 3DS réelle que chaque aide est effectivement indépendante et que sa désactivation supprime bien son intervention, sans régression de la conduite ni des performances.
 
 ## Modèles 3D générés et personnalisables
@@ -158,36 +158,36 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 
 ## Monde procédural
 ### Génération déterministe
-- [ ] Générateur piloté par une graine personnalisable.
-- [ ] Sous-graines distinctes pour relief, biomes, routes, villes, bâtiments et détails.
-- [ ] Même graine = même relief, routes et villes.
-- [ ] Autoriser des variations de détails sans modifier la structure principale.
+- [x] Générateur piloté par une graine personnalisable.
+- [x] Sous-graines distinctes pour relief, biomes, routes, villes, bâtiments et détails.
+- [x] Même graine = même relief, routes et villes.
+- [x] Autoriser des variations de détails sans modifier la structure principale.
 - [ ] Versionner l'algorithme pour préserver les anciennes sauvegardes.
 
 ### Île, relief et biomes
-- [ ] Générer une grande île montagneuse avec plusieurs péninsules.
+- [x] Générer une grande île montagneuse avec plusieurs péninsules.
 - [ ] Générer littoral, baies, vallées, crêtes, cols, plaines et reliefs secondaires.
-- [ ] Déterminer les biomes selon altitude, climat fictif et distance à la mer.
-- [ ] Générer forêts, bambouseraies, végétation côtière, campagnes et zones urbaines.
-- [ ] Générer rivières, lacs et cascades uniquement lorsque la topologie le permet.
+- [x] Déterminer les biomes selon altitude, climat fictif et distance à la mer.
+- [x] Générer forêts, bambouseraies, végétation côtière, campagnes et zones urbaines.
+- [x] Générer rivières, lacs et cascades uniquement lorsque la topologie le permet.
 - [ ] Ajouter des règles de cohérence géographique.
 
 ### Routes, villes et lieux
-- [ ] Générer les routes en suivant le relief naturel.
+- [x] Générer les routes en suivant le relief naturel.
 - [ ] Réseau dense autour des villes et plus léger dans les zones sauvages.
-- [ ] Générer routes principales, secondaires, chemins et passages cachés.
+- [x] Générer routes principales, secondaires, chemins et passages cachés.
 - [ ] Classer les segments selon leur usage : route, drift, montagne ou rallye.
 - [ ] Valider pentes, rayons de virage, raccordements et continuité.
-- [ ] Générer villes, villages, zones industrielles et bâtiments avec règles de densité et de taille.
+- [x] Générer villes, villages, zones industrielles et bâtiments avec règles de densité et de taille.
 - [ ] Placer les voitures abandonnées selon le biome et le type de bâtiment.
 - [ ] En cas de zone invalide, relancer localement avec une sous-graine contrôlée.
 - [ ] Une relance locale ne doit pas modifier les secteurs déjà validés.
 
 ### Monde logique et chargement 3D
-- [ ] Représenter toute l'île dans une structure logique compacte.
-- [ ] Charger en 3D uniquement les secteurs proches du joueur.
-- [ ] Décharger les secteurs éloignés sans perdre leur identité procédurale.
-- [ ] Définir niveaux de détail et distance d'affichage.
+- [x] Représenter toute l'île dans une structure logique compacte.
+- [x] Charger en 3D uniquement les secteurs proches du joueur.
+- [x] Décharger les secteurs éloignés sans perdre leur identité procédurale.
+- [x] Définir niveaux de détail et distance d'affichage.
 - [ ] Mesurer la mémoire utilisée par secteur et catégorie d'objets.
 
 ## Courses et IA
@@ -236,7 +236,7 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - [ ] Spatialiser les sons en 3D selon leur direction et leur distance dans le monde.
 - [ ] Adapter la réverbération sonore à l'environnement (tunnels, garages et espaces ouverts).
 - [x] Proposer des réglages de volume indépendants pour le moteur et l'ambiance environnementale.
-- [ ] Cycle jour/nuit rapide avec éclairage adapté.
+- [x] Cycle jour/nuit rapide avec éclairage adapté.
 - [ ] Sauvegarder manuellement la progression (graine, version du générateur, position, garage, assignations, réglages, argent, records et découvertes), avec sauvegarde rapide accessible depuis le menu pause ; une seule sauvegarde de progression. Ne pas sauvegarder automatiquement la progression à la fermeture.
 - [x] Sauvegarder automatiquement les réglages de commandes, caméra et graphismes.
 - [x] Versionner les sauvegardes et gérer les fichiers corrompus sans écraser une sauvegarde valide.

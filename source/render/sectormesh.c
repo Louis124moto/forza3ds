@@ -246,7 +246,7 @@ static void road_segment(Build *c, int s)
 	F3DSBuilder *b = c->b;
 	const F3DSRoadSample *p = &w->samples[s], *q = p + 1;
 	const float half = road_half_width(p->type);
-	const float lift = 0.09f + (F3DS_ROAD_HIDDEN - p->type) * 0.014f;
+	const float lift = road_deck_lift(p->type);
 	float n0x, n0z, n1x, n1z;
 	road_side(w, s, &n0x, &n0z);
 	road_side(w, s + 1, &n1x, &n1z);

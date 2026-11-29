@@ -216,6 +216,12 @@ bool world_road_nearest(const F3DSWorld *w, float x, float z, float reach, F3DSR
 bool world_road_search(const F3DSWorld *w, float x, float z, F3DSRoadHit *hit);
 
 float road_half_width(int type);
+/* Height of the drawn road surface above the ground the wheels roll on. */
+static inline float road_deck_lift(int type) { return 0.09f + (F3DS_ROAD_HIDDEN - type) * 0.014f; }
+/* The same at a point (decks and ramps), fading out just past the edges. */
+float world_deck_lift(const F3DSWorld *w, float x, float z);
+/* Height of what is on screen at a point: terrain, road deck or ramp. */
+float world_visual_height(const F3DSWorld *w, float x, float z);
 const char *world_biome_name(F3DSBiome b);
 
 #endif

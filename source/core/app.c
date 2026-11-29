@@ -24,6 +24,7 @@ static F3DSVehicleDef *current_def(F3DSApp *app) { return &app->garage.def[app->
 static float ground_height(const void *ctx, float x, float z) { return world_height(ctx, x, z); }
 static F3DSSurface ground_surface(const void *ctx, float x, float z) { return world_surface(ctx, x, z); }
 static float ground_water(const void *ctx, float x, float z) { return world_water_level(ctx, x, z); }
+static float drawn_height(const void *ctx, float x, float z) { return world_visual_height(ctx, x, z); }
 
 void app_ground(const F3DSApp *app, F3DSGround *out)
 {
@@ -51,6 +52,7 @@ static void place_car(F3DSApp *app, float x, float z, float yaw)
 	app->camera.wasStopped = true;
 	app->camera.recentering = false;
 	app->loop.accumulator = 0.0f;
+	effects_reset(&app->effects, app->world.seed);
 }
 
 static void place_car_at_start(F3DSApp *app)
@@ -499,8 +501,11 @@ static void update_drive(F3DSApp *app, int steps)
 		collision_resolve(current_def(app), &app->car, near, obstacles);
 		impact = fmaxf(impact, app->car.impact);
 	}
-	if (steps > 0)
+	if (steps > 0) {
 		app->car.impact = impact;
+		const F3DSGround drawn = { .ctx = &app->world, .height = app->worldReady ? drawn_height : NULL };
+		effects_update(&app->effects, current_def(app), &app->car, &drawn, steps * app->loop.dt);
+	}
 	if (app->car.submerged > SUNK_LIMIT || fabsf(app->car.pos.x) > WORLD_HALF - 8.0f ||
 	    fabsf(app->car.pos.z) > WORLD_HALF - 8.0f) {
 		place_car_on_road(app);
@@ -696,7 +701,14 @@ void app_view(const F3DSApp *app, F3DSView *v)
 
 	v->braking = app->screen == F3DS_SCREEN_DRIVE && app->input.brake > 0.05f;
 
-	v->groundY = world_height(&app->world, v->pos.x, v->pos.z);
+	v->effects = &app->effects;
+	/* Roads are drawn a little above the ground the wheels roll on: show the
+	 * car, its shadow and the camera riding on that surface. */
+	const float lift = world_deck_lift(&app->world, v->pos.x, v->pos.z);
+	v->pos.y += lift;
+	v->eye.y += lift;
+	v->target.y += lift;
+	v->groundY = world_height(&app->world, v->pos.x, v->pos.z) + lift;
 	const float e = 1.0f;
 	const float dx = world_height(&app->world, v->pos.x + e, v->pos.z) -
 		world_height(&app->world, v->pos.x - e, v->pos.z);

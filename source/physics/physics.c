@@ -608,8 +608,12 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		 * climbs out of it. */
 		if (info->dig > 0.0f) {
 			const float spin = fabsf(s->wheelOmega[i] * radius - w->vx);
+			/* A hole forms under a wheel that stays in place: one that keeps
+			 * travelling leaves it behind, spinning or not. */
+			const float still = clampf(1.0f - fabsf(w->vx) * 0.25f, 0.0f, 1.0f);
 			if (spin > 2.0f)
-				s->dig[i] += dt * fminf(spin - 2.0f, 8.0f) * 0.12f;
+				s->dig[i] += dt * (fminf(spin - 2.0f, 8.0f) * 0.12f * still -
+					0.08f * fabsf(w->vx));
 			else
 				s->dig[i] -= dt * (0.05f + 0.3f * fabsf(w->vx));
 			s->dig[i] = clampf(s->dig[i], 0.0f, 1.0f);

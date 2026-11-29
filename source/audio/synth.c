@@ -113,6 +113,10 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float rollTarget = p->grounded ? clampf(p->speed / 35.0f, 0.0f, 1.0f) * rollGain : 0.0f;
 	const float squealTarget = (p->grounded && p->speed > 3.0f) ?
 		clampf(p->slip, 0.0f, 1.0f) * (p->surface == F3DS_SURFACE_ASPHALT ? 0.30f : 0.06f) : 0.0f;
+	/* Sliding on loose ground scrubs and throws stones instead of squealing. */
+	const bool loose = surface != F3DS_SURFACE_ASPHALT;
+	const float scrubTarget = (p->grounded && loose) ? clampf(p->slip, 0.0f, 1.0f) *
+		clampf(p->speed / 6.0f, 0.3f, 1.0f) * 0.9f : 0.0f;
 	if (p->impact > 1.0f)
 		s->thump = fmaxf(s->thump, clampf(p->impact / 15.0f, 0.1f, 0.9f));
 
@@ -172,13 +176,17 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->wind += (windTarget - s->wind) * 0.002f;
 		s->roll += (rollTarget - s->roll) * 0.002f;
 		s->squeal += (squealTarget - s->squeal) * 0.003f;
+		s->scrub += (scrubTarget - s->scrub) * 0.002f;
 		s->lpWind += aWind * (noise(s) - s->lpWind);
 		float rollNoise = noise(s);
 		if ((p->surface == F3DS_SURFACE_GRAVEL || p->surface == F3DS_SURFACE_DIRT) &&
 		    (s->rng & 31u) == 0u)
 			rollNoise *= 4.0f; /* stones */
 		s->lpRoll += aRoll * (rollNoise - s->lpRoll);
-		float amb = s->lpWind * s->wind + s->lpRoll * s->roll;
+		float amb = s->lpWind * s->wind + s->lpRoll * (s->roll + s->scrub);
+		if ((surface == F3DS_SURFACE_GRAVEL || surface == F3DS_SURFACE_DIRT) &&
+		    (s->rng & 127u) == 1u)
+			amb += rollNoise * s->scrub * 0.8f; /* stones hitting the arches */
 		amb += (osc(s->squealPhase) + 0.4f * osc(s->squealPhase * 2.02f)) * s->squeal *
 			(p->cockpit ? 0.5f : 1.0f);
 		amb += s->lpRoll * s->thump * 2.5f + osc(s->lopePhase * 3.0f) * s->thump * 0.35f;

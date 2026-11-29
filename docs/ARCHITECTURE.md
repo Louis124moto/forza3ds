@@ -14,23 +14,46 @@ Everything except the files marked **3DS** is portable and runs in the host test
 | input | `input/input.c`, `input/input_hw.c` (3DS) | Bindings, dead zone, sensitivity |
 | vehicle | `vehicle/vehicle.c`, `vehicle/catalog.c` | Mechanical definition and runtime state; catalogue and visual dimensions |
 | physics | `physics/physics.c`, `physics/collision.c` | 6-DOF rigid body, four suspensions and tires, drivetrain, jumps, rollover, water, collisions |
-| world | `world/track.c`, `world/terrain.c` | Demo road, obstacles, trees, ramps, gravel |
-| render | `render/camera.c`, `meshes.c`, `scene.c`, `renderer.c` (3DS), `vshader.v.pica` | Meshes built once at start, per-frame draw list, Citro3D submission |
-| ui | `ui/workshop.c`, `canvas.c`, `screens.c` | Workshop items and software-drawn lower screen |
+| generation | `generation/generate.c` and `gen_*.c`, `noise.c` | Deterministic island from a seed: relief, water, sites, roads, ramps, buildings, biomes |
+| world | `world/world.c`, `world/props.c` | Compact logical island, height/surface queries, per-sector scenery and obstacles |
+| render | `render/camera.c`, `daylight.c`, `textures.c`, `meshes.c`, `sectormesh.c`, `stream.c`, `effects.c`, `scene.c`, `renderer.c` (3DS), `vshader.v.pica` | Procedural textures, sector meshes and streaming, particles and tire tracks, per-frame draw list, Citro3D submission |
+| ui | `ui/workshop.c`, `canvas.c`, `screens.c`, `mapimage.c` | Workshop items, software-drawn lower screen, island maps |
 | audio | `audio/synth.c`, `audio/engine_audio.c` (3DS) | Procedural sound; NDSP streaming |
 | save | `save/save_io.c`, `settings.c`, `garage.c` | Checksummed, versioned, atomic files with backup |
 
 `source/main.c` (3DS) only connects the hardware to the application.
-The `generation/` and `assets/` modules of the roadmap do not exist yet.
+The `assets/` module of the roadmap does not exist yet.
 
 ## Frame
 
 1. Read input, then `app_update`: menus, and while driving a fixed simulation step
    (60 Hz, or 120 Hz in the precise profile) with a bounded catch-up.
-   Physics subdivides each step to at most 1/240 s.
+   Physics subdivides each step to at most 1/240 s. Effects are updated once per frame
+   from the resulting vehicle state.
 2. `app_view` produces an interpolated description of what to show.
-3. `scene_build` culls road chunks and produces at most 128 draws; `renderer.c` submits them.
-4. The lower screen is redrawn when the UI changes, and about 30 times a second while driving.
+3. `renderer.c` waits for the previous frame, swaps in the sector meshes finished by the
+   worker thread and asks it for the next one.
+4. `scene_build` culls sectors, writes the effect vertices and produces the draw list;
+   `renderer.c` submits it.
+5. The lower screen is redrawn when the UI changes, and about 30 times a second while driving.
+
+## Island and streaming
+
+The island is 8192 m wide, split into 32 x 32 sectors of 256 m. The sector under and
+around the camera uses the detailed level (32 terrain cells per side), farther ones a
+coarse level (16), and a single 64 m mesh covers the horizon. Sector buffers live in a
+fixed pool with one spare per level, so no allocation happens while driving.
+
+Roads are drawn 9 to 15 cm above the ground the wheels roll on (`road_deck_lift`) so that
+they do not flicker against the terrain; the car, its shadow, the camera and the tire
+tracks are shown on the drawn surface (`world_deck_lift`, `world_visual_height`).
+
+## Effects
+
+`effects.c` holds a fixed pool of particles (dust, smoke, stones, spray) and a ring of
+tire track pieces. It only reads the vehicle state: slip, wheel speed, surface, contact
+and time in the air. Its geometry is rebuilt each frame into one linear buffer, and it is
+cleared whenever the car changes place.
 
 ## Vehicle separation
 
@@ -49,15 +72,8 @@ Progression saves will use separate files.
 ## Tests and tools
 
 - `tests/run.sh`: host tests with address and undefined-behaviour sanitizers.
-- `tools/preview.sh`: renders both screens to images with a software rasteriser. It checks
-  geometry and layout; it does not replace the console or an emulator.
+- `tools/check3dsx.py`: checks that the 3DSX relocations are accepted by the loader.
 - `make PROFILE=1`: logs one line of timings per second to `sdmc:/3ds/forza3ds/perf.csv`.
-
-## Planned: procedural world
-
-The full island will be deterministic logical data derived from a seed and a generator
-version, with only nearby sectors converted to geometry. Sub-seeds stay separate for
-terrain, biomes, roads, settlements, buildings and details.
 
 ## Planned: OBJ import
 

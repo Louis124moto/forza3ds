@@ -49,6 +49,7 @@ The current build is a playable free-driving prototype built around a procedural
 - Procedurally generated textures for ground, rocks, roads, buildings, foliage, water and environment elements; no external texture pack is required.
 - Sun and vehicle shadows.
 - Reflective materials for vehicle paint, glass and water.
+- Dust, thrown stones and grass, water spray, tyre smoke, and skid marks or tyre tracks that depend on the surface and on how much each wheel slides.
 - Dynamic daylight with a day/night cycle, sunrise/sunset colour changes and moonlit night lighting.
 - Sector-based world rendering with level of detail and configurable draw distance.
 - Chase camera with C-stick orbit and adjustable distance/height; cockpit camera with steering wheel and dashboard.
@@ -57,6 +58,7 @@ The current build is a playable free-driving prototype built around a procedural
 ### Audio, controls and saving
 
 - Procedural engine sound updated from engine speed/load and workshop configuration.
+- Tyre sound per surface: squeal on asphalt, scrubbing and stones when sliding on loose ground.
 - Separate engine and ambience volume settings; audio is paused with the game pause flow.
 - Rebindable driving controls, Circle Pad sensitivity and dead-zone settings.
 - Settings include camera, simulation profile, 30/60 FPS limit, HUD/FPS display, draw distance, shadows, time of day and audio volumes.
@@ -133,6 +135,6 @@ A successful host test or cross-compilation does **not** prove correct behaviour
 ## Documentation
 
 - [TODO.md](TODO.md) — project scope, implementation checklist and remaining work
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — engine architecture (some sections still describe the earlier demo roadmap)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — engine architecture
 - [docs/COORDINATE_CONVENTIONS.md](docs/COORDINATE_CONVENTIONS.md) — world axes, units and rendering conventions
 - [docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md) — planned external OBJ/MTL asset pipeline
