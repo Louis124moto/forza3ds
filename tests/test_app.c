@@ -391,6 +391,21 @@ static void flow(const char *dir)
 	press(&a, KEY_START);
 	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.settings.esc && a.settings.abs);
 
+	/* B leaves the menus without braking or selecting reverse; a new press
+	 * brakes as usual. */
+	choose(&a, PAUSE_RESET);
+	press(&a, KEY_START);
+	frame(&a, KEY_B, 0, FRAME);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	for (int i = 0; i < 60; ++i) frame(&a, 0, KEY_B, FRAME);
+	CHECK(a.car.gear == 1 && a.input.brake == 0.0f);
+	frame(&a, 0, 0, FRAME);
+	for (int i = 0; i < 60; ++i) frame(&a, 0, KEY_B, FRAME);
+	CHECKF(a.input.brake > 0.5f && a.car.gear == 0, "brake %f gear %d", a.input.brake, a.car.gear);
+	frame(&a, 0, 0, FRAME);
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE);
+
 	choose(&a, PAUSE_MAP);
 	CHECK(a.mapVisible);
 	const int sel = a.selected;

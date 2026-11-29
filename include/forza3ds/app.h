@@ -43,6 +43,7 @@ typedef struct {
 	F3DSScreen screen;
 	F3DSScreen settingsReturn;
 	F3DSScreen aidsReturn;     /* the pause menu or the settings */
+	bool brakeLatch;           /* B left the menus: ignore the brake until released */
 	int selected;
 	int homeSelected;
 	F3DSWorkshopPage page;

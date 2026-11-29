@@ -7,6 +7,7 @@
 #include "garage.h"
 #include <stddef.h>
 #include "save_io.h"
+#include "daylight.h"
 #include "settings.h"
 
 static void corrupt(const char *path, long offset)
@@ -144,6 +145,14 @@ static void settings_files(const char *dir)
 	CHECK(!settings_valid(&a));
 	for (int t = 0; t < F3DS_TIME_COUNT; ++t)
 		CHECK(settings_hour(t) >= 0.0f && settings_hour(t) < 24.0f);
+	/* The fixed times look like their names: a low but lit evening sun. */
+	F3DSDaylight morning, evening, night;
+	daylight_compute(settings_hour(F3DS_TIME_MORNING), &morning);
+	daylight_compute(settings_hour(F3DS_TIME_EVENING), &evening);
+	daylight_compute(settings_hour(F3DS_TIME_NIGHT), &night);
+	CHECK(morning.night == 0.0f && evening.night < 0.05f && night.night > 0.95f);
+	CHECKF(evening.sun.y > 0.08f && evening.sun.y < 0.3f, "%f", evening.sun.y);
+	CHECK(evening.sunColor[0] > 1.2f * evening.sunColor[2]);
 
 	/* Every settings entry can be shown and adjusted without leaving bounds. */
 	settings_defaults(&a);

@@ -109,6 +109,7 @@ static void go(F3DSApp *app, F3DSScreen screen, int selected)
 {
 	app->screen = screen;
 	app->selected = selected;
+	app->brakeLatch = screen == F3DS_SCREEN_DRIVE;
 	app->rebindAction = -1;
 	app->loop.accumulator = 0.0f;
 	app->pendingGearUp = app->pendingGearDown = 0;
@@ -471,6 +472,12 @@ static void update_drive(F3DSApp *app, int steps)
 	app->input.absEnabled = app->settings.abs;
 	app->input.tcsEnabled = app->settings.tcs;
 	app->input.escEnabled = app->settings.esc;
+	if (app->brakeLatch) {
+		if (app->input.brake > 0.0f)
+			app->input.brake = 0.0f;
+		else
+			app->brakeLatch = false;
+	}
 	float impact = 0.0f;
 	F3DSGround ground;
 	app_ground(app, &ground);
