@@ -204,8 +204,9 @@ static void wheel_matrix(const Ctx *c, const C3D_Mtx *base, int axle, int side, 
 	Mtx_Translate(model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
 		v->def->wheelRadius + clampf(st->compression[wheel], -0.35f, 0.15f),
 		(axle ? -0.5f : 0.5f) * v->def->wheelBase, true);
-	if (axle == 0)
-		Mtx_RotateY(model, st->steerAngle, true);
+	/* Steering, and the tilt of a corner bent by a hard landing. */
+	Mtx_RotateY(model, (axle == 0 ? st->steerAngle : 0.0f) + vehicle_toe(st, wheel) * 2.0f, true);
+	Mtx_RotateZ(model, side * st->damage[wheel] * 0.16f, true);
 	Mtx_RotateX(model, st->wheelRot[wheel], true);
 	Mtx_Scale(model, vis->wheelHalfWidth, v->def->wheelRadius, v->def->wheelRadius);
 }

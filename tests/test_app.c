@@ -333,6 +333,28 @@ static void flow(const char *dir)
 	if (memcmp(&old, &a.settings, sizeof(old)) == 0) press(&a, KEY_DLEFT);
 	CHECK(memcmp(&old, &a.settings, sizeof(old)) != 0 && a.settingsDirty);
 
+	/* The driving aids menu, from the settings: each aid on its own. */
+	int aids = -1;
+	for (int r = 0; r < settings_item_count(); ++r)
+		if (settings_item_aids(r)) aids = r;
+	CHECK(aids >= 0);
+	choose(&a, aids);
+	CHECK(a.screen == F3DS_SCREEN_AIDS && app_audio_paused(&a));
+	app_view(&a, &view);
+	CHECK(!view.garageScene);
+	for (int aid = 0; aid < F3DS_AID_COUNT; ++aid) {
+		const F3DSSettings before = a.settings;
+		choose(&a, aid);
+		draw_checked(&a);
+		CHECK((a.settings.abs != before.abs) == (aid == F3DS_AID_ABS));
+		CHECK((a.settings.tcs != before.tcs) == (aid == F3DS_AID_TCS));
+		CHECK((a.settings.esc != before.esc) == (aid == F3DS_AID_ESC));
+		choose(&a, aid);
+		CHECK(!memcmp(&before, &a.settings, sizeof(before)));
+	}
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_SETTINGS && a.selected == aids);
+
 	/* Rebinding: START cancels, a key assigns, SELECT does not open the map. */
 	choose(&a, binding);
 	CHECK(a.rebindAction == F3DS_ACT_THROTTLE);
@@ -348,6 +370,26 @@ static void flow(const char *dir)
 	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.selected == PAUSE_SETTINGS && !a.settingsDirty);
 	app_init(&b, dir);
 	CHECK(b.settings.input.keys[F3DS_ACT_THROTTLE] == KEY_ZR);
+
+	/* From the pause menu the aids reach the simulation on the next step. */
+	choose(&a, PAUSE_AIDS);
+	CHECK(a.screen == F3DS_SCREEN_AIDS && app_audio_paused(&a));
+	choose(&a, F3DS_AID_ESC);
+	choose(&a, F3DS_AID_ABS);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.selected == PAUSE_AIDS && !a.settingsDirty);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	frame(&a, 0, 0, FRAME);
+	CHECK(a.input.escEnabled == 0 && a.input.absEnabled == 0 && a.input.tcsEnabled == 1);
+	F3DSSettings saved;
+	CHECK(settings_load(&saved, a.settingsPath) && !saved.esc && !saved.abs && saved.tcs);
+	press(&a, KEY_START);
+	choose(&a, PAUSE_AIDS);
+	choose(&a, F3DS_AID_ESC);
+	choose(&a, F3DS_AID_ABS);
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.settings.esc && a.settings.abs);
 
 	choose(&a, PAUSE_MAP);
 	CHECK(a.mapVisible);
@@ -437,7 +479,7 @@ static void fuzz(const char *dir)
 	static F3DSApp a;
 	launch(&a, dir);
 	static const u32 keys[] = { KEY_A, KEY_A, KEY_A, KEY_B, KEY_START, KEY_SELECT, KEY_DUP,
-		KEY_DDOWN, KEY_DDOWN, KEY_DLEFT, KEY_DRIGHT, KEY_DRIGHT, KEY_X, KEY_Y, KEY_L, KEY_R,
+		KEY_DDOWN, KEY_DDOWN, KEY_DDOWN, KEY_DLEFT, KEY_DRIGHT, KEY_DRIGHT, KEY_X, KEY_Y, KEY_L, KEY_R,
 		KEY_ZL, KEY_ZR };
 	srand(1234);
 	int visited = 0, bad = 0, islands = 0;

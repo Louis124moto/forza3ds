@@ -695,7 +695,7 @@ static void jumps(void)
 	drop.car.pos.y = 10.0f;
 	run(&drop, 1.0f);
 	CHECKF(fabsf(drop.car.pos.y - (10.0f - 0.5f * F3DS_GRAVITY)) < 0.25f, "y %f", drop.car.pos.y);
-	run(&drop, 3.0f);
+	run(&drop, 6.0f); /* bent dampers let it bounce for a while */
 	CHECK(!drop.car.airborne && finite_state(&drop.car) && fabsf(drop.car.pos.y) < 0.1f);
 
 	/* Rolled over: the car comes to rest, then is set back on its wheels. */
@@ -784,6 +784,407 @@ static void abuse(void)
 	CHECK(memcmp(&before, &r.car, sizeof(before)) == 0);
 }
 
+/* ---- Handling without hidden help, driving aids, loose ground, landings. */
+
+/* All aids off. */
+static Rig bare(int id)
+{
+	Rig r = rig(id);
+	r.in.absEnabled = r.in.tcsEnabled = r.in.escEnabled = 0;
+	return r;
+}
+
+static float front_slip(const F3DSVehicleState *s) { return 0.5f * (fabsf(s->slipLat[0]) + fabsf(s->slipLat[1])); }
+static float rear_slip(const F3DSVehicleState *s) { return 0.5f * (fabsf(s->slipLat[2]) + fabsf(s->slipLat[3])); }
+
+static bool same_motion(const F3DSVehicleState *a, const F3DSVehicleState *b)
+{
+	return !memcmp(&a->pos, &b->pos, sizeof(a->pos)) && !memcmp(&a->orient, &b->orient, sizeof(a->orient)) &&
+		!memcmp(&a->omega, &b->omega, sizeof(a->omega)) && a->vx == b->vx && a->vz == b->vz &&
+		!memcmp(a->wheelOmega, b->wheelOmega, sizeof(a->wheelOmega)) && a->steerAngle == b->steerAngle;
+}
+
+static void speed_steering(void)
+{
+	F3DSVehicleDef d;
+	catalog_def(0, &d);
+	CHECK(physics_steering_lock(&d, 0.0f) == d.maxSteerAngle);
+	float last = d.maxSteerAngle;
+	for (float v = 2.0f; v < 90.0f; v += 2.0f) {
+		const float lock = physics_steering_lock(&d, v);
+		CHECK(lock < last && lock > 0.19f);
+		CHECK(lock == physics_steering_lock(&d, -v));
+		last = lock;
+	}
+	/* The road wheels depend on the stick and the speed only: not on the
+	 * surface, nor on how the car slides or spins. */
+	const Field grass = field(F3DS_SURFACE_GRASS);
+	for (int aids = 0; aids < 2; ++aids) {
+		Rig straight = bare(0), sliding = bare(0), onGrass = on_field(0, &grass, 20.0f, 3);
+		onGrass.in.absEnabled = onGrass.in.tcsEnabled = 0;
+		straight.in.escEnabled = sliding.in.escEnabled = onGrass.in.escEnabled = aids;
+		launch(&straight, 20.0f, 3);
+		launch(&sliding, 20.0f, 3);
+		sliding.car.vx = 7.0f;
+		sliding.car.omega.y = -0.9f;
+		straight.in.steer = sliding.in.steer = onGrass.in.steer = -0.6f;
+		run(&straight, 0.5f);
+		run(&sliding, 0.5f);
+		run_on(&onGrass, &grass, 0.5f);
+		const Rig *all[3] = { &straight, &sliding, &onGrass };
+		for (int i = 0; i < 3; ++i) {
+			const float asked = 0.6f * physics_steering_lock(&all[i]->def, all[i]->car.speed);
+			CHECKF(fabsf(all[i]->car.steerAngle - asked) < 0.004f, "car %d: %f asked %f", i,
+				all[i]->car.steerAngle, asked);
+		}
+		/* Hands off in a slide: no automatic counter-steer. */
+		sliding.in.steer = 0.0f;
+		sliding.car.vx = 8.0f;
+		run(&sliding, 1.0f);
+		CHECKF(sliding.car.steerAngle == 0.0f, "wheels moved by themselves: %f", sliding.car.steerAngle);
+	}
+	/* Less angle for the same stick at high speed. */
+	Rig slow = bare(0), fast = bare(0);
+	launch(&slow, 8.0f, 2);
+	launch(&fast, 40.0f, 5);
+	slow.in.steer = fast.in.steer = -0.8f;
+	run(&slow, 0.7f);
+	run(&fast, 0.7f);
+	CHECK(slow.car.steerAngle > fast.car.steerAngle * 1.5f && fast.car.steerAngle > 0.1f);
+}
+
+/* Steady cornering at a held speed; returns the mean lateral acceleration. */
+static float corner(Rig *r, float speed, float stick, float *radiusRatio)
+{
+	launch(r, speed, 3);
+	r->in.steer = -stick;
+	float ay = 0.0f, ratio = 0.0f;
+	int n = 0;
+	for (int i = 0; i < 150; ++i) {
+		r->in.throttle = clampf((speed - r->car.speed) * 0.4f + 0.15f, 0.0f, 0.7f);
+		run(r, DT);
+		if (i >= 90) {
+			ay += fabsf(r->car.accelLat);
+			ratio += r->car.yawRate /
+				(r->car.speed * tanf(r->car.steerAngle) / r->def.wheelBase);
+			++n;
+		}
+	}
+	if (radiusRatio) *radiusRatio = ratio / n;
+	return ay / n;
+}
+
+static void understeer_and_saturation(void)
+{
+	/* Asking for more than the front tires have: the car runs wide. */
+	for (int id = 0; id < F3DS_CAR_COUNT; id += 5) {
+		Rig r = bare(id);
+		float ratio;
+		corner(&r, 25.0f, 1.0f, &ratio);
+		CHECKF(ratio < 0.75f && ratio > 0.05f, "car %d follows %f of the demand", id, ratio);
+		CHECKF(front_slip(&r.car) > rear_slip(&r.car), "car %d: %f %f", id,
+			front_slip(&r.car), rear_slip(&r.car));
+		CHECK(!r.car.escActive && !r.car.tcsActive && !r.car.absActive);
+	}
+	/* Lateral grip builds up with the demand, reaches the limit and fades
+	 * gently: no cliff between two neighbouring stick positions. */
+	float ay[11], best = 0.0f;
+	for (int k = 1; k <= 10; ++k) {
+		Rig r = bare(0);
+		ay[k] = corner(&r, 25.0f, 0.1f * k, NULL);
+		best = fmaxf(best, ay[k]);
+		if (k > 1)
+			CHECKF(ay[k] > ay[k - 1] * 0.85f, "step %d: %f after %f", k, ay[k], ay[k - 1]);
+	}
+	printf("  lateral g by stick: %.2f %.2f %.2f %.2f %.2f %.2f\n", ay[1] / F3DS_GRAVITY,
+		ay[2] / F3DS_GRAVITY, ay[4] / F3DS_GRAVITY, ay[6] / F3DS_GRAVITY, ay[8] / F3DS_GRAVITY,
+		ay[10] / F3DS_GRAVITY);
+	CHECK(ay[1] < 0.6f * best && ay[3] > ay[1] * 1.5f && best < 1.4f * F3DS_GRAVITY);
+}
+
+/* A slide provoked by a short pull on the handbrake in a bend. */
+static Rig provoke(int esc, float throttle)
+{
+	Rig r = bare(3);
+	r.in.escEnabled = esc;
+	launch(&r, 20.0f, 3);
+	r.in.steer = -0.55f;
+	r.in.throttle = throttle;
+	run(&r, 0.3f);
+	r.in.handbrake = 1;
+	run(&r, 0.45f);
+	r.in.handbrake = 0;
+	return r;
+}
+
+static void oversteer_and_countersteer(void)
+{
+	/* Power oversteer on a rear drive car: the tail comes round. */
+	Rig power = bare(3), coast;
+	launch(&power, 12.0f, 2);
+	power.in.steer = -0.5f;
+	run(&power, 0.5f);
+	coast = power;
+	power.in.throttle = 1.0f;
+	float ps = 0.0f, cs = 0.0f;
+	for (int i = 0; i < 90; ++i) {
+		run(&power, DT);
+		run(&coast, DT);
+		ps = fmaxf(ps, rear_slip(&power.car) - front_slip(&power.car));
+		cs = fmaxf(cs, rear_slip(&coast.car) - front_slip(&coast.car));
+	}
+	CHECKF(ps > cs + 0.1f && fabsf(power.car.yaw) > fabsf(coast.car.yaw), "%f %f", ps, cs);
+
+	/* Same slide, two drivers: one keeps the wheel turned into the bend, one
+	 * counter-steers by hand. Only the second catches it. */
+	Rig held = provoke(0, 0.0f), caught = held;
+	CHECKF(rear_slip(&held.car) > 0.15f, "no slide: %f", rear_slip(&held.car));
+	float heldTurn = 0.0f, caughtTurn = 0.0f;
+	const float yaw0 = held.car.yaw;
+	for (int i = 0; i < 90; ++i) {
+		const float slide = atan2f(caught.car.lateralSpeed, fmaxf(caught.car.speed, 1.0f));
+		/* Point the front wheels where the car is going (stick right = -). */
+		const float lock = physics_steering_lock(&caught.def, caught.car.speed);
+		caught.in.steer = -clampf((slide - 0.15f * caught.car.yawRate) / lock, -1.0f, 1.0f);
+		run(&held, DT);
+		run(&caught, DT);
+		heldTurn = fmaxf(heldTurn, fabsf(wrap_angle(held.car.yaw - yaw0)));
+		caughtTurn = fmaxf(caughtTurn, fabsf(wrap_angle(caught.car.yaw - yaw0)));
+	}
+	printf("  slide: held %.2f rad, counter-steered %.2f rad, final yaw rates %.2f / %.2f\n",
+		heldTurn, caughtTurn, held.car.yawRate, caught.car.yawRate);
+	CHECKF(caughtTurn < heldTurn * 0.75f, "%f %f", caughtTurn, heldTurn);
+	CHECK(fabsf(caught.car.yawRate) < 0.35f);
+}
+
+static void driving_aids(void)
+{
+	/* Each aid acts only when on, whatever the others are. */
+	for (int mask = 0; mask < 8; ++mask) {
+		Rig r = rig(3);
+		r.in.absEnabled = mask & 1;
+		r.in.tcsEnabled = (mask >> 1) & 1;
+		r.in.escEnabled = (mask >> 2) & 1;
+		r.def.brakeForce = 30000.0f;
+		bool abs = false, tcs = false, esc = false;
+		launch(&r, 9.0f, 1);
+		r.in.throttle = 1.0f;
+		r.in.steer = -1.0f;
+		for (int i = 0; i < 420; ++i) {
+			if (i == 150) { r.in.steer = 0.8f; r.in.handbrake = 1; }
+			if (i == 175) r.in.handbrake = 0;
+			if (i == 280) { r.in.throttle = 0.0f; r.in.brake = 1.0f; r.in.steer = 0.0f; }
+			run(&r, DT);
+			abs |= r.car.absActive;
+			tcs |= r.car.tcsActive;
+			esc |= r.car.escActive;
+			if (!r.in.escEnabled) CHECK(r.car.escCut == 0.0f);
+		}
+		CHECKF(abs == ((mask & 1) != 0) && tcs == ((mask & 2) != 0) && esc == ((mask & 4) != 0),
+			"mask %d: %d %d %d", mask, abs, tcs, esc);
+	}
+
+	/* Stability control only takes engine torque away. Off the accelerator
+	 * there is none to take: the car moves exactly as without it, so no brake
+	 * and no force is ever added. */
+	Rig off = provoke(0, 0.0f), on = provoke(1, 0.0f);
+	CHECK(same_motion(&off.car, &on.car));
+	for (int i = 0; i < 120; ++i) {
+		off.in.steer = on.in.steer = i < 60 ? 0.7f : -0.2f;
+		run(&off, DT);
+		run(&on, DT);
+		CHECK(!on.car.escActive);
+	}
+	CHECK(same_motion(&off.car, &on.car));
+	/* Same under braking: the wheels get the pedal's torque and no more. */
+	off.in.brake = on.in.brake = 0.7f;
+	run(&off, 1.0f);
+	run(&on, 1.0f);
+	CHECK(same_motion(&off.car, &on.car));
+
+	/* On the throttle it cuts the engine and the slide stays smaller. */
+	Rig wild = provoke(0, 0.8f), calm = provoke(1, 0.8f);
+	wild.in.throttle = calm.in.throttle = 1.0f;
+	float ws = 0.0f, cs = 0.0f;
+	bool acted = false;
+	for (int i = 0; i < 120; ++i) {
+		run(&wild, DT);
+		run(&calm, DT);
+		ws += fabsf(wild.car.lateralSpeed);
+		cs += fabsf(calm.car.lateralSpeed);
+		acted |= calm.car.escActive;
+		CHECK(!wild.car.escActive);
+	}
+	printf("  throttle slide, sideways: %.1f m/s without ESC, %.1f with\n", ws / 120, cs / 120);
+	CHECKF(acted && cs < ws * 0.85f, "%f %f", cs, ws);
+	/* Driving gently it never interferes. */
+	Rig gentle = rig(0);
+	gentle.in.escEnabled = 1;
+	gentle.in.throttle = 0.35f;
+	for (int i = 0; i < 600; ++i) {
+		gentle.in.steer = 0.15f * sinf(i * 0.02f);
+		run(&gentle, DT);
+		CHECKF(!gentle.car.escActive, "frame %d", i);
+	}
+	/* No ABS means no intervention: the wheels lock. */
+	Rig locked = bare(0);
+	locked.def.brakeForce = 30000.0f;
+	launch(&locked, 25.0f, 4);
+	locked.in.brake = 1.0f;
+	run(&locked, 0.4f);
+	CHECK(locked.car.wheelsLocked && !locked.car.absActive);
+}
+
+static void ruts_and_digging(void)
+{
+	float low[F3DS_SURFACE_COUNT], high[F3DS_SURFACE_COUNT], mean[F3DS_SURFACE_COUNT];
+	for (int s = 0; s < F3DS_SURFACE_COUNT; ++s) {
+		low[s] = high[s] = mean[s] = 0.0f;
+		float prev = physics_surface_relief((F3DSSurface)s, 0.0f, 3.3f);
+		for (int i = 1; i < 4000; ++i) {
+			const float h = physics_surface_relief((F3DSSurface)s, i * 0.1f, 3.3f + i * 0.031f);
+			low[s] = fminf(low[s], h);
+			high[s] = fmaxf(high[s], h);
+			mean[s] += fabsf(h - prev) / 4000.0f;
+			prev = h;
+		}
+	}
+	CHECK(low[F3DS_SURFACE_ASPHALT] == 0.0f && high[F3DS_SURFACE_ASPHALT] == 0.0f);
+	CHECKF(low[F3DS_SURFACE_DIRT] < -0.035f && low[F3DS_SURFACE_SAND] < -0.025f, "%f %f",
+		low[F3DS_SURFACE_DIRT], low[F3DS_SURFACE_SAND]);
+	/* Gravel is a fine chatter, sand a long swell. */
+	CHECK(mean[F3DS_SURFACE_GRAVEL] > 1.5f * mean[F3DS_SURFACE_SAND] * 0.5f);
+	CHECK(mean[F3DS_SURFACE_GRASS] > 0.0005f);
+
+	/* Bumps and ruts load the four wheels unevenly and nudge the car. */
+	float shake[F3DS_SURFACE_COUNT], drift[F3DS_SURFACE_COUNT], coast[F3DS_SURFACE_COUNT];
+	for (int s = F3DS_SURFACE_ASPHALT; s <= F3DS_SURFACE_SAND; ++s) {
+		const Field f = field((F3DSSurface)s);
+		Rig r = on_field(0, &f, 14.0f, 2);
+		shake[s] = drift[s] = 0.0f;
+		for (int i = 0; i < 180; ++i) {
+			run_on(&r, &f, DT);
+			shake[s] += fabsf(r.car.compression[0] - r.car.compression[1]) / 180.0f;
+			drift[s] = fmaxf(drift[s], fabsf(r.car.pos.x));
+		}
+		coast[s] = r.car.speed;
+	}
+	printf("  loose: strut difference %.1f / %.1f / %.1f / %.1f / %.1f mm\n", shake[0] * 1000,
+		shake[1] * 1000, shake[2] * 1000, shake[3] * 1000, shake[4] * 1000);
+	CHECK(shake[0] < 0.0002f && drift[0] < 0.01f);
+	for (int s = F3DS_SURFACE_GRAVEL; s <= F3DS_SURFACE_SAND; ++s)
+		CHECKF(shake[s] > 0.0015f && drift[s] > 0.01f, "surface %d: %f %f", s, shake[s], drift[s]);
+	CHECK(coast[4] < coast[2] && coast[2] < coast[1] && coast[1] < coast[0]);
+
+	/* Spinning wheels dig into sand; rolling gets them out again. */
+	const Field sand = field(F3DS_SURFACE_SAND), road = field(F3DS_SURFACE_ASPHALT);
+	Rig spin = on_field(3, &sand, 0.0f, 1), firm = on_field(3, &road, 0.0f, 1);
+	spin.in.tcsEnabled = firm.in.tcsEnabled = 0;
+	spin.in.throttle = firm.in.throttle = 1.0f;
+	run_on(&spin, &sand, 2.5f);
+	run_on(&firm, &road, 2.5f);
+	const float dug = fmaxf(spin.car.dig[2], spin.car.dig[3]);
+	CHECKF(dug > 0.25f && firm.car.dig[2] == 0.0f, "%f %f", dug, firm.car.dig[2]);
+	/* A light foot, helped by traction control, digs less. */
+	Rig soft = on_field(3, &sand, 0.0f, 1);
+	soft.in.throttle = 1.0f;
+	run_on(&soft, &sand, 2.5f);
+	CHECKF(fmaxf(soft.car.dig[2], soft.car.dig[3]) < dug * 0.6f, "%f %f", soft.car.dig[2], dug);
+	spin.in.throttle = 0.3f;
+	spin.in.tcsEnabled = 1;
+	const float z = spin.car.pos.z;
+	run_on(&spin, &sand, 8.0f);
+	CHECKF(spin.car.pos.z > z + 10.0f && spin.car.dig[2] < 0.1f, "stuck: %f %f",
+		spin.car.pos.z - z, spin.car.dig[2]);
+}
+
+static float worst(const F3DSVehicleState *s)
+{
+	return fmaxf(fmaxf(s->damage[0], s->damage[1]), fmaxf(s->damage[2], s->damage[3]));
+}
+
+static Rig dropped(float height, float roll, float speed)
+{
+	Rig r = bare(0);
+	launch(&r, speed, 3);
+	r.car.pos.y = height;
+	r.car.orient = quat_roll(roll);
+	return r;
+}
+
+static void landings(void)
+{
+	/* In flight: no force from the ground, the wheels drop to full droop. */
+	Rig r = dropped(8.0f, 0.0f, 20.0f);
+	float last = 0.0f;
+	run(&r, DT);
+	CHECK(r.car.airborne);
+	float first = r.car.compression[0];
+	last = first;
+	for (int i = 0; i < 20; ++i) {
+		run(&r, DT);
+		CHECK(r.car.airborne && r.car.compression[0] <= last);
+		for (int w = 0; w < 4; ++w)
+			CHECK(r.car.wheelLoad[w] == 0.0f && r.car.slipAmount[w] == 0.0f);
+		last = r.car.compression[0];
+	}
+	CHECKF(last < first - 0.05f, "%f %f", first, last);
+	/* Steering in the air moves the wheels, not the car. */
+	Rig steer = dropped(8.0f, 0.0f, 20.0f), still = steer;
+	steer.in.steer = -1.0f;
+	run(&steer, 0.5f);
+	run(&still, 0.5f);
+	CHECK(steer.car.vx == still.car.vx && steer.car.vz == still.car.vz &&
+		steer.car.omega.y == still.car.omega.y && steer.car.steerAngle > 0.1f);
+
+	/* A small hop is harmless; a big drop bends the car. */
+	Rig hop = dropped(0.6f, 0.0f, 15.0f), big = dropped(4.5f, 0.0f, 15.0f);
+	run(&hop, 3.0f);
+	run(&big, 3.0f);
+	printf("  landings: 0.6 m damage %.2f, 4.5 m damage %.2f\n", worst(&hop.car), worst(&big.car));
+	CHECKF(worst(&hop.car) == 0.0f, "%f", worst(&hop.car));
+	CHECKF(worst(&big.car) > 0.2f, "%f", worst(&big.car));
+	/* A landing on one side hurts that side most and throws the car off
+	 * line, with nothing to straighten it. */
+	Rig tilted = dropped(2.6f, 0.45f, 22.0f);
+	float turn = 0.0f;
+	for (int i = 0; i < 150; ++i) {
+		run(&tilted, DT);
+		turn = fmaxf(turn, fabsf(tilted.car.yaw));
+	}
+	const float left = tilted.car.damage[0] + tilted.car.damage[2];
+	const float right = tilted.car.damage[1] + tilted.car.damage[3];
+	printf("  tilted landing: damage %.2f left, %.2f right, heading moved %.2f rad\n",
+		left, right, turn);
+	CHECKF(fabsf(left - right) > 0.05f && turn > 0.02f, "%f %f %f", left, right, turn);
+
+	/* A bent corner pulls the car, and stays bent while driving. */
+	Rig bent = bare(0), sound = bare(0);
+	launch(&bent, 15.0f, 3);
+	launch(&sound, 15.0f, 3);
+	bent.car.damage[0] = 0.8f;
+	run(&bent, 3.0f);
+	run(&sound, 3.0f);
+	CHECKF(bent.car.pos.x > 0.5f && fabsf(sound.car.pos.x) < 0.01f, "pull %f", bent.car.pos.x);
+	CHECK(bent.car.damage[0] == 0.8f);
+	/* Putting the car back on the road repairs it. */
+	physics_place(&bent.def, &bent.car, NULL, bent.car.pos, 0.0f);
+	CHECK(worst(&bent.car) == 0.0f);
+	/* Standing a rolled car back up does not. */
+	Rig roll = bare(0);
+	roll.car.pos.y = 1.5f;
+	roll.car.orient = quat_roll(2.9f);
+	roll.car.damage[1] = 0.5f;
+	run(&roll, 5.0f);
+	CHECK(quat_basis(roll.car.orient).y.y > 0.98f && roll.car.damage[1] >= 0.5f);
+
+	/* Deterministic, jumps and all. */
+	Rig a = dropped(3.0f, 0.3f, 18.0f), b = a;
+	run(&a, 4.0f);
+	run(&b, 4.0f);
+	CHECK(!memcmp(&a.car, &b.car, sizeof(a.car)));
+}
+
 void test_physics(void)
 {
 	definitions();
@@ -797,5 +1198,11 @@ void test_physics(void)
 	jumps();
 	slopes_and_water();
 	tuning();
+	speed_steering();
+	understeer_and_saturation();
+	oversteer_and_countersteer();
+	driving_aids();
+	ruts_and_digging();
+	landings();
 	abuse();
 }

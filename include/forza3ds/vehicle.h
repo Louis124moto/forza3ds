@@ -101,9 +101,13 @@ typedef struct {
 	float wheelAngle;          /* mean front wheel rotation, rad */
 	float tcsCut;              /* torque removed by traction control, 0..1 */
 	float impact;              /* strength of the last collision, m/s */
+	float escCut;              /* torque removed by stability control, 0..1 */
+	float dig[4];              /* 0..1 how far a spinning wheel has dug in */
+	float damage[4];           /* 0..1 corner bent by hard landings */
+	float wheelAir[4];         /* s each wheel has been off the ground */
 	float flipTimer;           /* s spent on the side or roof, nearly still */
 	float submerged;           /* s spent too deep in water */
-	bool absActive, tcsActive, wheelsLocked, revLimited;
+	bool absActive, tcsActive, escActive, wheelsLocked, revLimited;
 	F3DSSurface surface;
 } F3DSVehicleState;
 
@@ -114,6 +118,10 @@ typedef struct {
 	float rolling;    /* rolling resistance coefficient */
 	float plough;     /* extra drag of loose material pushed by a sliding tire */
 	float roughness;  /* bump amplitude, m */
+	float bumpScale;  /* bumps per metre */
+	float rut;        /* depth of the winding ruts, m */
+	float rutScale;   /* how tightly the ruts wind, per metre */
+	float dig;        /* extra rolling resistance of a wheel that has dug in */
 	float patchiness; /* random grip variation, fraction */
 	float relax;      /* distance for lateral force to build up, m */
 } F3DSSurfaceInfo;
@@ -134,6 +142,9 @@ float tire_surface_grip(F3DSTireType tire, F3DSSurface surface);
 const char *surface_name(F3DSSurface surface);
 float tire_peak_slip(F3DSTireType tire);
 const char *tire_name(F3DSTireType tire);
+
+/* Steering error of a bent wheel (rad, positive = left). */
+float vehicle_toe(const F3DSVehicleState *s, int wheel);
 
 /* True when every field is finite and physically usable. */
 bool vehicle_def_valid(const F3DSVehicleDef *d);

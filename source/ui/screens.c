@@ -155,7 +155,8 @@ static void draw_workshop_page(F3DSCanvas *c, const F3DSApp *app)
 static void pause_row(const void *ctx, int row, char *out, int size)
 {
 	static const char *items[PAUSE_COUNT] = {
-		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages", "Retour à l'atelier",
+		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages",
+		"Aides à la conduite", "Retour à l'atelier",
 		"Changer de voiture", "Menu principal"
 	};
 	(void)ctx;
@@ -194,6 +195,26 @@ static void draw_settings(F3DSCanvas *c, const F3DSApp *app)
 	} else {
 		canvas_text(c, 18, 208, 1, C_DIM, "Sauvegarde automatique à la sortie");
 	}
+}
+
+static void aids_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	if (row < F3DS_AID_COUNT)
+		settings_aid_text(&app->settings, row, out, size);
+	else
+		snprintf(out, size, "Retour");
+}
+
+static void draw_aids(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Aides à la conduite", "A/Gauche/Droite : changer  B : retour");
+	list(c, F3DS_AID_COUNT + 1, app->selected, F3DS_AID_COUNT + 1, aids_row, app);
+	canvas_text(c, 18, 116, 1, C_CYAN, settings_aid_help(app->selected));
+	canvas_text(c, 18, 140, 1, C_DIM, "Chaque aide agit seule. Désactivée,");
+	canvas_text(c, 18, 153, 1, C_DIM, "elle n'intervient jamais.");
+	canvas_text(c, 18, 172, 1, C_DIM, "La direction n'est jamais corrigée :");
+	canvas_text(c, 18, 185, 1, C_DIM, "contre-braquer est ton travail.");
 }
 
 /* Draws the part of a square map picture centred on picture pixel (u, v),
@@ -369,10 +390,13 @@ static void arc_gauge(F3DSCanvas *c, float cx, float cy, float radius, float val
 	}
 }
 
-static void indicator(F3DSCanvas *c, int x, int y, const char *label, bool on, uint16_t color)
+/* A lamp: lit while working; a driving aid switched off is barely visible. */
+static void indicator(F3DSCanvas *c, int x, int y, const char *label, bool on, uint16_t color,
+	bool fitted)
 {
-	canvas_fill(c, x, y, 34, 13, on ? color : C_ROW);
-	canvas_text(c, x + (34 - canvas_text_width(label, 1)) / 2, y + 3, 1, on ? C_BG : C_DIM, label);
+	canvas_fill(c, x, y, 34, 13, on ? color : fitted ? C_ROW : C_BG);
+	canvas_text(c, x + (34 - canvas_text_width(label, 1)) / 2, y + 3, 1,
+		on ? C_BG : fitted ? C_DIM : C_LINE, label);
 }
 
 static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
@@ -412,10 +436,13 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 20, 202, 1, C_DIM, buf);
 	}
 
-	indicator(c, 4, 218, "ABS", car->absActive, C_YELLOW);
-	indicator(c, 42, 218, "TCS", car->tcsActive, C_YELLOW);
-	indicator(c, 80, 218, "DRIFT", car->slip[1] > 0.25f, C_ACCENT);
-	indicator(c, 118, 218, "AIR", car->airborne, C_CYAN);
+	indicator(c, 4, 218, "ABS", car->absActive, C_YELLOW, app->settings.abs);
+	indicator(c, 42, 218, "TCS", car->tcsActive, C_YELLOW, app->settings.tcs);
+	indicator(c, 80, 218, "ESC", car->escActive, C_YELLOW, app->settings.esc);
+	indicator(c, 118, 218, "DRIFT", car->slip[1] > 0.25f, C_ACCENT, true);
+	indicator(c, 156, 218, "AIR", car->airborne, C_CYAN, true);
+	const float damage = fmaxf(fmaxf(car->damage[0], car->damage[1]),
+		fmaxf(car->damage[2], car->damage[3]));
 
 	/* Mini map: about a kilometre around the car. */
 	if (app->worldReady) {
@@ -433,6 +460,10 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 	const int minutes = (int)(app->hour * 60.0f) % (24 * 60);
 	snprintf(buf, sizeof(buf), "%02d:%02d", minutes / 60, minutes % 60);
 	canvas_text(c, 200, 176, 1, C_TEXT, buf);
+	if (damage > 0.01f) {
+		snprintf(buf, sizeof(buf), "Train abîmé %d%%", (int)ceilf(damage * 99.0f));
+		canvas_text(c, 200, 186, 1, C_ACCENT, buf);
+	}
 	canvas_text(c, 200, 196, 1, C_DIM, "SELECT carte");
 	canvas_text(c, 200, 208, 1, C_DIM, "START pause");
 }
@@ -451,6 +482,7 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_DRIVE: draw_hud(c, app); break;
 	case F3DS_SCREEN_PAUSE: draw_pause(c, app); break;
 	case F3DS_SCREEN_SETTINGS: draw_settings(c, app); break;
+	case F3DS_SCREEN_AIDS: draw_aids(c, app); break;
 	case F3DS_SCREEN_PROGRESSION:
 		frame(c, "Mode Progression", "B : retour au menu");
 		canvas_text(c, 18, 60, 1, C_TEXT, "Pas encore disponible.");

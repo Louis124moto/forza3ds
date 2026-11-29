@@ -6,9 +6,10 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 4u
-/* Version 3 is the same record without the fields added since. */
+#define SETTINGS_VERSION 5u
+/* Versions 3 and 4 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
+#define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -35,6 +36,7 @@ void settings_defaults(F3DSSettings *s)
 	s->simProfile = F3DS_SIM_PERFORMANCE;
 	s->abs = 1;
 	s->tcs = 1;
+	s->esc = 1;
 	s->drawDistance = F3DS_DRAW_MEDIUM;
 	s->shadows = 1;
 	s->engineVolume = 0.8f;
@@ -58,22 +60,39 @@ bool settings_valid(const F3DSSettings *s)
 		s->drawDistance >= 0 && s->drawDistance < F3DS_DRAW_COUNT &&
 		in_range(s->engineVolume, 0.0f, 1.0f) && in_range(s->ambienceVolume, 0.0f, 1.0f) &&
 		s->worldSeed >= 1 && s->worldSeed <= F3DS_SEED_MAX &&
-		s->timeMode >= 0 && s->timeMode < F3DS_TIME_COUNT;
+		s->timeMode >= 0 && s->timeMode < F3DS_TIME_COUNT && flag(s->esc);
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
 
-static void upgrade_v3(F3DSSettings *s, const void *payload)
+/* An older record is a prefix of the current one: the rest keeps defaults. */
+static void upgrade(F3DSSettings *s, const void *payload, size_t size)
 {
 	settings_defaults(s);
-	memcpy(s, payload, SETTINGS_V3_SIZE);
+	memcpy(s, payload, size);
 }
 
 static bool valid_v3(const void *payload)
 {
 	F3DSSettings s;
-	upgrade_v3(&s, payload);
+	upgrade(&s, payload, SETTINGS_V3_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v4(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V4_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v4(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V4_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 4u, old, sizeof(old), valid_v4))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool migrate_v3(F3DSSettings *s, const char *path)
@@ -81,7 +100,7 @@ static bool migrate_v3(F3DSSettings *s, const char *path)
 	uint8_t old[SETTINGS_V3_SIZE];
 	if (!save_read(path, SETTINGS_MAGIC, 3u, old, sizeof(old), valid_v3))
 		return false;
-	upgrade_v3(s, old);
+	upgrade(s, old, sizeof(old));
 	return true;
 }
 
@@ -119,7 +138,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -141,7 +160,7 @@ float settings_hour(int timeMode)
 enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE,
 	ITEM_BIND_FIRST,
-	ITEM_ABS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_TCS, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
+	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
 	ITEM_HUD, ITEM_DRAW, ITEM_SHADOWS, ITEM_TIME, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
@@ -164,8 +183,7 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_RECENTER: snprintf(out, size, "Vitesse de recentrage : %.1f", s->recenterSpeed); break;
 	case ITEM_SENSITIVITY: snprintf(out, size, "Sensibilité direction : %.1f", s->input.steerSensitivity); break;
 	case ITEM_DEADZONE: snprintf(out, size, "Zone morte : %.2f", s->input.deadzone); break;
-	case ITEM_ABS: snprintf(out, size, "ABS : %s", yes_no(s->abs)); break;
-	case ITEM_TCS: snprintf(out, size, "Antipatinage : %s", yes_no(s->tcs)); break;
+	case ITEM_AIDS: snprintf(out, size, "Aides à la conduite..."); break;
 	case ITEM_SIM: snprintf(out, size, "Simulation : %s", s->simProfile ? "précise 120 Hz" : "performance 60 Hz"); break;
 	case ITEM_FPSLIMIT: snprintf(out, size, "Limiteur : %d FPS", (int)s->fpsLimit); break;
 	case ITEM_FPS: snprintf(out, size, "Compteur FPS : %s", yes_no(s->showFps)); break;
@@ -210,8 +228,6 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_RECENTER: s->recenterSpeed = step(s->recenterSpeed, dir, 0.2f, 0.2f, 8.0f); break;
 	case ITEM_SENSITIVITY: s->input.steerSensitivity = step(s->input.steerSensitivity, dir, 0.1f, 0.1f, 3.0f); break;
 	case ITEM_DEADZONE: s->input.deadzone = step(s->input.deadzone, dir, 0.02f, 0.0f, 0.5f); break;
-	case ITEM_ABS: s->abs = !s->abs; break;
-	case ITEM_TCS: s->tcs = !s->tcs; break;
 	case ITEM_SIM: s->simProfile = !s->simProfile; break;
 	case ITEM_FPSLIMIT: s->fpsLimit = s->fpsLimit == 30 ? 60 : 30; break;
 	case ITEM_FPS: s->showFps = !s->showFps; break;
@@ -221,6 +237,39 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_TIME: s->timeMode = (s->timeMode + dir + F3DS_TIME_COUNT) % F3DS_TIME_COUNT; break;
 	case ITEM_ENGINE_VOLUME: s->engineVolume = step(s->engineVolume, dir, 0.1f, 0.0f, 1.0f); break;
 	case ITEM_AMBIENCE_VOLUME: s->ambienceVolume = step(s->ambienceVolume, dir, 0.1f, 0.0f, 1.0f); break;
+	default: return false;
+	}
+	return true;
+}
+
+bool settings_item_aids(int item) { return item == ITEM_AIDS; }
+
+void settings_aid_text(const F3DSSettings *s, int aid, char *out, int size)
+{
+	switch (aid) {
+	case F3DS_AID_ABS: snprintf(out, size, "ABS : %s", yes_no(s->abs)); break;
+	case F3DS_AID_TCS: snprintf(out, size, "Antipatinage (TCS) : %s", yes_no(s->tcs)); break;
+	case F3DS_AID_ESC: snprintf(out, size, "Stabilité (ESC) : %s", yes_no(s->esc)); break;
+	default: snprintf(out, size, "?"); break;
+	}
+}
+
+const char *settings_aid_help(int aid)
+{
+	switch (aid) {
+	case F3DS_AID_ABS: return "Dose le frein des roues qui bloquent.";
+	case F3DS_AID_TCS: return "Réduit le couple si ça patine.";
+	case F3DS_AID_ESC: return "Coupe du couple moteur, sans frein.";
+	default: return "";
+	}
+}
+
+bool settings_aid_toggle(F3DSSettings *s, int aid)
+{
+	switch (aid) {
+	case F3DS_AID_ABS: s->abs = !s->abs; break;
+	case F3DS_AID_TCS: s->tcs = !s->tcs; break;
+	case F3DS_AID_ESC: s->esc = !s->esc; break;
 	default: return false;
 	}
 	return true;

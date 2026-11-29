@@ -24,6 +24,7 @@ typedef enum {
 	F3DS_SCREEN_PROGRESSION,
 	F3DS_SCREEN_TRAVEL,       /* pick a destination on the island */
 	F3DS_SCREEN_ISLAND,       /* seed of the island */
+	F3DS_SCREEN_AIDS,         /* ABS, traction and stability control */
 	F3DS_SCREEN_CONFIRM_QUIT
 } F3DSScreen;
 
@@ -34,13 +35,14 @@ enum {
 	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_CARS, HOME_COUNT
 };
 enum {
-	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_WORKSHOP, PAUSE_CARS,
+	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_AIDS, PAUSE_WORKSHOP, PAUSE_CARS,
 	PAUSE_MAIN, PAUSE_COUNT
 };
 
 typedef struct {
 	F3DSScreen screen;
 	F3DSScreen settingsReturn;
+	F3DSScreen aidsReturn;     /* the pause menu or the settings */
 	int selected;
 	int homeSelected;
 	F3DSWorkshopPage page;

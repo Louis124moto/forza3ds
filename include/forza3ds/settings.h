@@ -27,11 +27,16 @@ typedef struct {
 	/* Added in version 4: keep new fields at the end. */
 	int32_t worldSeed;     /* 1..F3DS_SEED_MAX */
 	int32_t timeMode;
+	/* Added in version 5. */
+	int32_t esc;           /* stability control, engine torque only */
 } F3DSSettings;
+
+/* The driving aids, each switched on its own. */
+enum { F3DS_AID_ABS = 0, F3DS_AID_TCS, F3DS_AID_ESC, F3DS_AID_COUNT };
 
 void settings_defaults(F3DSSettings *s);
 bool settings_valid(const F3DSSettings *s);
-/* Loads the current format, or migrates a version 3 or 2 file. */
+/* Loads the current format, or migrates a version 4, 3 or 2 file. */
 bool settings_load(F3DSSettings *s, const char *path);
 bool settings_save(const F3DSSettings *s, const char *path);
 float settings_sim_dt(const F3DSSettings *s);
@@ -43,5 +48,12 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size);
 /* Returns true when the item is an input binding; *action receives it. */
 bool settings_item_binding(int item, F3DSAction *action);
 bool settings_adjust(F3DSSettings *s, int item, int dir);
+/* The entry that opens the driving aids menu. */
+bool settings_item_aids(int item);
+
+void settings_aid_text(const F3DSSettings *s, int aid, char *out, int size);
+/* One line on what the aid does. */
+const char *settings_aid_help(int aid);
+bool settings_aid_toggle(F3DSSettings *s, int aid);
 
 #endif

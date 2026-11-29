@@ -34,7 +34,7 @@ typedef struct {
 	float throttle, brake, steer;
 	int handbrake;
 	int gearUp, gearDown;
-	int absEnabled, tcsEnabled;
+	int absEnabled, tcsEnabled, escEnabled;
 	/* Camera. */
 	int toggleView;
 	float orbit;                 /* C-stick horizontal, positive = right */

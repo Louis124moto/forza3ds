@@ -194,6 +194,37 @@ static void close_settings(F3DSApp *app)
 	go(app, app->settingsReturn, app->settingsReturn == F3DS_SCREEN_MAIN ? MAIN_SETTINGS : PAUSE_SETTINGS);
 }
 
+static void open_aids(F3DSApp *app)
+{
+	app->aidsReturn = app->screen;
+	go(app, F3DS_SCREEN_AIDS, 0);
+}
+
+static void update_aids(F3DSApp *app)
+{
+	const F3DSInputState *in = &app->input;
+	const int count = F3DS_AID_COUNT + 1; /* + back */
+	move_selection(app, count);
+	const bool onBack = app->selected == count - 1;
+	if (in->menuBack || in->pausePressed || (in->menuConfirm && onBack)) {
+		autosave_settings(app);
+		if (app->aidsReturn == F3DS_SCREEN_PAUSE) {
+			go(app, F3DS_SCREEN_PAUSE, PAUSE_AIDS);
+		} else {
+			int row = 0;
+			while (row < settings_item_count() && !settings_item_aids(row))
+				++row;
+			go(app, F3DS_SCREEN_SETTINGS, row);
+		}
+		return;
+	}
+	if ((in->menuLeft || in->menuRight || in->menuConfirm) &&
+	    settings_aid_toggle(&app->settings, app->selected)) {
+		app->settingsDirty = true;
+		touch(app);
+	}
+}
+
 static void update_settings(F3DSApp *app)
 {
 	const F3DSInputState *in = &app->input;
@@ -220,6 +251,11 @@ static void update_settings(F3DSApp *app)
 	F3DSAction action;
 	if (settings_item_binding(app->selected, &action)) {
 		if (in->menuConfirm) { app->rebindAction = action; touch(app); }
+		return;
+	}
+	if (settings_item_aids(app->selected)) {
+		if (in->menuConfirm || in->menuRight)
+			open_aids(app);
 		return;
 	}
 	const int dir = in->menuLeft ? -1 : (in->menuRight || in->menuConfirm) ? 1 : 0;
@@ -386,6 +422,7 @@ static void update_pause(F3DSApp *app)
 	case PAUSE_TRAVEL: go(app, F3DS_SCREEN_TRAVEL, 0); break;
 	case PAUSE_MAP: app->mapVisible = true; touch(app); break;
 	case PAUSE_SETTINGS: open_settings(app); break;
+	case PAUSE_AIDS: open_aids(app); break;
 	case PAUSE_WORKSHOP:
 		autosave_settings(app);
 		place_car_at_start(app);
@@ -433,6 +470,7 @@ static void update_drive(F3DSApp *app, int steps)
 	app->pendingGearDown |= app->input.gearDown;
 	app->input.absEnabled = app->settings.abs;
 	app->input.tcsEnabled = app->settings.tcs;
+	app->input.escEnabled = app->settings.esc;
 	float impact = 0.0f;
 	F3DSGround ground;
 	app_ground(app, &ground);
@@ -479,6 +517,15 @@ static void update_preview_engine(F3DSApp *app, bool rev, float dt)
 		(rev ? 2.0f : 6.0f) * fmaxf(d->turboBoostBar, 0.5f) * dt);
 }
 
+/* The menus opened over a paused drive, directly or through one another. */
+static bool over_drive(const F3DSApp *app)
+{
+	if (app->screen == F3DS_SCREEN_AIDS)
+		return app->aidsReturn == F3DS_SCREEN_PAUSE ||
+			app->settingsReturn == F3DS_SCREEN_PAUSE;
+	return app->screen == F3DS_SCREEN_SETTINGS && app->settingsReturn == F3DS_SCREEN_PAUSE;
+}
+
 static bool in_garage(const F3DSApp *app)
 {
 	if (!app->worldReady)
@@ -489,7 +536,8 @@ static bool in_garage(const F3DSApp *app)
 	case F3DS_SCREEN_TRAVEL:
 		return false;
 	case F3DS_SCREEN_SETTINGS:
-		return app->settingsReturn != F3DS_SCREEN_PAUSE;
+	case F3DS_SCREEN_AIDS:
+		return !over_drive(app);
 	default:
 		return true;
 	}
@@ -549,6 +597,7 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	case F3DS_SCREEN_TRAVEL: update_travel(app); break;
 	case F3DS_SCREEN_ISLAND: update_island(app); break;
 	case F3DS_SCREEN_SETTINGS: update_settings(app); break;
+	case F3DS_SCREEN_AIDS: update_aids(app); break;
 	case F3DS_SCREEN_PROGRESSION:
 		if (app->input.menuBack || app->input.menuConfirm)
 			go(app, F3DS_SCREEN_MAIN, MAIN_PROGRESSION);
@@ -571,8 +620,7 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 			app->camera.eye.y = fmaxf(app->camera.eye.y, fmaxf(world_height(&app->world, x, z),
 				world_water_level(&app->world, x, z)) + 0.6f);
 		}
-	} else if (app->screen == F3DS_SCREEN_PAUSE ||
-		   (app->screen == F3DS_SCREEN_SETTINGS && !in_garage(app))) {
+	} else if (app->screen == F3DS_SCREEN_PAUSE || (over_drive(app) && !in_garage(app))) {
 		/* Preview camera settings without letting the pause inputs move it. */
 		F3DSInputState still;
 		memset(&still, 0, sizeof(still));
@@ -654,9 +702,8 @@ void app_view(const F3DSApp *app, F3DSView *v)
 
 bool app_audio_paused(const F3DSApp *app)
 {
-	if (app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_TRAVEL)
-		return true;
-	return app->screen == F3DS_SCREEN_SETTINGS && app->settingsReturn == F3DS_SCREEN_PAUSE;
+	return app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_TRAVEL ||
+		over_drive(app);
 }
 
 void app_audio_params(F3DSApp *app, F3DSSynthParams *p)
@@ -676,5 +723,6 @@ void app_audio_params(F3DSApp *app, F3DSSynthParams *p)
 	p->active = !app_audio_paused(app) && app->screen != F3DS_SCREEN_MAIN &&
 		app->screen != F3DS_SCREEN_ISLAND &&
 		app->screen != F3DS_SCREEN_PROGRESSION && app->screen != F3DS_SCREEN_CONFIRM_QUIT &&
-		!(app->screen == F3DS_SCREEN_SETTINGS && app->settingsReturn == F3DS_SCREEN_MAIN);
+		!((app->screen == F3DS_SCREEN_SETTINGS || app->screen == F3DS_SCREEN_AIDS) &&
+		  app->settingsReturn == F3DS_SCREEN_MAIN);
 }

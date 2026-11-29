@@ -116,6 +116,20 @@ static void settings_files(const char *dir)
 	CHECK(b.chaseDistance == 7.5f && b.drawDistance == F3DS_DRAW_FAR);
 	CHECK(b.worldSeed == 2027 && b.timeMode == F3DS_TIME_CYCLE);
 
+	/* Version 4 files keep every choice, stability control starts on. */
+	snprintf(path, sizeof(path), "%s/v4.bin", dir);
+	settings_defaults(&a);
+	a.abs = 0;
+	a.worldSeed = 99;
+	a.esc = 0; /* not part of the old record */
+	CHECK(save_write(path, 0x46334453u, 4u, &a, offsetof(F3DSSettings, esc), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(!b.abs && b.tcs && b.worldSeed == 99 && b.esc == 1);
+	CHECK(settings_save(&a, path) && settings_load(&b, path) && !b.esc);
+	a.esc = 2;
+	CHECK(!settings_valid(&a));
+	a.esc = 1;
+
 	/* The island seed and time of day are saved and bounded. */
 	a.worldSeed = 4321;
 	a.timeMode = F3DS_TIME_NIGHT;

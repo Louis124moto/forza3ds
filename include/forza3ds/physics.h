@@ -15,6 +15,12 @@ typedef struct {
 	float (*water)(const void *ctx, float x, float z);
 } F3DSGround;
 
+/* Largest road wheel angle the controls ask for at a speed (m/s). Depends on
+ * nothing else: it is a steering ratio, not a driving aid. */
+float physics_steering_lock(const F3DSVehicleDef *def, float speed);
+/* Height of the small irregularities (bumps, ruts) of a surface at a point. */
+float physics_surface_relief(F3DSSurface surface, float x, float z);
+
 /* Rest the car on the ground at (pos.x, pos.z), facing yaw. */
 void physics_place(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSGround *ground,
 	FVec3 pos, float yaw);
