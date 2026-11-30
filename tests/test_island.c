@@ -295,6 +295,120 @@ static void check_island(const F3DSWorld *w)
 }
 
 /* Decor: reproducible, bounded, off the road, and driven by the details seed. */
+static bool is_tree(int kind)
+{
+	return kind == F3DS_PROP_PINE || kind == F3DS_PROP_CEDAR || kind == F3DS_PROP_OAK ||
+		kind == F3DS_PROP_MAPLE || kind == F3DS_PROP_BAMBOO || kind == F3DS_PROP_SAKURA;
+}
+
+/* Whether a tree or a bush grows within "reach" of a point. */
+static bool wooded(const F3DSWorld *w, float x, float z, float reach)
+{
+	const int gi = (int)((x + w->half) / PLANT_STEP), gj = (int)((z + w->half) / PLANT_STEP);
+	const int n = (int)(reach / PLANT_STEP) + 1;
+	for (int j = gj - n; j <= gj + n; ++j)
+		for (int i = gi - n; i <= gi + n; ++i) {
+			F3DSProp p;
+			if (props_plant(w, i, j, &p) && p.kind != F3DS_PROP_ROCK &&
+			    hypotf(p.x - x, p.z - z) <= reach)
+				return true;
+		}
+	return false;
+}
+
+/* Forests are closed woods, with edges and clearings. */
+static void check_forests(const F3DSWorld *w)
+{
+	int deep = 0, covered = 0, clearings = 0, forest = 0, open = 0, openWooded = 0, outside = 0;
+	for (float z = -w->half + 40.0f; z < w->half - 40.0f; z += 23.0f)
+		for (float x = -w->half + 40.0f; x < w->half - 40.0f; x += 23.0f) {
+			const F3DSBiome b = world_biome(w, x, z);
+			const float canopy = props_canopy(w, x, z);
+			outside += !(canopy >= 0.0f && canopy <= 1.0f);
+			if (b == F3DS_BIOME_FOREST) {
+				++forest;
+				clearings += canopy < 0.05f;
+			} else if (b == F3DS_BIOME_CITY || b == F3DS_BIOME_BEACH) {
+				++open;
+				openWooded += canopy > 0.5f;
+			}
+			bool inside = b == F3DS_BIOME_FOREST || b == F3DS_BIOME_BAMBOO;
+			for (int k = 0; k < 8 && inside; ++k)
+				inside = world_biome(w, x + (k % 3 - 1) * 40.0f, z + ((k / 3) % 3 - 1) * 40.0f) == b;
+			F3DSRoadHit hit;
+			if (!inside || canopy < 0.99f || world_road_nearest(w, x, z, 20.0f, &hit) ||
+			    world_water_level(w, x, z) != WORLD_DRY ||
+			    fabsf(world_terrain_height(w, x + 8.0f, z) - world_terrain_height(w, x - 8.0f, z)) > 6.0f ||
+			    fabsf(world_terrain_height(w, x, z + 8.0f) - world_terrain_height(w, x, z - 8.0f)) > 6.0f)
+				continue;
+			++deep;
+			covered += wooded(w, x, z, 10.0f);
+		}
+	printf("  forest: %d / %d deep points under trees, %d%% of the woods are clearings\n", covered, deep,
+		forest ? 100 * clearings / forest : 0);
+	CHECK(deep > 200);
+	CHECKF(covered * 100 >= deep * 97, "%d of %d", covered, deep);
+	CHECKF(clearings * 100 > forest && clearings * 100 < forest * 30, "%d of %d", clearings, forest);
+	CHECKF(open > 20 && openWooded * 20 < open, "%d of %d", openWooded, open);
+	CHECK(outside == 0);
+}
+
+/* Collisions see the very plants that are drawn, and the setting thins them. */
+static void check_plants(F3DSWorld *w)
+{
+	static F3DSSector full, thin;
+	static F3DSScenery scenery;
+	int sectors = 0, missing = 0, solid = 0, trees = 0;
+	scenery_reset(&scenery, w, false);
+	for (int sz = 1; sz < w->sectors && sectors < 4; sz += 3)
+		for (int sx = 1; sx < w->sectors && sectors < 4; sx += 2) {
+			props_build(w, sx, sz, &full);
+			int here = 0;
+			for (int i = 0; i < full.propCount; ++i)
+				here += is_tree(full.props[i].kind);
+			if (here < 500)
+				continue;
+			++sectors;
+			trees += here;
+			for (int i = 0; i < full.propCount; i += 7) {
+				const F3DSProp *p = &full.props[i];
+				F3DSCollider c, near[64];
+				if (!(p->flags & F3DS_PROP_PLANT) || !props_collider(p, &c))
+					continue;
+				++solid;
+				const int n = scenery_colliders(&scenery, p->x + 2.0f, p->z - 3.0f, 8.0f, near, 64);
+				bool found = false;
+				for (int k = 0; k < n && !found; ++k)
+					found = near[k].x == c.x && near[k].z == c.z && near[k].hx == c.hx;
+				missing += !found;
+			}
+			w->vegetation = 25;
+			props_build(w, sx, sz, &thin);
+			w->vegetation = 100;
+			int left = 0, strangers = 0, rocks = 0, rocksLeft = 0;
+			for (int i = 0; i < full.propCount; ++i)
+				rocks += full.props[i].kind == F3DS_PROP_ROCK;
+			for (int i = 0; i < thin.propCount; ++i) {
+				const F3DSProp *p = &thin.props[i];
+				rocksLeft += p->kind == F3DS_PROP_ROCK;
+				if (!is_tree(p->kind))
+					continue;
+				++left;
+				bool found = false;
+				for (int k = 0; k < full.propCount && !found; ++k)
+					found = full.props[k].x == p->x && full.props[k].z == p->z &&
+						full.props[k].kind == p->kind;
+				strangers += !found;
+			}
+			CHECKF(left * 100 > here * 15 && left * 100 < here * 35, "%d of %d", left, here);
+			CHECKF(strangers == 0, "%d new trees", strangers);
+			CHECK(rocks == rocksLeft);
+		}
+	printf("  woods: %d trees in %d sectors, %d colliders compared\n", trees, sectors, solid);
+	CHECK(sectors > 0 && solid > 20);
+	CHECKF(missing == 0, "%d trunks without collision", missing);
+}
+
 static void check_props(F3DSWorld *w)
 {
 	static F3DSSector a, b;
@@ -342,7 +456,7 @@ static void check_props(F3DSWorld *w)
 	w->detail--;
 
 	/* The cache serves the same sector without rebuilding it. */
-	scenery_reset(&scenery, w);
+	scenery_reset(&scenery, w, false);
 	F3DSCollider out[64];
 	const int n = scenery_colliders(&scenery, w->sites[0].x, w->sites[0].z, 40.0f, out, 64);
 	CHECK(n > 0 && n <= 64);
@@ -354,7 +468,9 @@ static void check_props(F3DSWorld *w)
 	CHECK(scenery.builds >= builds + 20);
 	CHECK(scenery_colliders(&scenery, 1e6f, 1e6f, 10.0f, out, 64) == 0);
 	/* The start is clear. */
-	CHECK(scenery_colliders(&scenery, w->spawnX, w->spawnZ, 2.5f, out, 64) >= 0);
+	CHECK(scenery_colliders(&scenery, w->spawnX, w->spawnZ, 2.5f, out, 64) == 0);
+	check_forests(w);
+	check_plants(w);
 }
 
 void test_island(void)

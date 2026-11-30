@@ -2,12 +2,15 @@
  * buildings are never affected. */
 #include <string.h>
 #include "catalog.h"
+#include "noise.h"
 #include "props.h"
 #include "rng.h"
 
-#define TREE_GRID 18                      /* candidates per axis and sector */
-#define TREE_STEP (WORLD_SECTOR / TREE_GRID)
 #define SALT_PROPS 0x5CE7E417u
+#define SALT_PLANTS 0x71EE5EEDu
+/* How far the outline of a biome wanders, so that woods have ragged edges. */
+#define EDGE_WARP 18.0f
+#define EDGE_PROBE 14.0f
 
 static bool add(F3DSSector *s, int kind, float x, float y, float z, float yaw, float scale, int variant)
 {
@@ -16,7 +19,7 @@ static bool add(F3DSSector *s, int kind, float x, float y, float z, float yaw, f
 	F3DSProp *p = &s->props[s->propCount++];
 	p->kind = (uint8_t)kind;
 	p->variant = (uint8_t)variant;
-	p->reserved = 0;
+	p->flags = 0;
 	p->x = x;
 	p->y = y;
 	p->z = z;
@@ -25,19 +28,26 @@ static bool add(F3DSSector *s, int kind, float x, float y, float z, float yaw, f
 	return true;
 }
 
-/* Distance from (x, z) to the closest asphalt or dirt edge; large when far. */
-static float road_clearance(const F3DSWorld *w, float x, float z)
+/* Distance from (x, z) to the closest asphalt or dirt edge, looked for within
+ * "reach" of the centre line; large when there is none. */
+static float road_clearance(const F3DSWorld *w, float x, float z, float reach)
 {
 	F3DSRoadHit hit;
-	return world_road_nearest(w, x, z, 26.0f, &hit) ? hit.distance - hit.half : 100.0f;
+	return world_road_nearest(w, x, z, reach, &hit) ? hit.distance - hit.half : 100.0f;
 }
 
-/* Whether a disc overlaps a building of the sector or of its neighbours. */
+/* Whether a disc overlaps a building. */
 static bool near_building(const F3DSWorld *w, float x, float z, float radius, const F3DSBuilding *ignore)
 {
-	const int cx = (int)((x + w->half) / WORLD_SECTOR), cz = (int)((z + w->half) / WORLD_SECTOR);
-	for (int j = cz - 1; j <= cz + 1; ++j)
-		for (int i = cx - 1; i <= cx + 1; ++i) {
+	/* Buildings belong to the sector of their centre and are at most this
+	 * large around it. */
+	const float reach = radius + 32.0f;
+	const int i0 = (int)floorf((x - reach + w->half) / WORLD_SECTOR);
+	const int i1 = (int)floorf((x + reach + w->half) / WORLD_SECTOR);
+	const int j0 = (int)floorf((z - reach + w->half) / WORLD_SECTOR);
+	const int j1 = (int)floorf((z + reach + w->half) / WORLD_SECTOR);
+	for (int j = j0; j <= j1; ++j)
+		for (int i = i0; i <= i1; ++i) {
 			if (i < 0 || j < 0 || i >= w->sectors || j >= w->sectors)
 				continue;
 			const int c = j * w->sectors + i;
@@ -46,6 +56,9 @@ static bool near_building(const F3DSWorld *w, float x, float z, float radius, co
 				if (b == ignore || b->kind == F3DS_BUILD_TORII)
 					continue;
 				const float dx = x - b->x, dz = z - b->z;
+				const float far = radius + b->hx + b->hz;
+				if (fabsf(dx) > far || fabsf(dz) > far)
+					continue;
 				const float co = cosf(b->yaw), si = sinf(b->yaw);
 				const float u = fmaxf(fabsf(dx * co - dz * si) - b->hx, 0.0f);
 				const float v = fmaxf(fabsf(dx * si + dz * co) - b->hz, 0.0f);
@@ -56,69 +69,260 @@ static bool near_building(const F3DSWorld *w, float x, float z, float radius, co
 	return false;
 }
 
-typedef struct { uint8_t kind, share; } Mix;
-typedef struct { float density; Mix mix[4]; } Flora;
-
-static const Flora flora[F3DS_BIOME_COUNT] = {
-	[F3DS_BIOME_BEACH] = { 0.07f, { { F3DS_PROP_PALM, 80 }, { F3DS_PROP_ROCK, 20 } } },
-	[F3DS_BIOME_COAST] = { 0.17f, { { F3DS_PROP_PINE, 55 }, { F3DS_PROP_ROCK, 25 }, { F3DS_PROP_BUSH, 20 } } },
-	[F3DS_BIOME_PLAIN] = { 0.09f, { { F3DS_PROP_SAKURA, 20 }, { F3DS_PROP_PINE, 25 }, { F3DS_PROP_BUSH, 45 }, { F3DS_PROP_ROCK, 10 } } },
-	[F3DS_BIOME_FARM] = { 0.08f, { { F3DS_PROP_HAY, 60 }, { F3DS_PROP_BUSH, 30 }, { F3DS_PROP_SAKURA, 10 } } },
-	[F3DS_BIOME_FOREST] = { 0.78f, { { F3DS_PROP_CEDAR, 45 }, { F3DS_PROP_PINE, 33 }, { F3DS_PROP_MAPLE, 14 }, { F3DS_PROP_BUSH, 8 } } },
-	[F3DS_BIOME_BAMBOO] = { 0.86f, { { F3DS_PROP_BAMBOO, 92 }, { F3DS_PROP_BUSH, 8 } } },
-	[F3DS_BIOME_HIGHLAND] = { 0.24f, { { F3DS_PROP_PINE, 50 }, { F3DS_PROP_ROCK, 30 }, { F3DS_PROP_BUSH, 20 } } },
-	[F3DS_BIOME_ROCK] = { 0.20f, { { F3DS_PROP_ROCK, 85 }, { F3DS_PROP_PINE, 15 } } },
-	[F3DS_BIOME_SNOW] = { 0.12f, { { F3DS_PROP_ROCK, 60 }, { F3DS_PROP_PINE, 40 } } },
-	[F3DS_BIOME_LAKE] = { 0.08f, { { F3DS_PROP_BUSH, 60 }, { F3DS_PROP_ROCK, 40 } } },
-	[F3DS_BIOME_RIVER] = { 0.10f, { { F3DS_PROP_BUSH, 55 }, { F3DS_PROP_ROCK, 45 } } },
-	[F3DS_BIOME_VILLAGE] = { 0.12f, { { F3DS_PROP_SAKURA, 55 }, { F3DS_PROP_BUSH, 45 } } },
-	[F3DS_BIOME_CITY] = { 0.04f, { { F3DS_PROP_SAKURA, 50 }, { F3DS_PROP_BUSH, 50 } } },
-	[F3DS_BIOME_INDUSTRY] = { 0.03f, { { F3DS_PROP_BUSH, 60 }, { F3DS_PROP_ROCK, 40 } } },
-};
-
-static void vegetation(const F3DSWorld *w, F3DSSector *s, F3DSRng *r, float x0, float z0)
-{
-	for (int j = 0; j < TREE_GRID; ++j)
-		for (int i = 0; i < TREE_GRID; ++i) {
-			/* Draw every value so that a rejected spot does not shift the
-			 * ones after it. */
-			const float x = x0 + (i + rng_range(r, 0.1f, 0.9f)) * TREE_STEP;
-			const float z = z0 + (j + rng_range(r, 0.1f, 0.9f)) * TREE_STEP;
-			const float chance = rng_float(r), pick = rng_float(r) * 100.0f;
-			const float scale = rng_range(r, 0.75f, 1.35f), yaw = rng_range(r, 0.0f, 2.0f * F3DS_PI);
-			const F3DSBiome biome = world_biome(w, x, z);
-			const Flora *f = &flora[biome];
-			if (chance >= f->density)
-				continue;
-			int kind = -1;
-			float total = 0.0f;
-			for (int k = 0; k < 4 && kind < 0; ++k) {
-				total += f->mix[k].share;
-				if (pick < total)
-					kind = f->mix[k].kind;
-			}
-			if (kind < 0)
-				continue;
-			const float y = world_terrain_height(w, x, z);
-			const float water = world_water_level(w, x, z);
-			if (y < 0.5f || (water != WORLD_DRY && water > y - 0.1f))
-				continue;
-			const float slope = fabsf(world_terrain_height(w, x + 3.0f, z) - y) +
-				fabsf(world_terrain_height(w, x, z + 3.0f) - y);
-			if (slope > 4.2f && kind != F3DS_PROP_ROCK)
-				continue;
-			const bool small = kind == F3DS_PROP_BUSH;
-			if (road_clearance(w, x, z) < (small ? 2.5f : 4.5f) || near_building(w, x, z, 2.5f, NULL) ||
-			    world_ramp_height(w, x, z) >= 0.0f)
-				continue;
-			add(s, kind, x, y, z, yaw, scale, biome == F3DS_BIOME_SNOW ? 1 : (int)(pick) & 1);
-		}
-}
+/* --------------------------------------------------------------- plants -- */
 
 static bool settled(F3DSBiome b)
 {
 	return b == F3DS_BIOME_CITY || b == F3DS_BIOME_VILLAGE || b == F3DS_BIOME_INDUSTRY;
 }
+
+static bool woodland(F3DSBiome b) { return b == F3DS_BIOME_FOREST || b == F3DS_BIOME_BAMBOO; }
+
+/* The biome as plants see it: its outline wanders, but never into a town. */
+static F3DSBiome plant_biome(const F3DSWorld *w, float x, float z)
+{
+	const F3DSBiome here = world_biome(w, x, z);
+	if (settled(here) || here == F3DS_BIOME_OCEAN)
+		return here;
+	const float wx = x + EDGE_WARP * noise2(w->seed ^ 0xED6E1u, x / 37.0f, z / 37.0f);
+	const float wz = z + EDGE_WARP * noise2(w->seed ^ 0xED6E2u, x / 37.0f, z / 37.0f);
+	const F3DSBiome there = world_biome(w, wx, wz);
+	return settled(there) || there == F3DS_BIOME_OCEAN ? here : there;
+}
+
+static float ramp01(float v, float from, float to) { return clampf((v - from) / (to - from), 0.0f, 1.0f); }
+
+/* Tree cover of a spot whose plant biome is known. Woods have clearings; open
+ * country has groves. */
+static float cover_of(const F3DSWorld *w, F3DSBiome biome, float x, float z)
+{
+	switch (biome) {
+	case F3DS_BIOME_FOREST:
+		return 1.0f - ramp01(noise2(w->seed ^ 0xC1EA4u, x / 83.0f, z / 83.0f), 0.34f, 0.46f);
+	case F3DS_BIOME_BAMBOO:
+		return 1.0f - ramp01(noise2(w->seed ^ 0xC1EA4u, x / 61.0f, z / 61.0f), 0.44f, 0.52f);
+	case F3DS_BIOME_PLAIN:
+		return ramp01(noise2(w->seed ^ 0x960BEu, x / 67.0f, z / 67.0f), 0.28f, 0.40f);
+	case F3DS_BIOME_COAST:
+	case F3DS_BIOME_HIGHLAND:
+		return ramp01(noise2(w->seed ^ 0x960BEu, x / 74.0f, z / 74.0f), 0.16f, 0.32f);
+	case F3DS_BIOME_SNOW:
+		return 0.7f * ramp01(noise2(w->seed ^ 0x960BEu, x / 58.0f, z / 58.0f), 0.30f, 0.44f);
+	default:
+		return 0.0f;
+	}
+}
+
+float props_canopy(const F3DSWorld *w, float x, float z)
+{
+	if (!w->height)
+		return 0.0f;
+	const float cover = cover_of(w, plant_biome(w, x, z), x, z);
+	return cover * (0.25f + 0.75f * (float)w->vegetation / 100.0f);
+}
+
+typedef struct { uint8_t kind, share; } Mix;
+#define MIXES 4
+
+static int choose(const Mix *mix, float pick)
+{
+	float total = 0.0f;
+	for (int k = 0; k < MIXES; ++k) {
+		total += mix[k].share;
+		if (pick < total)
+			return mix[k].kind;
+	}
+	return mix[0].kind;
+}
+
+/* Field boundaries match the patchwork drawn on farmland. */
+static bool on_hedge(const F3DSWorld *w, float x, float z)
+{
+	const int li = (int)lrintf(x / 48.0f), lj = (int)lrintf(z / 40.0f);
+	if (fabsf(x - li * 48.0f) < 3.4f &&
+	    (hash_2d(w->seed ^ 0x4ED6Eu, li, (int)floorf(z / 40.0f)) % 100u) < 42u)
+		return true;
+	return fabsf(z - lj * 40.0f) < 3.4f &&
+		(hash_2d(w->seed ^ 0x4ED6Fu, (int)floorf(x / 48.0f), lj) % 100u) < 42u;
+}
+
+/* Trees of one species stand together. */
+static int forest_tree(const F3DSWorld *w, float x, float z, float pick, float other)
+{
+	static const uint8_t any[4] = { F3DS_PROP_CEDAR, F3DS_PROP_PINE, F3DS_PROP_OAK, F3DS_PROP_MAPLE };
+	if (pick >= 80.0f)
+		return any[(int)(other * 3.999f)];
+	if (noise2(w->seed ^ 0x3A91Eu, x / 71.0f, z / 71.0f) > 0.40f)
+		return F3DS_PROP_MAPLE;
+	const float stand = noise2(w->seed ^ 0x57A2Du, x / 127.0f, z / 127.0f);
+	return stand < -0.14f ? F3DS_PROP_CEDAR : stand > 0.14f ? F3DS_PROP_OAK : F3DS_PROP_PINE;
+}
+
+/* Whether the cell grows something, at a position already drawn. */
+static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out)
+{
+	/* Draw every value so that the choices stay independent of each other. */
+	const float chance = rng_float(r), pick = rng_float(r) * 100.0f, other = rng_float(r);
+	float scale = rng_range(r, 0.75f, 1.35f);
+	const float yaw = rng_range(r, 0.0f, 2.0f * F3DS_PI), thin = rng_float(r) * 100.0f;
+	const F3DSBiome biome = plant_biome(w, x, z);
+	if (biome == F3DS_BIOME_OCEAN)
+		return false;
+	const float cover = cover_of(w, biome, x, z);
+	float density = 0.0f;
+	bool dense = false;
+	int kind = -1;
+	switch (biome) {
+	case F3DS_BIOME_FOREST:
+	case F3DS_BIOME_BAMBOO: {
+		/* The border of a wood is thinner and bushier than its heart. */
+		int inside = 0;
+		for (int k = 0; k < 4; ++k)
+			inside += woodland(plant_biome(w, x + (k == 0) * EDGE_PROBE - (k == 1) * EDGE_PROBE,
+				z + (k == 2) * EDGE_PROBE - (k == 3) * EDGE_PROBE));
+		const bool heart = inside == 4 && cover >= 0.99f;
+		density = 0.03f + cover * (heart ? 0.80f : 0.30f + 0.08f * inside);
+		const float bushes = heart ? 0.05f : cover < 0.5f ? 0.75f : 0.30f;
+		if (other * 31.0f - floorf(other * 31.0f) < bushes)
+			kind = F3DS_PROP_BUSH;
+		else if (biome == F3DS_BIOME_BAMBOO)
+			kind = F3DS_PROP_BAMBOO;
+		else
+			kind = forest_tree(w, x, z, pick, other);
+		dense = heart;
+		break;
+	}
+	case F3DS_BIOME_PLAIN: {
+		static const Mix grove[MIXES] = { { F3DS_PROP_OAK, 58 }, { F3DS_PROP_SAKURA, 12 },
+			{ F3DS_PROP_PINE, 14 }, { F3DS_PROP_BUSH, 16 } };
+		static const Mix open[MIXES] = { { F3DS_PROP_BUSH, 55 }, { F3DS_PROP_OAK, 22 },
+			{ F3DS_PROP_SAKURA, 10 }, { F3DS_PROP_ROCK, 13 } };
+		density = cover > 0.0f ? 0.14f + 0.58f * cover : 0.014f;
+		kind = choose(cover > 0.0f ? grove : open, pick);
+		dense = cover >= 0.99f;
+		break;
+	}
+	case F3DS_BIOME_FARM: {
+		static const Mix hedge[MIXES] = { { F3DS_PROP_BUSH, 72 }, { F3DS_PROP_OAK, 28 } };
+		static const Mix field[MIXES] = { { F3DS_PROP_HAY, 72 }, { F3DS_PROP_BUSH, 28 } };
+		const bool line = on_hedge(w, x, z);
+		density = line ? 0.85f : 0.017f;
+		kind = choose(line ? hedge : field, pick);
+		if (line && kind == F3DS_PROP_BUSH)
+			scale += 0.45f;
+		break;
+	}
+	case F3DS_BIOME_COAST: {
+		static const Mix grove[MIXES] = { { F3DS_PROP_PINE, 78 }, { F3DS_PROP_BUSH, 14 }, { F3DS_PROP_ROCK, 8 } };
+		static const Mix open[MIXES] = { { F3DS_PROP_PINE, 30 }, { F3DS_PROP_ROCK, 32 }, { F3DS_PROP_BUSH, 38 } };
+		density = cover > 0.0f ? 0.12f + 0.52f * cover : 0.032f;
+		kind = choose(cover > 0.0f ? grove : open, pick);
+		dense = cover >= 0.99f;
+		break;
+	}
+	case F3DS_BIOME_HIGHLAND: {
+		static const Mix grove[MIXES] = { { F3DS_PROP_PINE, 88 }, { F3DS_PROP_BUSH, 8 }, { F3DS_PROP_ROCK, 4 } };
+		static const Mix open[MIXES] = { { F3DS_PROP_ROCK, 50 }, { F3DS_PROP_PINE, 22 }, { F3DS_PROP_BUSH, 28 } };
+		density = cover > 0.0f ? 0.12f + 0.55f * cover : 0.030f;
+		kind = choose(cover > 0.0f ? grove : open, pick);
+		dense = cover >= 0.99f;
+		break;
+	}
+	case F3DS_BIOME_SNOW: {
+		static const Mix grove[MIXES] = { { F3DS_PROP_PINE, 92 }, { F3DS_PROP_ROCK, 8 } };
+		static const Mix open[MIXES] = { { F3DS_PROP_ROCK, 72 }, { F3DS_PROP_PINE, 28 } };
+		density = cover > 0.0f ? 0.08f + 0.55f * cover : 0.014f;
+		kind = choose(cover > 0.0f ? grove : open, pick);
+		break;
+	}
+	default: {
+		static const Mix open[F3DS_BIOME_COUNT][MIXES] = {
+			[F3DS_BIOME_BEACH] = { { F3DS_PROP_PALM, 80 }, { F3DS_PROP_ROCK, 20 } },
+			[F3DS_BIOME_ROCK] = { { F3DS_PROP_ROCK, 85 }, { F3DS_PROP_PINE, 15 } },
+			[F3DS_BIOME_LAKE] = { { F3DS_PROP_BUSH, 60 }, { F3DS_PROP_ROCK, 40 } },
+			[F3DS_BIOME_RIVER] = { { F3DS_PROP_BUSH, 55 }, { F3DS_PROP_ROCK, 45 } },
+			[F3DS_BIOME_VILLAGE] = { { F3DS_PROP_SAKURA, 55 }, { F3DS_PROP_BUSH, 45 } },
+			[F3DS_BIOME_CITY] = { { F3DS_PROP_SAKURA, 50 }, { F3DS_PROP_BUSH, 50 } },
+			[F3DS_BIOME_INDUSTRY] = { { F3DS_PROP_BUSH, 60 }, { F3DS_PROP_ROCK, 40 } },
+		};
+		static const float spread[F3DS_BIOME_COUNT] = {
+			[F3DS_BIOME_BEACH] = 0.018f, [F3DS_BIOME_ROCK] = 0.040f, [F3DS_BIOME_LAKE] = 0.020f,
+			[F3DS_BIOME_RIVER] = 0.024f, [F3DS_BIOME_VILLAGE] = 0.060f, [F3DS_BIOME_CITY] = 0.012f,
+			[F3DS_BIOME_INDUSTRY] = 0.008f,
+		};
+		density = spread[biome];
+		if (density > 0.0f)
+			kind = choose(open[biome], pick);
+		break;
+	}
+	}
+	if (kind < 0 || chance >= density)
+		return false;
+	const bool rock = kind == F3DS_PROP_ROCK;
+	/* The vegetation setting removes plants; the remaining ones spread out. */
+	if (!rock && thin >= (float)w->vegetation)
+		return false;
+	if (dense)
+		scale *= 1.0f + 0.35f * (float)(100 - w->vegetation) / 100.0f;
+
+	const float y = world_terrain_height(w, x, z);
+	if (y < 0.5f)
+		return false;
+	const float water = world_water_level(w, x, z);
+	if (water != WORLD_DRY && water > y - 0.1f)
+		return false;
+	if (!rock && fabsf(world_terrain_height(w, x + 3.0f, z) - y) +
+	    fabsf(world_terrain_height(w, x, z + 3.0f) - y) > 4.2f)
+		return false;
+	const bool small = kind == F3DS_PROP_BUSH;
+	if (road_clearance(w, x, z, 14.0f) < (small ? 2.5f : 4.5f) ||
+	    near_building(w, x, z, settled(biome) || small ? 2.5f : 4.0f, NULL))
+		return false;
+	/* Nothing grows on a ramp, its run-up or its landing. */
+	for (int i = 0; i < w->rampCount; ++i) {
+		const F3DSRamp *q = &w->ramps[i];
+		const float dx = x - q->x, dz = z - q->z;
+		if (fabsf(dx) > 90.0f || fabsf(dz) > 90.0f)
+			continue;
+		const float s = sinf(q->yaw), c = cosf(q->yaw);
+		const float along = dx * s + dz * c, across = dx * c - dz * s;
+		if (along > -20.0f && along < q->length + 45.0f && fabsf(across) < q->width * 0.5f + 5.0f)
+			return false;
+	}
+	/* High up, only snow pines are left. */
+	const bool high = biome == F3DS_BIOME_SNOW || y > 0.72f * w->peakHeight;
+	if (high && (kind == F3DS_PROP_CEDAR || kind == F3DS_PROP_OAK || kind == F3DS_PROP_MAPLE))
+		kind = F3DS_PROP_PINE;
+	*out = (F3DSProp){ x, y, z, yaw, scale, (uint8_t)kind,
+		(uint8_t)(biome == F3DS_BIOME_SNOW ? 1 : (int)pick & 1),
+		(uint16_t)(F3DS_PROP_PLANT | (dense ? F3DS_PROP_DENSE : 0)) };
+	/* Only snow pines come in a white variant. */
+	if (kind == F3DS_PROP_PINE && biome != F3DS_BIOME_SNOW)
+		out->variant = 0;
+	return true;
+}
+
+/* Position and random numbers of a grid cell. */
+static F3DSRng plant_spot(const F3DSWorld *w, int gi, int gj, float *x, float *z)
+{
+	const uint32_t seed = hash_seed(hash_seed(w->seed, SALT_PLANTS), w->detail);
+	F3DSRng r = rng_make(hash_2d(seed, gi, gj));
+	*x = (gi + rng_range(&r, 0.08f, 0.92f)) * PLANT_STEP - w->half;
+	*z = (gj + rng_range(&r, 0.08f, 0.92f)) * PLANT_STEP - w->half;
+	return r;
+}
+
+bool props_plant(const F3DSWorld *w, int gi, int gj, F3DSProp *out)
+{
+	const int cells = w->sectors * PLANT_CELLS;
+	if (!w->height || gi < 0 || gj < 0 || gi >= cells || gj >= cells)
+		return false;
+	float x, z;
+	F3DSRng r = plant_spot(w, gi, gj, &x, &z);
+	return grow(w, x, z, &r, out);
+}
+
+/* ------------------------------------------------------- made by people -- */
 
 /* Lamps, poles and guard rails along the road segments that start here. */
 static void roadside(const F3DSWorld *w, F3DSSector *s)
@@ -152,7 +356,7 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 					const float drop = (a->y + b->y) * 0.5f - world_terrain_height(w,
 						mx + nx * side * 17.0f, mz + nz * side * 17.0f);
 					if ((bridge || (paved && !town && drop > 3.2f)) &&
-					    road_clearance(w, mx, mz) > 0.35f && s->railCount < PROPS_RAIL_MAX) {
+					    road_clearance(w, mx, mz, 14.0f) > 0.35f && s->railCount < PROPS_RAIL_MAX) {
 						F3DSRail *rail = &s->rails[s->railCount++];
 						rail->ax = a->x + nx * off;
 						rail->az = a->z + nz * off;
@@ -172,7 +376,7 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 				const float side = lamp && (n / 4) % 2 ? -1.0f : 1.0f;
 				const float off = (half + (lamp ? 1.1f : 3.2f)) * side;
 				const float x = a->x + nx * off, z = a->z + nz * off;
-				if (road_clearance(w, x, z) < 0.8f || near_building(w, x, z, 0.4f, NULL))
+				if (road_clearance(w, x, z, 14.0f) < 0.8f || near_building(w, x, z, 0.4f, NULL))
 					continue;
 				const float y = world_terrain_height(w, x, z);
 				const float water = world_water_level(w, x, z);
@@ -213,7 +417,7 @@ static void around_buildings(const F3DSWorld *w, F3DSSector *s, F3DSRng *r)
 		bool free = y > 1.0f && fabsf(y - b->y) < 1.5f;
 		for (int e = -1; e <= 1 && free; ++e) {
 			const float px = x + e * 1.6f * si, pz = z + e * 1.6f * co;
-			free = road_clearance(w, px, pz) > 1.4f && !near_building(w, px, pz, 1.1f, b) &&
+			free = road_clearance(w, px, pz, 14.0f) > 1.4f && !near_building(w, px, pz, 1.1f, b) &&
 				world_water_level(w, px, pz) == WORLD_DRY;
 		}
 		if (free)
@@ -221,7 +425,15 @@ static void around_buildings(const F3DSWorld *w, F3DSSector *s, F3DSRng *r)
 	}
 }
 
-void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out)
+static void structures(const F3DSWorld *w, F3DSSector *out)
+{
+	const uint32_t seed = hash_seed(hash_seed(w->seed, SALT_PROPS), w->detail);
+	F3DSRng r = rng_make(hash_2d(seed, out->sx, out->sz));
+	roadside(w, out);
+	around_buildings(w, out, &r);
+}
+
+static void build(const F3DSWorld *w, int sx, int sz, F3DSSector *out, bool plants)
 {
 	out->sx = sx;
 	out->sz = sz;
@@ -229,14 +441,19 @@ void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out)
 	out->railCount = 0;
 	if (!w->height || sx < 0 || sz < 0 || sx >= w->sectors || sz >= w->sectors)
 		return;
-	const uint32_t seed = hash_seed(hash_seed(w->seed, SALT_PROPS), w->detail);
-	F3DSRng r = rng_make(hash_2d(seed, sx, sz));
-	const float x0 = sx * WORLD_SECTOR - w->half, z0 = sz * WORLD_SECTOR - w->half;
 	/* Solid things first, so that vegetation never crowds them out. */
-	roadside(w, out);
-	around_buildings(w, out, &r);
-	F3DSRng plants = rng_make(hash_2d(seed + 1u, sx, sz));
-	vegetation(w, out, &plants, x0, z0);
+	structures(w, out);
+	if (!plants)
+		return;
+	for (int j = sz * PLANT_CELLS; j < (sz + 1) * PLANT_CELLS; ++j)
+		for (int i = sx * PLANT_CELLS; i < (sx + 1) * PLANT_CELLS; ++i)
+			if (out->propCount < PROPS_MAX && props_plant(w, i, j, &out->props[out->propCount]))
+				++out->propCount;
+}
+
+void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out)
+{
+	build(w, sx, sz, out, true);
 }
 
 bool props_collider(const F3DSProp *p, F3DSCollider *out)
@@ -245,6 +462,7 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	switch (p->kind) {
 	case F3DS_PROP_PINE:
 	case F3DS_PROP_SAKURA:
+	case F3DS_PROP_OAK:
 	case F3DS_PROP_MAPLE: radius = 0.32f * p->scale; break;
 	case F3DS_PROP_CEDAR: radius = 0.45f * p->scale; break;
 	case F3DS_PROP_PALM: radius = 0.28f * p->scale; break;
@@ -281,9 +499,10 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	return true;
 }
 
-void scenery_reset(F3DSScenery *s, const F3DSWorld *w)
+void scenery_reset(F3DSScenery *s, const F3DSWorld *w, bool plants)
 {
 	s->world = w;
+	s->plants = plants;
 	s->clock = 0;
 	s->builds = 0;
 	for (int i = 0; i < SCENERY_CACHE; ++i) {
@@ -303,7 +522,7 @@ const F3DSSector *scenery_sector(F3DSScenery *s, int sx, int sz)
 		if (s->used[i] < s->used[oldest])
 			oldest = i;
 	}
-	props_build(s->world, sx, sz, &s->sector[oldest]);
+	build(s->world, sx, sz, &s->sector[oldest], s->plants);
 	s->used[oldest] = ++s->clock;
 	s->builds++;
 	return &s->sector[oldest];
@@ -374,6 +593,24 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 			half, 0.08f, r->yaw, r->y - 1.0f, r->y + r->height - 0.75f, F3DS_COLLIDER_BOX };
 		n = keep(&end, x, z, radius, out, n, max);
 	}
+	/* Trees and rocks, straight from the grid. */
+	const float around = radius + 1.5f;
+	const int gi0 = (int)floorf((x - around + w->half) / PLANT_STEP);
+	const int gi1 = (int)floorf((x + around + w->half) / PLANT_STEP);
+	const int gj0 = (int)floorf((z - around + w->half) / PLANT_STEP);
+	const int gj1 = (int)floorf((z + around + w->half) / PLANT_STEP);
+	for (int j = gj0; j <= gj1; ++j)
+		for (int i = gi0; i <= gi1; ++i) {
+			float px, pz;
+			plant_spot(w, i, j, &px, &pz);
+			/* Nothing out of reach needs to be grown. */
+			if (fabsf(px - x) > around || fabsf(pz - z) > around)
+				continue;
+			F3DSProp p;
+			F3DSCollider o;
+			if (props_plant(w, i, j, &p) && props_collider(&p, &o))
+				n = keep(&o, x, z, radius, out, n, max);
+		}
 	/* Props and rails belong to the sector their position starts in; rails and
 	 * parked cars reach a few metres beyond it. */
 	const float edge = radius + 9.0f;
@@ -389,7 +626,8 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 			for (int k = 0; k < sector->propCount; ++k) {
 				const F3DSProp *p = &sector->props[k];
 				F3DSCollider o;
-				if (fabsf(p->x - x) < radius + 4.0f && fabsf(p->z - z) < radius + 4.0f &&
+				if (!(p->flags & F3DS_PROP_PLANT) &&
+				    fabsf(p->x - x) < radius + 4.0f && fabsf(p->z - z) < radius + 4.0f &&
 				    props_collider(p, &o))
 					n = keep(&o, x, z, radius, out, n, max);
 			}

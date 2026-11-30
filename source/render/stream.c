@@ -39,7 +39,7 @@ void stream_reset(F3DSStream *s, const F3DSWorld *w)
 {
 	s->world = w;
 	if (w)
-		scenery_reset(&s->scenery, w);
+		scenery_reset(&s->scenery, w, true);
 	for (int i = 0; i < STREAM_SLOTS; ++i)
 		s->slot[i].ready = false;
 	s->farReady = false;

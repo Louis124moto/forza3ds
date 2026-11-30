@@ -280,7 +280,7 @@ void test_world(void)
 		if (!s_app.world.height)
 			return;
 		s_app.worldReady = true;
-		scenery_reset(&s_app.scenery, &s_app.world);
+		scenery_reset(&s_app.scenery, &s_app.world, false);
 		app_ground(&s_app, &s_ground);
 		start();
 		roads();

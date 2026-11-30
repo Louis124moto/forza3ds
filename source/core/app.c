@@ -177,7 +177,8 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 		notify(app, text);
 		app->messageTime = 8.0f;
 	}
-	scenery_reset(&app->scenery, &app->world);
+	app->world.vegetation = (uint8_t)app->settings.vegetation;
+	scenery_reset(&app->scenery, &app->world, false);
 	app->worldReady = true;
 	app->worldRevision++;
 	place_car_at_start(app);

@@ -148,6 +148,7 @@ bool world_generate(F3DSWorld *w, uint32_t seed, uint32_t detail, int km, F3DSPr
 	w->seed = seed;
 	w->detail = detail;
 	w->version = WORLD_GEN_VERSION;
+	w->vegetation = 100;
 	world_set_size(w, km);
 
 	F3DSGen g;

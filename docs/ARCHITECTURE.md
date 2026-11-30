@@ -57,6 +57,16 @@ overlaps, flatness and connectivity.
 Generating a 12 km island peaks at about 26 MB of heap (measured on the host), within
 the 36 MB normal heap asked for on every model.
 
+Plants and rocks grow on a fixed 6.4 m grid, at most one per cell (`props_plant`):
+position, choice and checks (biome with a wandering outline, clearing and grove noise,
+water, slope, roads, buildings, ramps, altitude) only depend on the seeds, so the meshes
+and the collisions, which read the cells around the car, always agree. The vegetation
+setting (`F3DSWorld.vegetation`) thins the plants without moving them. In the detailed
+level, trees deep in a wood are one quad without a blob shadow (the ground is darkened by
+`props_canopy`); the coarse level merges the trees of a 16 m square into one clump; the
+far mesh colours and raises woodland. If a sector holds more foliage than its buffer, an
+even share of the deep trees is left out (seen only in the densest sectors).
+
 Roads are drawn 9 to 15 cm above the ground the wheels roll on (`road_deck_lift`) so that
 they do not flicker against the terrain; the car, its shadow, the camera and the tire
 tracks are shown on the drawn surface (`world_deck_lift`, `world_visual_height`).

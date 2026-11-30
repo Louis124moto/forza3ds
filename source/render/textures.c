@@ -10,7 +10,7 @@ static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_ROCK]     = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
 	[F3DS_TEX_ROAD]     = { 512, 128, F3DS_FMT_RGB565, 4, 0, 1 },
 	[F3DS_TEX_BUILDING] = { 512, 128, F3DS_FMT_RGB5A1, 4, 0, 1 },
-	[F3DS_TEX_FOLIAGE]  = { 512, 128, F3DS_FMT_RGBA4, 4, 0, 0 },
+	[F3DS_TEX_FOLIAGE]  = { 512, 256, F3DS_FMT_RGBA4, 4, 0, 0 },
 	[F3DS_TEX_WATER]    = { 64, 64, F3DS_FMT_RGB565, 4, 1, 1 },
 	[F3DS_TEX_ENV]      = { 64, 64, F3DS_FMT_RGB565, 1, 0, 0 },
 	[F3DS_TEX_SPRITE]   = { 128, 64, F3DS_FMT_A8, 1, 0, 0 },
@@ -266,7 +266,8 @@ static void paint_building(Image *im)
 
 /* ------------------------------------------------------------- foliage -- */
 
-typedef struct { Image *im; int x0, w, h; F3DSRng rng; } Leaf;
+/* One cell of the atlas: x0, y0 is its bottom left corner. */
+typedef struct { Image *im; int x0, y0, w, h; F3DSRng rng; } Leaf;
 
 static void blob(Leaf *l, float cx, float cy, float rx, float ry, float r, float g, float b)
 {
@@ -275,12 +276,12 @@ static void blob(Leaf *l, float cx, float cy, float rx, float ry, float r, float
 			if (x < 1 || x >= l->w - 1 || y < 0 || y >= l->h - 1)
 				continue;
 			const float dx = (x - cx) / rx, dy = (y - cy) / ry;
-			const float ragged = random01(51, x + l->x0, y) * 0.55f;
+			const float ragged = random01(51, x + l->x0, y + l->y0) * 0.55f;
 			if (dx * dx + dy * dy > 1.15f - ragged)
 				continue;
 			/* Brighter towards the upper side of each clump. */
-			const float k = 0.86f + 0.28f * dy + (random01(52, x + l->x0, y) - 0.5f) * 0.22f;
-			put(l->im, l->x0 + x, y, r * k, g * k, b * k, 1.0f);
+			const float k = 0.86f + 0.28f * dy + (random01(52, x + l->x0, y + l->y0) - 0.5f) * 0.22f;
+			put(l->im, l->x0 + x, l->y0 + y, r * k, g * k, b * k, 1.0f);
 		}
 }
 
@@ -288,59 +289,123 @@ static void trunk(Leaf *l, float x, float from, float to, float half, float r, f
 {
 	for (int y = (int)from; y < (int)to; ++y)
 		for (int i = (int)(x - half); i <= (int)(x + half); ++i) {
-			const float k = 0.85f + 0.3f * random01(53, i + l->x0, y / 3);
-			if (i >= 0 && i < l->w)
-				put(l->im, l->x0 + i, y, r * k, g * k, b * k, 1.0f);
+			const float k = 0.85f + 0.3f * random01(53, i + l->x0, (y + l->y0) / 3);
+			if (i >= 0 && i < l->w && y >= 0 && y < l->h)
+				put(l->im, l->x0 + i, l->y0 + y, r * k, g * k, b * k, 1.0f);
 		}
+}
+
+/* A fir or a cedar around the vertical line x, "reach" tall and "width" wide
+ * at the bottom. */
+static void conifer(Leaf *l, float x, float reach, float width, int tiers, float r, float g, float b,
+	bool snow)
+{
+	trunk(l, x, 0.0f, reach * 0.55f, width * 0.09f, 0.34f, 0.22f, 0.13f);
+	const float base = reach * (tiers > 10 ? 0.20f : 0.24f);
+	for (int t = 0; t < tiers; ++t) {
+		const float k = (float)t / (tiers - 1);
+		const float y = base + k * (reach * 0.94f - base);
+		const float half = width * (1.0f - k * 0.82f);
+		for (int i = -2; i <= 2; ++i)
+			blob(l, x + i * half * 0.36f, y - fabsf((float)i) * 2.2f * reach / l->h, half * 0.40f,
+				fmaxf(reach / (tiers * 1.7f), 3.0f), r, g, b);
+		if (snow)
+			blob(l, x, y + 4.0f * reach / l->h, half * 0.72f, 2.6f, 0.90f, 0.94f, 1.0f);
+	}
+}
+
+/* A broadleaf crown centred at (x, y). */
+static void crown(Leaf *l, float x, float y, float rx, float ry, int blobs, float size, float r, float g,
+	float b)
+{
+	for (int i = 0; i < blobs; ++i) {
+		const float a = rng_range(&l->rng, 0.0f, 2.0f * F3DS_PI);
+		const float d = sqrtf(rng_float(&l->rng));
+		const float shade = rng_range(&l->rng, 0.85f, 1.12f);
+		blob(l, x + cosf(a) * d * rx, y + sinf(a) * d * ry, size, size, r * shade, g * shade, b * shade);
+	}
+}
+
+/* A patch of forest seen from afar: dense foliage down to the ground and an
+ * outline of separate tree tops. The cell is shown wider than it is tall, so
+ * the trees in it are drawn narrow. */
+static void clump(Leaf *l, int cell)
+{
+	static const float colour[8][3] = {
+		[F3DS_LEAF_WOOD_PINE - 8] = { 0.12f, 0.34f, 0.18f },
+		[F3DS_LEAF_WOOD_CEDAR - 8] = { 0.10f, 0.29f, 0.17f },
+		[F3DS_LEAF_WOOD_BROAD - 8] = { 0.20f, 0.42f, 0.13f },
+		[F3DS_LEAF_WOOD_MAPLE - 8] = { 0.70f, 0.30f, 0.09f },
+		[F3DS_LEAF_WOOD_BAMBOO - 8] = { 0.38f, 0.56f, 0.18f },
+		[F3DS_LEAF_WOOD_SNOW - 8] = { 0.14f, 0.32f, 0.22f },
+		[F3DS_LEAF_WOOD_SAKURA - 8] = { 0.93f, 0.66f, 0.76f },
+	};
+	const float *c = colour[cell - 8];
+	const bool sharp = cell == F3DS_LEAF_WOOD_PINE || cell == F3DS_LEAF_WOOD_CEDAR ||
+		cell == F3DS_LEAF_WOOD_SNOW;
+	/* Back row, darker, then the front row. */
+	for (int row = 0; row < 2; ++row) {
+		const float k = row ? 1.0f : 0.76f;
+		const int trees = row ? 4 : 5;
+		for (int i = 0; i < trees; ++i) {
+			const float x = (i + 0.5f) * l->w / trees + rng_range(&l->rng, -3.0f, 3.0f);
+			const float top = l->h * (row ? rng_range(&l->rng, 0.62f, 0.86f) : rng_range(&l->rng, 0.78f, 0.99f));
+			if (sharp) {
+				conifer(l, x, top, 12.0f, 7, c[0] * k, c[1] * k, c[2] * k,
+					cell == F3DS_LEAF_WOOD_SNOW);
+			} else if (cell == F3DS_LEAF_WOOD_BAMBOO) {
+				trunk(l, x, 0.0f, top, 0.9f, 0.52f * k, 0.66f * k, 0.26f * k);
+				for (int n = 0; n < 16; ++n)
+					blob(l, x + rng_range(&l->rng, -7.0f, 7.0f), rng_range(&l->rng, l->h * 0.28f, top),
+						5.0f, 3.2f, c[0] * k, c[1] * k, c[2] * k);
+			} else {
+				trunk(l, x, 0.0f, top * 0.6f, 1.0f, 0.30f * k, 0.20f * k, 0.14f * k);
+				crown(l, x, top * 0.68f, 9.0f, top * 0.26f, 22, 6.0f, c[0] * k, c[1] * k, c[2] * k);
+			}
+		}
+		/* Undergrowth closes the bottom of the wood. */
+		for (int i = 0; i < 26; ++i)
+			blob(l, rng_range(&l->rng, 2.0f, l->w - 2.0f), rng_range(&l->rng, 4.0f, l->h * (row ? 0.30f : 0.50f)),
+				8.0f, 10.0f, c[0] * k * 0.78f, c[1] * k * 0.78f, c[2] * k * 0.78f);
+	}
 }
 
 static void paint_foliage(Image *im)
 {
-	const int w = im->width / 8, h = im->height;
+	const int w = im->width / F3DS_LEAF_COLUMNS, h = im->height / F3DS_LEAF_ROWS;
 	/* Transparent texels keep a leafy colour so filtering has no dark rim. */
-	for (int y = 0; y < h; ++y)
+	for (int y = 0; y < im->height; ++y)
 		for (int x = 0; x < im->width; ++x)
 			put(im, x, y, 0.20f, 0.34f, 0.14f, 0.0f);
-	for (int column = 0; column < 8; ++column) {
-		Leaf l = { im, column * w, w, h, rng_make(60u + (uint32_t)column) };
+	for (int cell = 0; cell < F3DS_LEAF_CELLS; ++cell) {
+		Leaf l = { im, (cell % F3DS_LEAF_COLUMNS) * w, (cell / F3DS_LEAF_COLUMNS) * h, w, h,
+			rng_make(60u + (uint32_t)cell) };
 		const float mid = w * 0.5f;
-		switch (column) {
+		switch (cell) {
 		case F3DS_LEAF_PINE:
 		case F3DS_LEAF_SNOWPINE:
-		case F3DS_LEAF_CEDAR: {
-			const bool cedar = column == F3DS_LEAF_CEDAR;
-			trunk(&l, mid, 0.0f, h * 0.55f, cedar ? 3.0f : 2.5f, 0.34f, 0.22f, 0.13f);
-			const int tiers = cedar ? 13 : 8;
-			const float base = cedar ? h * 0.20f : h * 0.24f;
-			for (int t = 0; t < tiers; ++t) {
-				const float k = (float)t / (tiers - 1);
-				const float y = base + k * (h * 0.94f - base);
-				const float half = (cedar ? 20.0f : 29.0f) * (1.0f - k * 0.82f);
-				for (int i = -2; i <= 2; ++i)
-					blob(&l, mid + i * half * 0.36f, y - fabsf((float)i) * 2.2f, half * 0.40f,
-						cedar ? 7.0f : 8.0f, cedar ? 0.10f : 0.12f, cedar ? 0.30f : 0.36f,
-						cedar ? 0.17f : 0.18f);
-				if (column == F3DS_LEAF_SNOWPINE)
-					blob(&l, mid, y + 4.0f, half * 0.72f, 2.6f, 0.90f, 0.94f, 1.0f);
-			}
+			conifer(&l, mid, (float)h, 29.0f, 8, 0.12f, 0.36f, 0.18f, cell == F3DS_LEAF_SNOWPINE);
 			break;
-		}
+		case F3DS_LEAF_CEDAR:
+			conifer(&l, mid, (float)h, 20.0f, 13, 0.10f, 0.30f, 0.17f, false);
+			break;
 		case F3DS_LEAF_SAKURA:
 		case F3DS_LEAF_MAPLE: {
-			const bool pink = column == F3DS_LEAF_SAKURA;
+			const bool pink = cell == F3DS_LEAF_SAKURA;
 			trunk(&l, mid, 0.0f, h * 0.48f, 3.0f, 0.30f, 0.20f, 0.14f);
 			trunk(&l, mid - 9.0f, h * 0.36f, h * 0.62f, 1.0f, 0.30f, 0.20f, 0.14f);
 			trunk(&l, mid + 9.0f, h * 0.38f, h * 0.64f, 1.0f, 0.30f, 0.20f, 0.14f);
-			for (int i = 0; i < 46; ++i) {
-				const float a = rng_range(&l.rng, 0.0f, 2.0f * F3DS_PI);
-				const float d = sqrtf(rng_float(&l.rng));
-				const float shade = rng_range(&l.rng, 0.85f, 1.12f);
-				blob(&l, mid + cosf(a) * d * 23.0f, h * 0.69f + sinf(a) * d * 29.0f, 8.0f, 8.0f,
-					(pink ? 0.97f : 0.82f) * shade, (pink ? 0.68f : 0.30f) * shade,
-					(pink ? 0.78f : 0.10f) * shade);
-			}
+			crown(&l, mid, h * 0.69f, 23.0f, 29.0f, 46, 8.0f, pink ? 0.97f : 0.82f, pink ? 0.68f : 0.30f,
+				pink ? 0.78f : 0.10f);
 			break;
 		}
+		case F3DS_LEAF_OAK:
+			trunk(&l, mid, 0.0f, h * 0.46f, 3.6f, 0.32f, 0.23f, 0.15f);
+			trunk(&l, mid - 10.0f, h * 0.30f, h * 0.55f, 1.4f, 0.32f, 0.23f, 0.15f);
+			trunk(&l, mid + 10.0f, h * 0.32f, h * 0.58f, 1.4f, 0.32f, 0.23f, 0.15f);
+			crown(&l, mid, h * 0.64f, 22.0f, 34.0f, 40, 9.0f, 0.18f, 0.38f, 0.12f);
+			crown(&l, mid - 6.0f, h * 0.74f, 14.0f, 18.0f, 14, 7.0f, 0.27f, 0.49f, 0.15f);
+			break;
 		case F3DS_LEAF_BAMBOO:
 			for (int stem = 0; stem < 5; ++stem) {
 				const float x = 9.0f + stem * 11.5f + rng_range(&l.rng, -2.0f, 2.0f);
@@ -368,7 +433,7 @@ static void paint_foliage(Image *im)
 			}
 			blob(&l, mid + 3.0f, h * 0.72f, 5.0f, 4.0f, 0.42f, 0.30f, 0.14f);
 			break;
-		default: /* bush */
+		case F3DS_LEAF_BUSH:
 			for (int i = 0; i < 34; ++i) {
 				const float a = rng_range(&l.rng, 0.0f, F3DS_PI);
 				const float d = sqrtf(rng_float(&l.rng));
@@ -377,11 +442,12 @@ static void paint_foliage(Image *im)
 					0.22f * shade, 0.42f * shade, 0.14f * shade);
 			}
 			break;
+		default:
+			clump(&l, cell);
+			break;
 		}
 	}
 }
-
-/* ----------------------------------------------------------- the rest -- */
 
 static void paint_water(Image *im)
 {

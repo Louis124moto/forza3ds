@@ -1,14 +1,18 @@
-/* Forza3DS - small scenery of the island, derived on demand for one 256 m
- * sector from the details seed: trees, rocks, lamps, rails, parked cars...
- * and the obstacles a car can hit. Hardware independent. */
+/* Forza3DS - small scenery of the island, derived on demand from the details
+ * seed: forests, groves, hedges, rocks, lamps, rails, parked cars... and the
+ * obstacles a car can hit. Hardware independent. */
 #ifndef F3DS_PROPS_H
 #define F3DS_PROPS_H
 
 #include "world.h"
 
-#define PROPS_MAX 640
+/* Plants and rocks grow on one fixed grid: at most one per cell. A spot gives
+ * the same plant whoever asks, so drawing and collisions always agree. */
+#define PLANT_CELLS 40                      /* per axis and sector */
+#define PLANT_STEP (WORLD_SECTOR / PLANT_CELLS)
+#define PROPS_MAX (PLANT_CELLS * PLANT_CELLS + 192)
 #define PROPS_RAIL_MAX 320
-#define SCENERY_CACHE 6
+#define SCENERY_CACHE 4
 
 typedef enum {
 	F3DS_PROP_PINE = 0,
@@ -24,13 +28,19 @@ typedef enum {
 	F3DS_PROP_POLE,
 	F3DS_PROP_BOAT,
 	F3DS_PROP_CAR,        /* variant: catalogue car */
+	F3DS_PROP_OAK,
 	F3DS_PROP_COUNT
 } F3DSPropKind;
+
+enum {
+	F3DS_PROP_PLANT = 1,  /* grown on the plant grid */
+	F3DS_PROP_DENSE = 2   /* deep inside a wood: drawn the cheap way */
+};
 
 typedef struct {
 	float x, y, z, yaw, scale;
 	uint8_t kind, variant;
-	uint16_t reserved;
+	uint16_t flags;
 } F3DSProp;
 
 typedef struct { float ax, ay, az, bx, by, bz; } F3DSRail;
@@ -51,19 +61,27 @@ typedef struct {
 	uint8_t shape;
 } F3DSCollider;
 
+/* Everything standing in one sector. */
 void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out);
+/* The plant or rock of cell (gi, gj) of the island-wide grid, if there is one. */
+bool props_plant(const F3DSWorld *w, int gi, int gj, F3DSProp *out);
+/* How closed the tree cover is around (x, z): 0 open ground, 1 woodland. Used
+ * to darken the ground and to show forests in the distance. */
+float props_canopy(const F3DSWorld *w, float x, float z);
 /* False for scenery a car drives through. */
 bool props_collider(const F3DSProp *p, F3DSCollider *out);
 
-/* A few recently used sectors, for the queries around the car. */
+/* A few recently used sectors: roadside furniture and cars always, plants only
+ * for whoever draws them (collisions read the plant grid directly). */
 typedef struct {
 	const F3DSWorld *world;
 	F3DSSector sector[SCENERY_CACHE];
 	uint32_t used[SCENERY_CACHE];
 	uint32_t clock, builds;
+	bool plants;
 } F3DSScenery;
 
-void scenery_reset(F3DSScenery *s, const F3DSWorld *w);
+void scenery_reset(F3DSScenery *s, const F3DSWorld *w, bool plants);
 const F3DSSector *scenery_sector(F3DSScenery *s, int sx, int sz);
 /* Obstacles whose footprint may come within "radius" of (x, z). */
 int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollider *out, int max);

@@ -75,6 +75,14 @@ int canvas_text_width(const char *text, int scale)
 	return n * 8 * scale;
 }
 
+/* The console font draws some accented letters like other symbols. */
+static const uint8_t *redrawn(int glyph)
+{
+	static const uint8_t eCircumflex[8] = { 0x38, 0x6C, 0x78, 0xCC, 0xFC, 0xC0, 0x78, 0x00 };
+	static const uint8_t iCircumflex[8] = { 0x70, 0xD8, 0x00, 0x70, 0x30, 0x30, 0x78, 0x00 };
+	return glyph == 136 ? eCircumflex : glyph == 140 ? iCircumflex : NULL;
+}
+
 int canvas_text(F3DSCanvas *c, int x, int y, int scale, uint16_t color, const char *text)
 {
 	const int start = x;
@@ -83,7 +91,9 @@ int canvas_text(F3DSCanvas *c, int x, int y, int scale, uint16_t color, const ch
 		if (x + 8 * scale > CANVAS_W)
 			c->clipped++;
 		if (c->font) {
-			const uint8_t *rows = c->font + g * 8;
+			const uint8_t *rows = redrawn(g);
+			if (!rows)
+				rows = c->font + g * 8;
 			for (int row = 0; row < 8; ++row)
 				for (int col = 0; col < 8; ++col)
 					if (rows[row] & (0x80u >> col))

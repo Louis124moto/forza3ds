@@ -17,6 +17,7 @@ The current build is a playable free-driving prototype built around a procedural
 - A generated road network with main roads, secondary roads, streets and dirt tracks. The generator builds routes around the terrain and supports bridges and earthworks. Roads never overlap or run glued together: they only meet at flat, levelled junctions.
 - City, industrial area, villages, harbour and other named points of interest.
 - Buildings and per-sector scenery: houses, shops, apartment blocks, factories, warehouses, shrines, torii gates, trees, bamboo, rocks, bushes, lamps, rails, parked cars and roadside obstacles.
+- Closed forests with ragged edges, clearings, undergrowth and stands of one species (pines, cedars, oaks, maples, bamboo), snow pines up high, groves on plains and highlands, hedges between fields. Distant woods are drawn as clumps, then as canopy on the far landscape.
 - Up to 24 seeded jump ramps.
 - Island seed and size selection, map, destination selection and fast travel.
 - Nearby scenery geometry is streamed by sector, with separate near/far geometry levels.

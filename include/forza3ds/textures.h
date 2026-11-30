@@ -12,7 +12,7 @@ typedef enum {
 	F3DS_TEX_ROCK,
 	F3DS_TEX_ROAD,      /* 8 columns, see F3DS_ROADTEX_* */
 	F3DS_TEX_BUILDING,  /* 8 columns; alpha marks the windows lit at night */
-	F3DS_TEX_FOLIAGE,   /* 8 columns, alpha tested */
+	F3DS_TEX_FOLIAGE,   /* 8 columns by 2 rows, alpha tested */
 	F3DS_TEX_WATER,     /* ripples around middle grey */
 	F3DS_TEX_ENV,       /* what paint and water reflect */
 	F3DS_TEX_SPRITE,    /* left: soft disc, right: sun disc with halo */
@@ -28,10 +28,16 @@ enum {
 	F3DS_WALL_APARTMENT = 0, F3DS_WALL_TOWER, F3DS_WALL_HOUSE, F3DS_WALL_SHOP,
 	F3DS_WALL_WAREHOUSE, F3DS_WALL_ROOF, F3DS_WALL_PLAIN, F3DS_WALL_PLANKS
 };
-/* Columns of the foliage atlas. */
+/* Cells of the foliage atlas, row after row: single plants, then the clumps
+ * that stand for a patch of forest in the distance. */
+#define F3DS_LEAF_COLUMNS 8
+#define F3DS_LEAF_ROWS 2
 enum {
 	F3DS_LEAF_PINE = 0, F3DS_LEAF_CEDAR, F3DS_LEAF_SAKURA, F3DS_LEAF_MAPLE,
-	F3DS_LEAF_BAMBOO, F3DS_LEAF_PALM, F3DS_LEAF_BUSH, F3DS_LEAF_SNOWPINE
+	F3DS_LEAF_BAMBOO, F3DS_LEAF_PALM, F3DS_LEAF_BUSH, F3DS_LEAF_SNOWPINE,
+	F3DS_LEAF_OAK, F3DS_LEAF_WOOD_PINE, F3DS_LEAF_WOOD_CEDAR, F3DS_LEAF_WOOD_BROAD,
+	F3DS_LEAF_WOOD_MAPLE, F3DS_LEAF_WOOD_BAMBOO, F3DS_LEAF_WOOD_SNOW, F3DS_LEAF_WOOD_SAKURA,
+	F3DS_LEAF_CELLS
 };
 
 typedef enum { F3DS_FMT_RGB565 = 0, F3DS_FMT_RGB5A1, F3DS_FMT_RGBA4, F3DS_FMT_A8 } F3DSTexFormat;
@@ -43,7 +49,7 @@ typedef struct {
 	uint8_t repeatU, repeatV;
 } F3DSTextureInfo;
 
-#define F3DS_TEX_MAX_PIXELS (512 * 128)
+#define F3DS_TEX_MAX_PIXELS (512 * 256)
 
 const F3DSTextureInfo *texture_info(F3DSTextureId id);
 int texture_bytes_per_pixel(int format);

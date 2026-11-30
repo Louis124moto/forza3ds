@@ -56,7 +56,9 @@ static F3DSColor biome_at(const F3DSWorld *w, float x, float z, float *rock)
 	return field[hash_2d(w->seed ^ 0xF1E1Du, i, j) & 3u];
 }
 
-F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, float slope, float *rock)
+/* "wood" receives the tree cover, 0 where there is none. */
+static F3DSColor ground_colour(const F3DSWorld *w, float x, float z, float y, float slope, float *rock,
+	float *wood)
 {
 	/* Average around the point so that biomes blend into each other. */
 	F3DSColor sum = { 0.0f, 0.0f, 0.0f };
@@ -79,13 +81,26 @@ F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, fl
 		0.07f * noise2(w->seed ^ 0xC02u, x / 17.0f, z / 17.0f);
 	sum = shade(sum, vary);
 	const float water = world_water_level(w, x, z);
-	if (water != WORLD_DRY && water > y) {
+	*wood = 0.0f;
+	if (!(water != WORLD_DRY && water > y)) {
+		/* The floor under the trees is dark. */
+		*wood = props_canopy(w, x, z) * (1.0f - steep);
+		const bool snow = world_biome(w, x, z) == F3DS_BIOME_SNOW;
+		sum = mix(sum, snow ? RGBF(0.50f, 0.58f, 0.62f) : RGBF(0.12f, 0.23f, 0.07f), 0.62f * *wood);
+		stone *= 1.0f - 0.8f * *wood;
+	} else {
 		/* Wet bed, darker with depth. */
 		const float depth = clampf((water - y) / 3.0f, 0.0f, 1.0f);
 		sum = mix(sum, RGBF(0.10f, 0.22f, 0.22f), 0.35f + 0.55f * depth);
 	}
 	*rock = stone;
 	return sum;
+}
+
+F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, float slope, float *rock)
+{
+	float wood;
+	return ground_colour(w, x, z, y, slope, rock, &wood);
 }
 
 float sector_sun_visibility(const F3DSWorld *w, float x, float y, float z, FVec3 sun)
@@ -192,6 +207,10 @@ typedef struct {
 	int sx, sz, lod, quad;
 	float ox, oz;
 	FVec3 sun;
+	/* Foliage: sun on a 32 m grid, share of the deep wood that fits in the
+	 * buffer, and the vertex where the foliage has to stop. */
+	float light[9][9], keep;
+	uint32_t foliageEnd;
 } Build;
 
 static bool in_quad(const Build *c, float x, float z)
@@ -711,7 +730,7 @@ static void part_building(Build *c) { for_buildings(c, building); }
 
 /* -------------------------------------------------------------- scenery -- */
 
-typedef struct { float width, height; int column; } Tree;
+typedef struct { float width, height; int cell; } Tree;
 
 static bool tree_of(const F3DSProp *p, Tree *t)
 {
@@ -720,6 +739,7 @@ static bool tree_of(const F3DSProp *p, Tree *t)
 	case F3DS_PROP_CEDAR: *t = (Tree){ 5.6f, 14.0f, F3DS_LEAF_CEDAR }; break;
 	case F3DS_PROP_SAKURA: *t = (Tree){ 6.4f, 7.0f, F3DS_LEAF_SAKURA }; break;
 	case F3DS_PROP_MAPLE: *t = (Tree){ 6.8f, 8.0f, F3DS_LEAF_MAPLE }; break;
+	case F3DS_PROP_OAK: *t = (Tree){ 7.4f, 9.6f, F3DS_LEAF_OAK }; break;
 	case F3DS_PROP_BAMBOO: *t = (Tree){ 4.4f, 10.5f, F3DS_LEAF_BAMBOO }; break;
 	case F3DS_PROP_PALM: *t = (Tree){ 6.0f, 8.0f, F3DS_LEAF_PALM }; break;
 	case F3DS_PROP_BUSH: *t = (Tree){ 2.2f, 1.5f, F3DS_LEAF_BUSH }; break;
@@ -730,39 +750,186 @@ static bool tree_of(const F3DSProp *p, Tree *t)
 	return true;
 }
 
-static void part_foliage(Build *c)
+/* The patch of forest a tree is part of when seen from afar, or -1. */
+static int clump_of(const Tree *t)
+{
+	switch (t->cell) {
+	case F3DS_LEAF_PINE: return F3DS_LEAF_WOOD_PINE;
+	case F3DS_LEAF_SNOWPINE: return F3DS_LEAF_WOOD_SNOW;
+	case F3DS_LEAF_CEDAR: return F3DS_LEAF_WOOD_CEDAR;
+	case F3DS_LEAF_OAK: return F3DS_LEAF_WOOD_BROAD;
+	case F3DS_LEAF_MAPLE: return F3DS_LEAF_WOOD_MAPLE;
+	case F3DS_LEAF_BAMBOO: return F3DS_LEAF_WOOD_BAMBOO;
+	case F3DS_LEAF_SAKURA: return F3DS_LEAF_WOOD_SAKURA;
+	default: return -1;
+	}
+}
+
+static float foliage_sun(const Build *c, float x, float z)
+{
+	const float fx = clampf((x - c->ox) / (WORLD_SECTOR / 8.0f), 0.0f, 7.999f);
+	const float fz = clampf((z - c->oz) / (WORLD_SECTOR / 8.0f), 0.0f, 7.999f);
+	const int i = (int)fx, j = (int)fz;
+	const float u = fx - i, v = fz - j;
+	return lerpf(lerpf(c->light[j][i], c->light[j][i + 1], u),
+		lerpf(c->light[j + 1][i], c->light[j + 1][i + 1], u), v);
+}
+
+/* Upright quads showing an atlas cell, "crossed" at right angles. */
+static void leaves(Build *c, float x, float y, float z, float yaw, const Tree *t, int crossed, float low,
+	float tint)
+{
+	if (c->b->count + 6u * (uint32_t)crossed > c->foliageEnd)
+		return;
+	c->b->sun = foliage_sun(c, x, z);
+	const float u0 = (t->cell % F3DS_LEAF_COLUMNS + 0.01f) / F3DS_LEAF_COLUMNS;
+	const float u1 = (t->cell % F3DS_LEAF_COLUMNS + 0.99f) / F3DS_LEAF_COLUMNS;
+	const float v0 = (t->cell / F3DS_LEAF_COLUMNS + 0.004f) / F3DS_LEAF_ROWS;
+	const float v1 = (t->cell / F3DS_LEAF_COLUMNS + 0.996f) / F3DS_LEAF_ROWS;
+	const F3DSColor foot = shade(WHITE, low * tint), head = shade(WHITE, fminf(tint, 1.0f));
+	const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
+	for (int q = 0; q < crossed; ++q) {
+		const float a = yaw + q * F3DS_PI * 0.5f;
+		const float dx = cosf(a) * t->width * 0.5f, dz = sinf(a) * t->width * 0.5f;
+		const FVec3 b0 = local(c, x - dx, y - 0.25f, z - dz);
+		const FVec3 b1 = local(c, x + dx, y - 0.25f, z + dz);
+		const FVec3 t1 = fvec3(b1.x, b1.y + t->height, b1.z), t0 = fvec3(b0.x, b0.y + t->height, b0.z);
+		mb_vertex(c->b, b0, up, u0, v0, foot);
+		mb_vertex(c->b, b1, up, u1, v0, foot);
+		mb_vertex(c->b, t1, up, u1, v1, head);
+		mb_vertex(c->b, b0, up, u0, v0, foot);
+		mb_vertex(c->b, t1, up, u1, v1, head);
+		mb_vertex(c->b, t0, up, u0, v1, head);
+	}
+}
+
+static float leaf_tint(int k) { return 0.88f + 0.22f * (float)((k * 37) & 7) / 7.0f; }
+
+/* Measures what the foliage has to fit into. */
+static void foliage_prepare(Build *c)
+{
+	const F3DSWorld *w = c->w;
+	for (int j = 0; j <= 8; ++j)
+		for (int i = 0; i <= 8; ++i) {
+			const float x = c->ox + i * WORLD_SECTOR / 8.0f, z = c->oz + j * WORLD_SECTOR / 8.0f;
+			c->light[j][i] = sector_sun_visibility(w, x, world_terrain_height(w, x, z) + 6.0f, z, c->sun);
+		}
+	/* Room for what comes after: water, then shadows and lamp light. */
+	const int per = (int)(WORLD_SECTOR / WORLD_BIOME_CELL);
+	uint32_t after = (uint32_t)(per * per) * 6u;
+	uint32_t deep = 0, near = 0;
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		Tree t;
+		const bool tree = tree_of(p, &t);
+		if (tree) {
+			if (p->flags & F3DS_PROP_DENSE)
+				++deep;
+			else
+				++near;
+		}
+		if (c->lod != SECTOR_LOD0)
+			continue;
+		if ((tree && !(p->flags & F3DS_PROP_DENSE)) || p->kind == F3DS_PROP_ROCK ||
+		    p->kind == F3DS_PROP_CAR || p->kind == F3DS_PROP_HAY)
+			after += 6u;
+		else if (p->kind == F3DS_PROP_LAMP)
+			after += 18u;
+	}
+	if (c->lod == SECTOR_LOD0) {
+		const int cell = c->sz * w->sectors + c->sx;
+		after += 30u * (uint32_t)(w->sectorBuildings[cell + 1] - w->sectorBuildings[cell]);
+	}
+	c->foliageEnd = c->b->capacity > c->b->count + after ? c->b->capacity - after : c->b->count;
+	const float room = (float)(c->foliageEnd - c->b->count) - 12.0f * near;
+	c->keep = deep ? clampf(room / (6.0f * deep), 0.0f, 1.0f) : 1.0f;
+}
+
+/* Near the car every plant stands on its own. Deep in a wood one quad is
+ * enough, as the trees around fill the gaps. */
+static void foliage_near(Build *c)
 {
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
 		Tree t;
 		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z))
 			continue;
-		if (c->lod == SECTOR_LOD1) {
-			/* Fewer, larger trees far away. */
-			if (p->kind == F3DS_PROP_BUSH || (k & 1))
-				continue;
-			t.width *= 1.45f;
-			t.height *= 1.12f;
-		}
-		c->b->sun = sector_sun_visibility(c->w, p->x, p->y + t.height * 0.6f, p->z, c->sun);
-		const float u0 = (t.column + 0.01f) / 8.0f, u1 = (t.column + 0.99f) / 8.0f;
-		const float tint = 0.90f + 0.20f * (float)((k * 37) & 7) / 7.0f;
-		for (int q = 0; q < 2; ++q) {
-			const float a = p->yaw + q * F3DS_PI * 0.5f;
-			const float dx = cosf(a) * t.width * 0.5f, dz = sinf(a) * t.width * 0.5f;
-			const FVec3 b0 = local(c, p->x - dx, p->y - 0.25f, p->z - dz);
-			const FVec3 b1 = local(c, p->x + dx, p->y - 0.25f, p->z + dz);
-			const FVec3 t1 = fvec3(b1.x, b1.y + t.height, b1.z), t0 = fvec3(b0.x, b0.y + t.height, b0.z);
-			const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
-			const F3DSColor low = shade(WHITE, 0.68f * tint), high = shade(WHITE, fminf(tint, 1.0f));
-			mb_vertex(c->b, b0, up, u0, 0.0f, low);
-			mb_vertex(c->b, b1, up, u1, 0.0f, low);
-			mb_vertex(c->b, t1, up, u1, 1.0f, high);
-			mb_vertex(c->b, b0, up, u0, 0.0f, low);
-			mb_vertex(c->b, t1, up, u1, 1.0f, high);
-			mb_vertex(c->b, t0, up, u0, 1.0f, high);
-		}
+		const bool deep = p->flags & F3DS_PROP_DENSE;
+		/* An even share is left out when a sector holds too much. */
+		const float order = k * 0.6180339f;
+		if (deep && order - floorf(order) >= c->keep)
+			continue;
+		leaves(c, p->x, p->y, p->z, p->yaw, &t, deep ? 1 : 2, deep ? 0.52f : 0.68f, leaf_tint(k));
 	}
+}
+
+#define WOOD_CELLS 8            /* per quadrant side */
+#define WOOD_CELL (HALF_SECTOR / WOOD_CELLS)
+#define WOOD_KINDS (F3DS_LEAF_CELLS - F3DS_LEAF_WOOD_PINE)
+
+static int wood_cell(const Build *c, const F3DSProp *p)
+{
+	const float x = p->x - c->ox - (c->quad & 1) * HALF_SECTOR;
+	const float z = p->z - c->oz - (c->quad >> 1) * HALF_SECTOR;
+	const int i = (int)clampf(x / WOOD_CELL, 0.0f, WOOD_CELLS - 1.0f);
+	const int j = (int)clampf(z / WOOD_CELL, 0.0f, WOOD_CELLS - 1.0f);
+	return j * WOOD_CELLS + i;
+}
+
+/* Farther away, the trees of a 16 m square become one patch of forest; lone
+ * trees stay, a little larger, and bushes are left out. */
+static void foliage_far(Build *c)
+{
+	struct { float x, y, z, height; uint16_t count; uint8_t kind[WOOD_KINDS]; } cell[WOOD_CELLS * WOOD_CELLS];
+	memset(cell, 0, sizeof(cell));
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		Tree t;
+		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z) || clump_of(&t) < 0)
+			continue;
+		const int n = wood_cell(c, p);
+		cell[n].x += p->x;
+		cell[n].y += p->y;
+		cell[n].z += p->z;
+		cell[n].height += t.height;
+		cell[n].count++;
+		cell[n].kind[clump_of(&t) - F3DS_LEAF_WOOD_PINE]++;
+	}
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		Tree t;
+		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z) || p->kind == F3DS_PROP_BUSH)
+			continue;
+		if (clump_of(&t) >= 0 && cell[wood_cell(c, p)].count >= 3)
+			continue;
+		t.width *= 1.3f;
+		t.height *= 1.1f;
+		leaves(c, p->x, p->y, p->z, p->yaw, &t, 2, 0.68f, leaf_tint(k));
+	}
+	for (int n = 0; n < WOOD_CELLS * WOOD_CELLS; ++n) {
+		const int count = cell[n].count;
+		if (count < 3)
+			continue;
+		int most = 0;
+		for (int k = 1; k < WOOD_KINDS; ++k)
+			if (cell[n].kind[k] > cell[n].kind[most])
+				most = k;
+		const float inv = 1.0f / count;
+		const Tree t = { 15.0f + 0.6f * (count < 8 ? count : 8), cell[n].height * inv * 1.12f,
+			F3DS_LEAF_WOOD_PINE + most };
+		const float x = cell[n].x * inv, z = cell[n].z * inv;
+		const uint32_t h = hash_2d(11u, (int)floorf(x), (int)floorf(z));
+		leaves(c, x, cell[n].y * inv - 0.5f, z, (h & 1023u) / 1024.0f * F3DS_PI, &t, 2, 0.60f,
+			leaf_tint((int)(h >> 10 & 15u)));
+	}
+}
+
+static void part_foliage(Build *c)
+{
+	if (c->lod == SECTOR_LOD0)
+		foliage_near(c);
+	else
+		foliage_far(c);
 }
 
 /* Texture coordinates of the ground detail used by plain solids. */
@@ -934,6 +1101,9 @@ static void part_shadow(Build *c)
 			continue;
 		Tree t;
 		if (tree_of(p, &t)) {
+			/* Deep in a wood the ground is already dark. */
+			if (p->flags & F3DS_PROP_DENSE)
+				continue;
 			if (p->kind == F3DS_PROP_BUSH)
 				blob_shadow(c, p->x, p->z, t.width * 0.62f, 0.2f, 0.7f);
 			else
@@ -1063,10 +1233,13 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
 		[SPART_GLOW] = part_glow
 	};
-	Build c = { w, props, &b, m, sx, sz, lod, 0, m->ox, m->oz, sun };
+	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,
+		.ox = m->ox, .oz = m->oz, .sun = sun };
 	/* One part after the other, so that neighbouring quadrants of a part can
 	 * be drawn together. */
-	for (int part = 0; part < SPART_COUNT; ++part)
+	for (int part = 0; part < SPART_COUNT; ++part) {
+		if (part == SPART_FOLIAGE)
+			foliage_prepare(&c);
 		for (int q = 0; q < SECTOR_QUADS; ++q) {
 			const uint32_t start = b.count;
 			c.quad = q;
@@ -1076,6 +1249,7 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 			m->quad[q].part[part].start = start;
 			m->quad[q].part[part].count = (b.count - start) / 3 * 3;
 		}
+	}
 	m->vertices = b.count;
 
 	if (lod == SECTOR_LOD0)
@@ -1132,13 +1306,22 @@ void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_
 				world_terrain_height(w, x - FAR_STEP, z)) / (2.0f * FAR_STEP);
 			const float gz = (world_terrain_height(w, x, z + FAR_STEP) -
 				world_terrain_height(w, x, z - FAR_STEP)) / (2.0f * FAR_STEP);
-			float rock;
-			F3DSColor c = sector_ground_colour(w, x, z, ground, hypotf(gx, gz), &rock);
+			float rock, wood;
+			F3DSColor c = ground_colour(w, x, z, ground, hypotf(gx, gz), &rock, &wood);
 			float y = ground - 0.8f;
 			FVec3 normal = fvec3_normalize(fvec3(-gx, 1.0f, -gz));
-			const F3DSBiome biome = world_biome(w, x, z);
-			if (biome == F3DS_BIOME_FOREST || biome == F3DS_BIOME_BAMBOO)
-				c = shade(c, 0.82f); /* canopy */
+			if (wood > 0.0f) {
+				/* Tree tops, seen from above. */
+				const F3DSBiome biome = world_biome(w, x, z);
+				const F3DSColor tops = biome == F3DS_BIOME_SNOW ? RGBF(0.34f, 0.46f, 0.46f) :
+					biome == F3DS_BIOME_BAMBOO ? RGBF(0.34f, 0.48f, 0.14f) : RGBF(0.13f, 0.28f, 0.09f);
+				c = mix(c, tops, 0.8f * wood);
+				c = shade(c, 1.0f + 0.16f * noise2(w->seed ^ 0xC03u, x / 29.0f, z / 29.0f));
+				/* Woods stand above the ground. Sector edges stay down so
+				 * that no gap opens towards the closer meshes. */
+				if (i % FAR_PER_SECTOR && j % FAR_PER_SECTOR)
+					y += wood * (6.0f + 2.5f * noise2(w->seed ^ 0xC04u, x / 90.0f, z / 90.0f));
+			}
 			/* At kilometres the depth buffer cannot separate a shallow sea
 			 * floor from the surface: sink it well out of the way. */
 			if (ground < 0.2f && !(water > 0.06f))
