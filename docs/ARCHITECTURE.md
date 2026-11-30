@@ -39,10 +39,23 @@ The `assets/` module of the roadmap does not exist yet.
 
 ## Island and streaming
 
-The island is 8192 m wide, split into 32 x 32 sectors of 256 m. The sector under and
+The island is 2 to 12 km wide (1 km = 1024 m), split into sectors of 256 m: its
+dimensions are fields of `F3DSWorld`, and arrays indexed by sector are sized for the
+largest island. The sector under and
 around the camera uses the detailed level (32 terrain cells per side), farther ones a
 coarse level (16), and a single 64 m mesh covers the horizon. Sector buffers live in a
 fixed pool with one spare per level, so no allocation happens while driving.
+
+Roads are routed on a 32 m lattice with eight directions. Two edges never cross, the
+arms of a node are at least 90 degrees apart, and `relax_conflicts` pulls back the
+corner smoothing until no two stretches come closer than their widths. Stretches end
+at flat junctions: the ribbons stop a short way from the node, the segments inside are
+flagged `F3DS_SAMPLE_JUNCTION`, and `sectormesh.c` draws one patch per junction from the
+very corner vertices of the ribbons. `tests/test_island.c` checks every size for
+overlaps, flatness and connectivity.
+
+Generating a 12 km island peaks at about 26 MB of heap (measured on the host), within
+the 36 MB normal heap asked for on every model.
 
 Roads are drawn 9 to 15 cm above the ground the wheels roll on (`road_deck_lift`) so that
 they do not flicker against the terrain; the car, its shadow, the camera and the tire

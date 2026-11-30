@@ -1,6 +1,6 @@
 /* Forza3DS - the island: a compact logical description generated from a seed.
  *
- * 8192 x 8192 m, centred on the origin. Heights are kept on an 8 m grid,
+ * A square of 2 to 12 km, centred on the origin. Heights are kept on an 8 m grid,
  * biomes and inland water on a 16 m grid, roads as polylines and buildings as
  * a list. Everything small (trees, lamps, rails...) is derived on demand, per
  * 256 m sector, from the details seed (see props.h). Hardware independent. */
@@ -11,27 +11,28 @@
 #include "vehicle.h"
 
 /* Bump when the same seed no longer produces the same island. */
-#define WORLD_GEN_VERSION 2u
+#define WORLD_GEN_VERSION 3u
 
-#define WORLD_SIZE 8192.0f
-#define WORLD_HALF 4096.0f
+/* The side is chosen in "kilometres" of 1024 m, four sectors each. */
+#define WORLD_KM_MIN 2
+#define WORLD_KM_MAX 12
+#define WORLD_KM_DEFAULT 8
+#define WORLD_KM 1024.0f
 #define WORLD_CELL 8.0f
-#define WORLD_N 1025                    /* height vertices per axis */
 #define WORLD_BIOME_CELL 16.0f
-#define WORLD_BN 513                    /* biome / water vertices per axis */
 #define WORLD_SECTOR 256.0f
-#define WORLD_SECTORS 32                /* per axis */
+#define WORLD_SECTORS_MAX (WORLD_KM_MAX * 4)   /* per axis */
 #define WORLD_HEIGHT_UNIT (1.0f / 32.0f)
 #define WORLD_NO_WATER INT16_MIN
 #define WORLD_DRY (-1000.0f)
 
-#define WORLD_ROAD_SAMPLE_MAX 26000
-#define WORLD_ROAD_MAX 320
+/* Segments are named by 16 bit indices of their first sample. */
+#define WORLD_ROAD_SAMPLE_LIMIT 60000
+#define WORLD_ROAD_MAX 1200
 #define WORLD_ROAD_SPACING 8.0f
 #define WORLD_ROAD_CELL 64.0f
-#define WORLD_ROAD_CELLS 128            /* per axis */
-#define WORLD_SITE_MAX 24
-#define WORLD_BUILDING_MAX 1400
+#define WORLD_SITE_MAX 32
+#define WORLD_BUILDING_LIMIT 3200
 #define WORLD_FALL_MAX 48
 #define WORLD_RAMP_MAX 24
 
@@ -74,6 +75,7 @@ typedef enum {
 
 #define F3DS_SAMPLE_LAST   1u   /* no segment starts here */
 #define F3DS_SAMPLE_BRIDGE 2u
+#define F3DS_SAMPLE_JUNCTION 4u /* the segment lies inside a junction */
 
 typedef struct {
 	float x, z, y;
@@ -88,6 +90,16 @@ typedef struct {
 	uint8_t type;
 	uint8_t reserved[3];
 } F3DSRoad;
+
+/* A flat area where stretches of road meet. Arms leave it at 90 degrees or
+ * more; each one is named by the sample where its ribbon starts. */
+#define WORLD_JUNCTION_ARMS 4
+typedef struct {
+	float x, z, y;
+	uint16_t arm[WORLD_JUNCTION_ARMS];
+	uint8_t arms;
+	uint8_t reserved[3];
+} F3DSJunction;
 
 typedef enum {
 	F3DS_SITE_CITY = 0,
@@ -147,16 +159,27 @@ typedef struct {
 
 typedef struct {
 	uint32_t seed, detail, version;
+	/* Dimensions, all derived from "km". */
+	int km;
+	float size, half;     /* m */
+	float scale, relief;  /* horizontal and vertical, 1 on the 8 km island */
+	int n, bn;            /* height and biome / water vertices per axis */
+	int sectors;          /* per axis */
+	int roadCells;        /* per axis */
+	int sampleMax, buildingMax;
 
-	int16_t *height;      /* WORLD_N * WORLD_N, rows along +Z */
-	uint8_t *biome;       /* WORLD_BN * WORLD_BN */
+	int16_t *height;      /* n * n, rows along +Z */
+	uint8_t *biome;       /* bn * bn */
 	int16_t *water;       /* inland water level, WORLD_NO_WATER elsewhere */
 
 	F3DSRoadSample *samples;
 	int sampleCount;
 	F3DSRoad roads[WORLD_ROAD_MAX];
 	int roadCount;
-	uint32_t *cellStart;  /* WORLD_ROAD_CELLS^2 + 1 */
+	F3DSJunction *junctions; /* sorted by sector */
+	int junctionCount;
+	uint16_t sectorJunctions[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX + 1];
+	uint32_t *cellStart;  /* roadCells^2 + 1 */
 	uint16_t *cellItems;  /* segment = index of its first sample */
 	uint32_t itemCount;
 
@@ -164,7 +187,7 @@ typedef struct {
 	int siteCount;
 	F3DSBuilding *buildings; /* sorted by sector */
 	int buildingCount;
-	uint16_t sectorBuildings[WORLD_SECTORS * WORLD_SECTORS + 1];
+	uint16_t sectorBuildings[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX + 1];
 
 	F3DSWaterfall falls[WORLD_FALL_MAX];
 	int fallCount;
@@ -181,9 +204,13 @@ typedef struct {
 
 typedef void (*F3DSProgress)(void *user, int percent, const char *step);
 
-/* Same seed and version: same island. "detail" only changes small scenery.
- * Returns false when memory runs out; the world is then empty. */
-bool world_generate(F3DSWorld *w, uint32_t seed, uint32_t detail, F3DSProgress progress, void *user);
+/* Same seed, size and version: same island. "detail" only changes small
+ * scenery. "km" is clamped to the allowed sizes. Returns false when memory runs
+ * out; the world is then empty. */
+bool world_generate(F3DSWorld *w, uint32_t seed, uint32_t detail, int km, F3DSProgress progress,
+	void *user);
+/* Fills in the dimensions of an island of the given size. */
+void world_set_size(F3DSWorld *w, int km);
 void world_free(F3DSWorld *w);
 /* Bytes held by a generated world. */
 size_t world_memory(const F3DSWorld *w);

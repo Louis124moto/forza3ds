@@ -2,7 +2,7 @@
 
 A native 3D driving game for the **Nintendo 3DS family**, written in C for ARM11 with **devkitARM, libctru and Citro3D**. It is a standalone homebrew application, not an emulator or a port of the original Forza engine.
 
-The current build is a playable free-driving prototype built around a procedurally generated 8 × 8 km island, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. The user reports that the game runs at a stable **60 FPS with every graphics setting at maximum**, with no observed frame-rate drops, on their New 3DS hardware.
+The current build is a playable free-driving prototype built around a procedurally generated island of adjustable size, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. The user reports that the game runs at a stable **60 FPS with every graphics setting at maximum**, with no observed frame-rate drops, on their New 3DS hardware.
 
 **Old 3DS / 2DS** consoles are accepted too, with the same features and settings. The game does not detect or change any setting for them: lower what is needed in the settings menu. The 804 MHz clock, the extra cores and the extra memory of the New 3DS are only used when present. Performance on the older consoles has not been measured on hardware.
 
@@ -10,15 +10,15 @@ The current build is a playable free-driving prototype built around a procedural
 
 ### World and exploration
 
-- Seeded **8,192 × 8,192 metre island**. The same seed and generator version reproduce the same terrain, roads, settlements and buildings.
+- Seeded island, **2 to 12 km wide** (8 km by default), chosen on the island screen. The same seed, size and generator version reproduce the same terrain, roads, settlements and buildings. Small islands have fewer villages and no industrial area below 4 km; large ones take longer to generate. If memory runs short, a smaller island is made and the game says so.
 - Independent generation seeds keep terrain, biomes, roads, settlements, buildings and small scenery from changing one another.
 - Mountain ranges, a volcano, coastlines, beaches, plains, farmland, forests, bamboo, highlands, rocky and snowy areas.
 - Rivers, lakes and waterfalls.
-- A generated road network with main roads, secondary roads, streets and dirt tracks. The generator builds routes around the terrain and supports bridges and earthworks.
+- A generated road network with main roads, secondary roads, streets and dirt tracks. The generator builds routes around the terrain and supports bridges and earthworks. Roads never overlap or run glued together: they only meet at flat, levelled junctions.
 - City, industrial area, villages, harbour and other named points of interest.
 - Buildings and per-sector scenery: houses, shops, apartment blocks, factories, warehouses, shrines, torii gates, trees, bamboo, rocks, bushes, lamps, rails, parked cars and roadside obstacles.
 - Up to 24 seeded jump ramps.
-- Island seed selection, map, destination selection and fast travel.
+- Island seed and size selection, map, destination selection and fast travel.
 - Nearby scenery geometry is streamed by sector, with separate near/far geometry levels.
 
 ### Cars and workshop

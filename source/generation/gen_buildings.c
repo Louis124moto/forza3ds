@@ -41,9 +41,9 @@ static bool boxes_touch(const Box *p, const Box *q, float gap)
 
 static bool clear_of_roads(const F3DSWorld *w, const Box *b, float gap)
 {
-	const int i = gen_clampi((int)((b->x + WORLD_HALF) / WORLD_ROAD_CELL), 0, WORLD_ROAD_CELLS - 1);
-	const int j = gen_clampi((int)((b->z + WORLD_HALF) / WORLD_ROAD_CELL), 0, WORLD_ROAD_CELLS - 1);
-	const int c = j * WORLD_ROAD_CELLS + i;
+	const int i = gen_clampi((int)((b->x + w->half) / WORLD_ROAD_CELL), 0, w->roadCells - 1);
+	const int j = gen_clampi((int)((b->z + w->half) / WORLD_ROAD_CELL), 0, w->roadCells - 1);
+	const int c = j * w->roadCells + i;
 	for (uint32_t k = w->cellStart[c]; k < w->cellStart[c + 1]; ++k) {
 		const F3DSRoadSample *s = &w->samples[w->cellItems[k]], *t = s + 1;
 		const float need = road_half_width(s->type) + gap;
@@ -79,7 +79,7 @@ static bool footing(const F3DSGen *g, const Box *b, float *base)
 			const float x = b->x + i * b->hx * b->ax + j * b->hz * b->bx;
 			const float z = b->z + i * b->hx * b->az + j * b->hz * b->bz;
 			const float h = gen_height_at(g, x, z);
-			if (h < 0.9f || g->wlevel[gen_bindex(x, z)] != WORLD_DRY)
+			if (h < 0.9f || g->wlevel[gen_bindex(g, x, z)] != WORLD_DRY)
 				return false;
 			lo = fminf(lo, h);
 			hi = fmaxf(hi, h);
@@ -108,7 +108,7 @@ static bool try_place(F3DSGen *g, int kind, float x, float z, float hx, float hz
 	float yaw, int variant)
 {
 	F3DSWorld *w = g->w;
-	if (w->buildingCount >= WORLD_BUILDING_MAX)
+	if (w->buildingCount >= w->buildingMax)
 		return false;
 	const Box b = make_box(x, z, hx, hz, yaw);
 	float base;
@@ -142,7 +142,7 @@ static void torii(F3DSGen *g, float x, float z)
 	float bestD = 90.0f * 90.0f;
 	for (int s = 1; s + 1 < w->sampleCount; ++s) {
 		const F3DSRoadSample *p = &w->samples[s];
-		if ((p->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE)) ||
+		if ((p->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) ||
 		    (p[-1].flags & F3DS_SAMPLE_LAST))
 			continue;
 		const float d = (p->x - x) * (p->x - x) + (p->z - z) * (p->z - z);
@@ -152,7 +152,7 @@ static void torii(F3DSGen *g, float x, float z)
 			best = s;
 		}
 	}
-	if (best < 0 || w->buildingCount >= WORLD_BUILDING_MAX)
+	if (best < 0 || w->buildingCount >= w->buildingMax)
 		return;
 	const F3DSRoadSample *p = &w->samples[best];
 	const float yaw = atan2f(p[1].x - p[0].x, p[1].z - p[0].z);
@@ -190,7 +190,7 @@ static void piers(F3DSGen *g, const F3DSSite *s)
 		float d = 0.0f;
 		while (d < 260.0f && gen_height_at(g, ox + dx * d, oz + dz * d) > 0.3f)
 			d += 2.0f;
-		if (d >= 260.0f || g->w->buildingCount >= WORLD_BUILDING_MAX)
+		if (d >= 260.0f || g->w->buildingCount >= g->w->buildingMax)
 			continue;
 		const float half = 20.0f - 4.0f * (k != 0);
 		const float x = ox + dx * (d + half - 3.0f), z = oz + dz * (d + half - 3.0f);
@@ -315,17 +315,17 @@ static void settlement(F3DSGen *g, const F3DSSite *s, uint32_t seed)
 /* Group the list by sector (stable), so that a sector is a contiguous run. */
 static bool sort_by_sector(F3DSWorld *w)
 {
-	const int sectors = WORLD_SECTORS * WORLD_SECTORS;
-	F3DSBuilding *sorted = malloc(sizeof(F3DSBuilding) * WORLD_BUILDING_MAX);
+	const int sectors = w->sectors * w->sectors;
+	F3DSBuilding *sorted = malloc(sizeof(F3DSBuilding) * (size_t)w->buildingMax);
 	if (!sorted)
 		return false;
 	memset(w->sectorBuildings, 0, sizeof(w->sectorBuildings));
 	for (int pass = 0; pass < 2; ++pass) {
 		for (int i = pass ? w->buildingCount - 1 : 0; i >= 0 && i < w->buildingCount; i += pass ? -1 : 1) {
 			const F3DSBuilding *o = &w->buildings[i];
-			const int x = gen_clampi((int)((o->x + WORLD_HALF) / WORLD_SECTOR), 0, WORLD_SECTORS - 1);
-			const int z = gen_clampi((int)((o->z + WORLD_HALF) / WORLD_SECTOR), 0, WORLD_SECTORS - 1);
-			uint16_t *slot = &w->sectorBuildings[z * WORLD_SECTORS + x];
+			const int x = gen_clampi((int)((o->x + w->half) / WORLD_SECTOR), 0, w->sectors - 1);
+			const int z = gen_clampi((int)((o->z + w->half) / WORLD_SECTOR), 0, w->sectors - 1);
+			uint16_t *slot = &w->sectorBuildings[z * w->sectors + x];
 			if (pass)
 				sorted[--(*slot)] = *o;
 			else

@@ -254,22 +254,23 @@ static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 {
 	if (!app->worldReady)
 		return;
-	const float scale = MAP_OVERVIEW / WORLD_SIZE;
+	const float scale = MAP_OVERVIEW / app->world.size;
+	const float half = app->world.half;
 	blit_map(c, app->map.overview, MAP_OVERVIEW, MAP_OVERVIEW * 0.5f, MAP_OVERVIEW * 0.5f, 1,
 		MAP_X, MAP_Y, MAP_OVERVIEW, MAP_OVERVIEW);
 	for (int i = 0; i < app->world.rampCount; ++i) {
-		const int x = MAP_X + (int)((WORLD_HALF - app->world.ramps[i].x) * scale);
-		const int y = MAP_Y + (int)((WORLD_HALF - app->world.ramps[i].z) * scale);
+		const int x = MAP_X + (int)((half - app->world.ramps[i].x) * scale);
+		const int y = MAP_Y + (int)((half - app->world.ramps[i].z) * scale);
 		canvas_fill(c, x - 1, y - 1, 3, 3, C_ACCENT);
 	}
 	for (int i = 0; i < app->world.siteCount; ++i) {
-		const float x = MAP_X + (WORLD_HALF - app->world.sites[i].x) * scale;
-		const float y = MAP_Y + (WORLD_HALF - app->world.sites[i].z) * scale;
+		const float x = MAP_X + (half - app->world.sites[i].x) * scale;
+		const float y = MAP_Y + (half - app->world.sites[i].z) * scale;
 		canvas_disc(c, x, y, i == highlight ? 6.0f : 2.5f, C_BLACK);
 		canvas_disc(c, x, y, i == highlight ? 4.5f : 1.5f, i == highlight ? C_YELLOW : C_SITE);
 	}
-	car_marker(c, MAP_X + (WORLD_HALF - app->car.pos.x) * scale,
-		MAP_Y + (WORLD_HALF - app->car.pos.z) * scale, app->car.yaw, 10.0f);
+	car_marker(c, MAP_X + (half - app->car.pos.x) * scale,
+		MAP_Y + (half - app->car.pos.z) * scale, app->car.yaw, 10.0f);
 }
 
 static void draw_map(F3DSCanvas *c, const F3DSApp *app)
@@ -333,6 +334,7 @@ static void island_row(const void *ctx, int row, char *out, int size)
 	const F3DSApp *app = ctx;
 	switch (row) {
 	case ISLAND_SEED: snprintf(out, size, "Graine : < %d >", app->seedChoice); break;
+	case ISLAND_SIZE: snprintf(out, size, "Taille : < %d km >", app->sizeChoice); break;
 	case ISLAND_RANDOM: snprintf(out, size, "Graine au hasard"); break;
 	case ISLAND_GENERATE: snprintf(out, size, "GÉNÉRER CETTE ÎLE"); break;
 	default: snprintf(out, size, "Retour"); break;
@@ -341,32 +343,33 @@ static void island_row(const void *ctx, int row, char *out, int size)
 
 static void draw_island(F3DSCanvas *c, const F3DSApp *app)
 {
-	frame(c, "Île procédurale", "A:valider  B:retour  < >:graine");
+	frame(c, "Île procédurale", "A:valider  B:retour  < >:changer");
 	list(c, ISLAND_COUNT, app->selected, ISLAND_COUNT, island_row, app);
 	if (!app->worldReady)
 		return;
 	/* Half size picture of the island in play. */
 	for (int j = 0; j < MAP_OVERVIEW / 2; ++j)
 		for (int i = 0; i < MAP_OVERVIEW / 2; ++i)
-			c->px[canvas_index(214 + i, 106 + j)] = app->map.overview[2 * j * MAP_OVERVIEW + 2 * i];
+			c->px[canvas_index(214 + i, 120 + j)] = app->map.overview[2 * j * MAP_OVERVIEW + 2 * i];
 	char buf[48];
-	canvas_text(c, 18, 110, 1, C_CYAN, "Île actuelle");
-	snprintf(buf, sizeof(buf), "Graine %d", (int)app->settings.worldSeed);
-	canvas_text(c, 18, 124, 1, C_TEXT, buf);
+	canvas_text(c, 18, 120, 1, C_CYAN, "Île actuelle");
+	snprintf(buf, sizeof(buf), "Graine %d, %d km", (int)app->settings.worldSeed, app->world.km);
+	canvas_text(c, 18, 134, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "%.0f km de routes", app->world.roadLength / 1000.0f);
-	canvas_text(c, 18, 138, 1, C_TEXT, buf);
+	canvas_text(c, 18, 148, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "%d lieux, %d rampes", app->world.siteCount, app->world.rampCount);
-	canvas_text(c, 18, 152, 1, C_TEXT, buf);
+	canvas_text(c, 18, 162, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "Sommet : %.0f m", app->world.peakHeight);
-	canvas_text(c, 18, 166, 1, C_TEXT, buf);
-	canvas_text(c, 18, 206, 1, C_DIM, "Une graine = toujours la même île");
+	canvas_text(c, 18, 176, 1, C_TEXT, buf);
+	canvas_text(c, 18, 202, 1, C_DIM, "Même graine, même île");
 }
 
-void screens_draw_loading(F3DSCanvas *c, int seed, int percent, const char *step)
+void screens_draw_loading(F3DSCanvas *c, int seed, int km, int percent, const char *step)
 {
-	frame(c, "Chargement de l'île", "Patiente quelques secondes");
+	frame(c, "Chargement de l'île",
+		km > WORLD_KM_DEFAULT ? "Une grande île demande plus de temps" : "Patiente quelques secondes");
 	char buf[48];
-	snprintf(buf, sizeof(buf), "Graine %d", seed);
+	snprintf(buf, sizeof(buf), "Graine %d, %d km", seed, km);
 	canvas_text(c, 18, 70, 2, C_TEXT, buf);
 	canvas_fill(c, 18, 118, 284, 16, C_ROW);
 	canvas_fill(c, 20, 120, (int)(280.0f * clampf(percent / 100.0f, 0.0f, 1.0f)), 12, C_CYAN);
@@ -446,11 +449,15 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 
 	/* Mini map: about a kilometre around the car. */
 	if (app->worldReady) {
-		const float u = (WORLD_HALF - car->pos.x) / MAP_DETAIL_METRES;
-		const float v = (WORLD_HALF - car->pos.z) / MAP_DETAIL_METRES;
+		/* Zoomed so that the view keeps about the same reach on every size
+		 * of island. */
+		const float metres = app->world.size / MAP_DETAIL;
+		const int zoom = metres < 12.0f ? 1 : metres < 20.0f ? 2 : 3;
+		const float u = (app->world.half - car->pos.x) / metres;
+		const float v = (app->world.half - car->pos.z) / metres;
 		canvas_fill(c, 195, 7, 122, 122, C_LINE);
-		blit_map(c, app->map.detail, MAP_DETAIL, u, v, 2, 196, 8, 120, 120);
-		car_marker(c, 256.0f + 2.0f * (u - floorf(u)), 68.0f + 2.0f * (v - floorf(v)), car->yaw, 11.0f);
+		blit_map(c, app->map.detail, MAP_DETAIL, u, v, zoom, 196, 8, 120, 120);
+		car_marker(c, 256.0f + zoom * (u - floorf(u)), 68.0f + zoom * (v - floorf(v)), car->yaw, 11.0f);
 		canvas_text(c, 200, 134, 1, C_CYAN,
 			world_biome_name(world_biome(&app->world, car->pos.x, car->pos.z)));
 	}

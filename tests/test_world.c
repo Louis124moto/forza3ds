@@ -260,7 +260,7 @@ static void water(void)
 	const F3DSWorld *w = &s_app.world;
 	F3DSVehicleDef d;
 	F3DSVehicleState car;
-	const float x = WORLD_HALF - 200.0f, z = 0.0f;
+	const float x = w->half - 200.0f, z = 0.0f;
 	CHECK(world_water_level(w, x, z) == 0.0f && world_surface(w, x, z) == F3DS_SURFACE_WATER);
 	reset(&d, &car, 0, x, z, 0.0f);
 	F3DSInputState in;
@@ -276,7 +276,7 @@ void test_world(void)
 {
 	static const uint32_t seeds[] = { 2027u, 5u, 77u };
 	for (int i = 0; i < 3; ++i) {
-		CHECK(world_generate(&s_app.world, seeds[i], seeds[i], NULL, NULL));
+		CHECK(world_generate(&s_app.world, seeds[i], seeds[i], WORLD_KM_DEFAULT, NULL, NULL));
 		if (!s_app.world.height)
 			return;
 		s_app.worldReady = true;

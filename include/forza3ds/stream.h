@@ -51,8 +51,8 @@ typedef struct {
 	uint32_t builds, overflows;
 } F3DSStream;
 
-/* "vertices" holds STREAM_VERTICES entries, "farVertices" twice FAR_VERTICES,
- * the index buffers FAR_INDICES entries each. */
+/* "vertices" holds STREAM_VERTICES entries, "farVertices" twice
+ * FAR_VERTICES_MAX, the index buffers FAR_INDICES_MAX entries each. */
 void stream_init(F3DSStream *s, F3DSVertex *vertices, F3DSVertex *farVertices,
 	uint16_t *farIndices, uint16_t *farScratch);
 /* Forgets everything; call when the island changes (no job may be running). */
@@ -65,7 +65,7 @@ void stream_commit(F3DSStream *s, const F3DSJob *job);
 const F3DSSlot *stream_find(const F3DSStream *s, int sx, int sz, int lod);
 const F3DSFarMesh *stream_far(const F3DSStream *s);
 /* Horizontal distance from a point to a sector. */
-float stream_sector_distance(float x, float z, int sx, int sz);
+float stream_sector_distance(const F3DSWorld *w, float x, float z, int sx, int sz);
 /* Radius of the coarse level for a draw distance setting. */
 float stream_mid_radius(int drawDistance);
 

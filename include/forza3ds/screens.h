@@ -7,6 +7,6 @@
 
 void screens_draw(F3DSCanvas *c, const F3DSApp *app);
 /* Shown while the island is generated. */
-void screens_draw_loading(F3DSCanvas *c, int seed, int percent, const char *step);
+void screens_draw_loading(F3DSCanvas *c, int seed, int km, int percent, const char *step);
 
 #endif

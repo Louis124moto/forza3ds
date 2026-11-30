@@ -456,19 +456,19 @@ static void add_part(Ctx *c, const Shown *shown, int count, int part, F3DSMateri
 	}
 }
 
-static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS * WORLD_SECTORS])
+static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX])
 {
 	const F3DSStream *stream = c->stream;
 	const F3DSView *v = c->v;
 	const float mid = stream_mid_radius(v->drawDistance) + 120.0f;
 	int count = 0;
-	memset(covered, 0, WORLD_SECTORS * WORLD_SECTORS);
+	memset(covered, 0, WORLD_SECTORS_MAX * WORLD_SECTORS_MAX);
 	for (int i = 0; i < STREAM_SLOTS; ++i) {
 		const F3DSSlot *slot = &stream->slot[i];
 		if (!slot->ready)
 			continue;
 		const F3DSSectorMesh *m = &slot->mesh;
-		const float distance = stream_sector_distance(v->eye.x, v->eye.z, m->sx, m->sz);
+		const float distance = stream_sector_distance(stream->world, v->eye.x, v->eye.z, m->sx, m->sz);
 		const F3DSSlot *other = stream_find(stream, m->sx, m->sz,
 			m->lod == SECTOR_LOD0 ? SECTOR_LOD1 : SECTOR_LOD0);
 		/* Which of the two levels represents this sector? */
@@ -479,7 +479,7 @@ static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS * 
 			if ((other && distance <= LOD0_KEEP) || distance > mid)
 				continue;
 		}
-		covered[m->sz * WORLD_SECTORS + m->sx] = 1;
+		covered[m->sz * stream->world->sectors + m->sx] = 1;
 		Shown s = { slot, i, distance, 0, 0 };
 		for (int q = 0; q < SECTOR_QUADS; ++q) {
 			const F3DSQuad *quad = &m->quad[q];
@@ -504,22 +504,25 @@ static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS * 
 	return count;
 }
 
-static void add_far(Ctx *c, const uint8_t covered[WORLD_SECTORS * WORLD_SECTORS])
+static void add_far(Ctx *c, const uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX])
 {
 	const F3DSFarMesh *far = stream_far(c->stream);
 	if (!far)
 		return;
+	const F3DSWorld *w = c->stream->world;
+	const int sectors = w->sectors * w->sectors;
 	C3D_Mtx model;
 	place(&model, c, 0.0f, 0.0f, 0.0f);
 	F3DSRange run = { 0, 0 };
 	const float limit = c->far;
-	for (int s = 0; s <= WORLD_SECTORS * WORLD_SECTORS; ++s) {
+	for (int s = 0; s <= sectors; ++s) {
 		F3DSRange r = { 0, 0 };
-		if (s < WORLD_SECTORS * WORLD_SECTORS && !covered[s] && far->sector[s].count) {
-			const int sx = s % WORLD_SECTORS, sz = s / WORLD_SECTORS;
-			const FVec3 p = fvec3_sub(fvec3((sx + 0.5f) * WORLD_SECTOR - WORLD_HALF, far->cy[s],
-				(sz + 0.5f) * WORLD_SECTOR - WORLD_HALF), c->v->eye);
-			if (stream_sector_distance(c->v->eye.x, c->v->eye.z, sx, sz) < limit && visible(c, p, far->radius[s]))
+		if (s < sectors && !covered[s] && far->sector[s].count) {
+			const int sx = s % w->sectors, sz = s / w->sectors;
+			const FVec3 p = fvec3_sub(fvec3((sx + 0.5f) * WORLD_SECTOR - w->half, far->cy[s],
+				(sz + 0.5f) * WORLD_SECTOR - w->half), c->v->eye);
+			if (stream_sector_distance(w, c->v->eye.x, c->v->eye.z, sx, sz) < limit &&
+			    visible(c, p, far->radius[s]))
 				r = far->sector[s];
 		}
 		if (r.count && run.count && run.start + run.count == r.start) {
@@ -583,7 +586,7 @@ static void add_effects(Ctx *c, F3DSMaterial material)
 
 static void add_island(Ctx *c)
 {
-	static uint8_t covered[WORLD_SECTORS * WORLD_SECTORS];
+	static uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX];
 	Shown shown[SHOWN_MAX];
 	int count = 0;
 	if (c->stream) {

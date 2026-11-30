@@ -32,13 +32,17 @@ Demande du porteur du projet, précisée le soir même (cel shading « BD marqu�
 - [ ] Anticrénelage réglable et désactivable.
 
 ### Générateur d'île
-- [ ] Taille de l'île réglable de 2 à 12 km par pas de 1 km.
+- [x] Taille de l'île réglable de 2 à 12 km par pas de 1 km.
 - [ ] Végétation générée de façon réaliste : vraies forêts denses (massifs, lisières, clairières, sous-bois, essences selon biome, altitude et pente), arbres isolés et bosquets ailleurs.
-- [ ] Routes jamais superposées ni collées : elles ne se rencontrent qu'à des carrefours à plat, propres et nivelés.
+- [x] Routes jamais superposées ni collées : elles ne se rencontrent qu'à des carrefours à plat, propres et nivelés.
 
 ### Style cel shading
 - [ ] Rendu « BD marqué » par défaut : ombres en 2 ou 3 aplats nets, contours noirs (voitures, arbres, bâtiments), couleurs vives, textures très lissées.
 - [ ] Style réaliste actuel conservé, au choix dans les réglages ; contours désactivables.
+
+### À vérifier sur console
+- [ ] Temps de génération et fluidité d'une île de 12 km sur Old 3DS et New 3DS (vérifié seulement dans l'émulateur et sur PC).
+- [ ] Conduite à travers les carrefours sur console.
 
 ## Points à clarifier avec le porteur du projet
 - Pluie : « soleil uniquement » contre « adapter les sons à la pluie et aux surfaces mouillées ». Non implémenté.

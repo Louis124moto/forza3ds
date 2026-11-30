@@ -138,6 +138,7 @@ void app_init(F3DSApp *app, const char *dataDir)
 		}
 	}
 	app->seedChoice = app->settings.worldSeed;
+	app->sizeChoice = app->settings.islandKm;
 	app->hour = settings_hour(app->settings.timeMode);
 	core_loop_init(&app->loop, settings_sim_dt(&app->settings), MAX_CATCH_UP);
 	camera_init(&app->camera);
@@ -155,11 +156,26 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	app->loadPending = false;
 	world_free(&app->world);
 	const uint32_t seed = (uint32_t)app->settings.worldSeed;
-	if (!world_generate(&app->world, seed, seed, progress, user))
-		return false;
-	if (!map_images_build(&app->map, &app->world)) {
+	app->sizeReduced = false;
+	int km = app->settings.islandKm;
+	for (;; --km) {
+		if (km < WORLD_KM_MIN)
+			return false;
+		if (!world_generate(&app->world, seed, seed, km, progress, user))
+			continue;
+		if (map_images_build(&app->map, &app->world))
+			break;
 		world_free(&app->world);
-		return false;
+	}
+	if (km != app->settings.islandKm) {
+		char text[64];
+		snprintf(text, sizeof(text), "Mémoire insuffisante : île de %d km", km);
+		app->settings.islandKm = app->sizeChoice = km;
+		app->settingsDirty = true;
+		app->sizeReduced = true;
+		autosave_settings(app);
+		notify(app, text);
+		app->messageTime = 8.0f;
 	}
 	scenery_reset(&app->scenery, &app->world);
 	app->worldReady = true;
@@ -281,6 +297,7 @@ static void update_main(F3DSApp *app)
 	case MAIN_FREE: go(app, F3DS_SCREEN_CARS, app->garage.selected); break;
 	case MAIN_ISLAND:
 		app->seedChoice = app->settings.worldSeed;
+		app->sizeChoice = app->settings.islandKm;
 		go(app, F3DS_SCREEN_ISLAND, ISLAND_SEED);
 		break;
 	case MAIN_PROGRESSION: go(app, F3DS_SCREEN_PROGRESSION, 0); break;
@@ -304,6 +321,13 @@ static void update_island(F3DSApp *app)
 	if (app->selected == ISLAND_SEED && dir) {
 		app->seedChoice = (app->seedChoice - 1 + dir + F3DS_SEED_MAX) % F3DS_SEED_MAX + 1;
 		touch(app);
+	} else if (app->selected == ISLAND_SIZE && dir) {
+		app->sizeChoice += dir;
+		if (app->sizeChoice < WORLD_KM_MIN)
+			app->sizeChoice = WORLD_KM_MIN;
+		if (app->sizeChoice > WORLD_KM_MAX)
+			app->sizeChoice = WORLD_KM_MAX;
+		touch(app);
 	}
 	if (!in->menuConfirm)
 		return;
@@ -315,6 +339,7 @@ static void update_island(F3DSApp *app)
 		touch(app);
 	} else if (app->selected == ISLAND_GENERATE) {
 		app->settings.worldSeed = app->seedChoice;
+		app->settings.islandKm = app->sizeChoice;
 		app->settingsDirty = true;
 		autosave_settings(app);
 		app->loadPending = true;
@@ -506,8 +531,8 @@ static void update_drive(F3DSApp *app, int steps)
 		const F3DSGround drawn = { .ctx = &app->world, .height = app->worldReady ? drawn_height : NULL };
 		effects_update(&app->effects, current_def(app), &app->car, &drawn, steps * app->loop.dt);
 	}
-	if (app->car.submerged > SUNK_LIMIT || fabsf(app->car.pos.x) > WORLD_HALF - 8.0f ||
-	    fabsf(app->car.pos.z) > WORLD_HALF - 8.0f) {
+	if (app->car.submerged > SUNK_LIMIT || fabsf(app->car.pos.x) > app->world.half - 8.0f ||
+	    fabsf(app->car.pos.z) > app->world.half - 8.0f) {
 		place_car_on_road(app);
 		notify(app, "Voiture sortie de l'eau");
 	}

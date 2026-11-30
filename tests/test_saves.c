@@ -131,6 +131,53 @@ static void settings_files(const char *dir)
 	CHECK(!settings_valid(&a));
 	a.esc = 1;
 
+	/* Version 5 files keep every choice; the draw distance becomes the free
+	 * distances and the new settings take their defaults. */
+	snprintf(path, sizeof(path), "%s/v5.bin", dir);
+	settings_defaults(&a);
+	a.drawDistance = F3DS_DRAW_FAR;
+	a.worldSeed = 77;
+	a.esc = 0;
+	a.islandKm = 3; /* not part of the old record */
+	a.lodNear = 300;
+	CHECK(save_write(path, 0x46334453u, 5u, &a, offsetof(F3DSSettings, lodNear), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 77 && !b.esc && b.drawDistance == F3DS_DRAW_FAR);
+	CHECK(b.lodNear == 130 && b.lodMid == 625 && b.viewDistance == 3000 && b.vegetation == 100);
+	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
+		b.antiAlias == F3DS_AA_OFF);
+
+	/* The new settings are saved and bounded. */
+	b.lodNear = 200;
+	b.lodMid = 700;
+	b.viewDistance = 3900;
+	b.vegetation = 60;
+	b.islandKm = 12;
+	b.style = F3DS_STYLE_REAL;
+	b.outlines = 0;
+	b.antiAlias = F3DS_AA_X4;
+	CHECK(settings_save(&b, path));
+	CHECK(settings_load(&a, path) && !memcmp(&a, &b, sizeof(a)));
+	const struct { int *value; int low, high; } bounds[] = {
+		{ &a.lodNear, F3DS_LOD_NEAR_MIN, F3DS_LOD_NEAR_MAX },
+		{ &a.lodMid, F3DS_LOD_MID_MIN, F3DS_LOD_MID_MAX },
+		{ &a.viewDistance, F3DS_VIEW_MIN, F3DS_VIEW_MAX },
+		{ &a.islandKm, WORLD_KM_MIN, WORLD_KM_MAX },
+		{ &a.style, 0, F3DS_STYLE_COUNT - 1 },
+		{ &a.outlines, 0, 1 },
+		{ &a.antiAlias, 0, F3DS_AA_COUNT - 1 },
+	};
+	for (size_t i = 0; i < sizeof(bounds) / sizeof(bounds[0]); ++i) {
+		const int kept = *bounds[i].value;
+		*bounds[i].value = bounds[i].low - 1;
+		CHECKF(!settings_valid(&a), "setting %d below", (int)i);
+		*bounds[i].value = bounds[i].high + 1;
+		CHECKF(!settings_valid(&a), "setting %d above", (int)i);
+		*bounds[i].value = kept;
+		CHECK(settings_valid(&a));
+	}
+	settings_defaults(&a);
+
 	/* The island seed and time of day are saved and bounded. */
 	a.worldSeed = 4321;
 	a.timeMode = F3DS_TIME_NIGHT;

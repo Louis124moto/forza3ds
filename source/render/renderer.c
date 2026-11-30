@@ -55,9 +55,9 @@ static void run_job(F3DSJob *job)
 {
 	stream_build(s_stream, job);
 	if (job->kind == STREAM_JOB_FAR) {
-		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->data, FAR_VERTICES * sizeof(F3DSVertex));
+		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->data, FAR_VERTICES_MAX * sizeof(F3DSVertex));
 		if (job->indices == s_farIndices)
-			svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->indices, FAR_INDICES * sizeof(uint16_t));
+			svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->indices, FAR_INDICES_MAX * sizeof(uint16_t));
 	} else {
 		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)job->data,
 			job->mesh.vertices * sizeof(F3DSVertex));
@@ -537,11 +537,11 @@ static bool buffers_init(void)
 {
 	s_static = linearAlloc(F3DS_MESH_CAPACITY * sizeof(F3DSVertex));
 	s_streamVertices = linearAlloc(STREAM_VERTICES * sizeof(F3DSVertex));
-	s_farVertices = linearAlloc(2 * FAR_VERTICES * sizeof(F3DSVertex));
+	s_farVertices = linearAlloc(2 * FAR_VERTICES_MAX * sizeof(F3DSVertex));
 	s_terrain[0] = linearAlloc(TERRAIN_INDICES(TERRAIN0_CELLS) * sizeof(uint16_t));
 	s_terrain[1] = linearAlloc(TERRAIN_INDICES(TERRAIN1_CELLS) * sizeof(uint16_t));
-	s_farIndices = linearAlloc(FAR_INDICES * sizeof(uint16_t));
-	s_farScratch = malloc(FAR_INDICES * sizeof(uint16_t));
+	s_farIndices = linearAlloc(FAR_INDICES_MAX * sizeof(uint16_t));
+	s_farScratch = malloc(FAR_INDICES_MAX * sizeof(uint16_t));
 	s_stream = malloc(sizeof(*s_stream));
 	s_scene.fx = linearAlloc(F3DS_FX_VERTICES * sizeof(F3DSVertex));
 	s_scene.fxCapacity = F3DS_FX_VERTICES;

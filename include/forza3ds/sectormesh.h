@@ -67,16 +67,18 @@ float sector_sun_visibility(const F3DSWorld *w, float x, float y, float z, FVec3
 /* Colour of the ground and share of bare rock at a point. */
 F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, float slope, float *rock);
 
-/* The whole island on a 64 m grid, in world coordinates. */
-#define FAR_CELLS 128
-#define FAR_STEP (WORLD_SIZE / FAR_CELLS)
+/* The whole island on a 64 m grid, in world coordinates. The buffers fit the
+ * largest island. */
 #define FAR_PER_SECTOR 4
-#define FAR_VERTICES ((FAR_CELLS + 1) * (FAR_CELLS + 1))
-#define FAR_INDICES (FAR_CELLS * FAR_CELLS * 6)
+#define FAR_STEP (WORLD_SECTOR / FAR_PER_SECTOR)
+#define FAR_CELLS_MAX (WORLD_SECTORS_MAX * FAR_PER_SECTOR)
+#define FAR_VERTICES_MAX ((FAR_CELLS_MAX + 1) * (FAR_CELLS_MAX + 1))
+#define FAR_INDICES_MAX (FAR_CELLS_MAX * FAR_CELLS_MAX * 6)
 
 typedef struct {
-	F3DSRange sector[WORLD_SECTORS * WORLD_SECTORS]; /* index ranges; empty at sea */
-	float cy[WORLD_SECTORS * WORLD_SECTORS], radius[WORLD_SECTORS * WORLD_SECTORS];
+	/* Index ranges, empty at sea: sectors * sectors of the island. */
+	F3DSRange sector[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX];
+	float cy[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX], radius[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX];
 } F3DSFarMesh;
 
 /* Indices are stored sector after sector, in row order. */

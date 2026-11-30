@@ -97,7 +97,7 @@ float sector_sun_visibility(const F3DSWorld *w, float x, float y, float z, FVec3
 	for (unsigned i = 0; i < sizeof(reach) / sizeof(reach[0]); ++i) {
 		const float t = reach[i];
 		const float px = x + sun.x * t, pz = z + sun.z * t;
-		if (fabsf(px) > WORLD_HALF || fabsf(pz) > WORLD_HALF)
+		if (fabsf(px) > w->half || fabsf(pz) > w->half)
 			break;
 		const float clear = y + 0.8f + sun.y * t - world_terrain_height(w, px, pz);
 		visible = fminf(visible, clampf(0.6f + clear / (1.5f + t * 0.05f), 0.0f, 1.0f));
@@ -206,8 +206,8 @@ static FVec3 local(const Build *c, float x, float y, float z) { return fvec3(x -
 static float coarse_height(const F3DSWorld *w, float x, float z)
 {
 	const float step = WORLD_SECTOR / TERRAIN1_CELLS;
-	const float fx = floorf((x + WORLD_HALF) / step) * step - WORLD_HALF;
-	const float fz = floorf((z + WORLD_HALF) / step) * step - WORLD_HALF;
+	const float fx = floorf((x + w->half) / step) * step - w->half;
+	const float fz = floorf((z + w->half) / step) * step - w->half;
 	const float u = (x - fx) / step, v = (z - fz) / step;
 	const float h00 = world_terrain_height(w, fx, fz), h11 = world_terrain_height(w, fx + step, fz + step);
 	if (u > v) {
@@ -245,6 +245,8 @@ static void road_segment(Build *c, int s)
 	const F3DSWorld *w = c->w;
 	F3DSBuilder *b = c->b;
 	const F3DSRoadSample *p = &w->samples[s], *q = p + 1;
+	if (p->flags & F3DS_SAMPLE_JUNCTION)
+		return; /* the junction patch covers this stretch */
 	const float half = road_half_width(p->type);
 	const float lift = road_deck_lift(p->type);
 	float n0x, n0z, n1x, n1z;
@@ -275,11 +277,123 @@ static void road_segment(Build *c, int s)
 	}
 }
 
+/* A point of the outline of a junction. */
+typedef struct {
+	float x, z, lift, half, angle;
+	float dx, dz;     /* unit direction of the arm it ends */
+	int arm;
+} Corner;
+
+#define OUTLINE_MAX (8 * WORLD_JUNCTION_ARMS)
+/* Wider gaps between two corners get a point at road width in between. */
+#define OUTLINE_GAP 1.3f
+
+/* Where the sides of two neighbouring arms meet, so that streets cross with
+ * square corners. False when they do not meet inside the junction. */
+static bool inner_corner(const F3DSJunction *j, const Corner *a, const Corner *b, Corner *out)
+{
+	const float turn = a->dx * b->dz - a->dz * b->dx;
+	/* Only between arms less than about 160 degrees apart. */
+	if (a->arm == b->arm || turn < 0.35f)
+		return false;
+	const float t = ((b->x - a->x) * b->dz - (b->z - a->z) * b->dx) / turn;
+	const float x = a->x + a->dx * t, z = a->z + a->dz * t;
+	/* Towards the centre from both arms, and on the same side of it. */
+	if (t > 0.0f || (x - j->x) * (a->dx + b->dx) + (z - j->z) * (a->dz + b->dz) <= 0.0f)
+		return false;
+	*out = (Corner){ .x = x, .z = z, .lift = fminf(a->lift, b->lift),
+		.angle = atan2f(z - j->z, x - j->x) };
+	return true;
+}
+
+/* The flat patch joining the arms where their ribbons stop. */
+static void junction(Build *c, const F3DSJunction *j)
+{
+	const F3DSWorld *w = c->w;
+	F3DSBuilder *b = c->b;
+	Corner corner[2 * WORLD_JUNCTION_ARMS], outline[OUTLINE_MAX];
+	int corners = 0, type = F3DS_ROAD_TYPE_COUNT - 1;
+	for (int a = 0; a < j->arms; ++a) {
+		const int s = j->arm[a];
+		const F3DSRoadSample *p = &w->samples[s];
+		float nx, nz;
+		road_side(w, s, &nx, &nz);
+		const float half = road_half_width(p->type);
+		const float away = fmaxf(hypotf(p->x - j->x, p->z - j->z), 0.001f);
+		for (int side = -1; side <= 1; side += 2) {
+			/* The very vertices where the ribbon of the arm starts. */
+			Corner k = { p->x + nx * half * side, p->z + nz * half * side,
+				road_deck_lift(p->type), half, 0.0f,
+				(p->x - j->x) / away, (p->z - j->z) / away, a };
+			k.angle = atan2f(k.z - j->z, k.x - j->x);
+			int at = corners++;
+			for (; at > 0 && corner[at - 1].angle > k.angle; --at)
+				corner[at] = corner[at - 1];
+			corner[at] = k;
+		}
+		if (p->type < type)
+			type = p->type;
+	}
+	if (corners < 4)
+		return;
+	int n = 0;
+	for (int i = 0; i < corners; ++i) {
+		const Corner *k = &corner[i], *next = &corner[(i + 1) % corners];
+		outline[n++] = *k;
+		if (n < OUTLINE_MAX - 1 && inner_corner(j, k, next, &outline[n])) {
+			++n;
+			continue;
+		}
+		float gap = next->angle - k->angle;
+		if (gap < 0.0f)
+			gap += 2.0f * F3DS_PI;
+		const int extra = (int)(gap / OUTLINE_GAP);
+		for (int e = 1; e <= extra && n < OUTLINE_MAX - 1; ++e) {
+			const float t = (float)e / (extra + 1);
+			const float angle = k->angle + gap * t, r = lerpf(k->half, next->half, t);
+			outline[n++] = (Corner){ .x = j->x + cosf(angle) * r, .z = j->z + sinf(angle) * r,
+				.lift = lerpf(k->lift, next->lift, t), .angle = angle };
+		}
+	}
+	const float lift = road_deck_lift(type);
+	/* Plain asphalt of the widest arm, between its painted lines. */
+	const float column = (float)type / 8.0f;
+	const float inner = column + 0.44f / 8.0f, outer = column + 0.17f / 8.0f;
+	const int rings = c->lod == SECTOR_LOD0 ? 2 : 1;
+	const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
+	b->sun = sector_sun_visibility(w, j->x, j->y + 0.2f, j->z, c->sun);
+	float along = 0.0f;
+	for (int i = 0; i < n; ++i) {
+		const Corner *k = &outline[i], *next = &outline[(i + 1) % n];
+		const float run = hypotf(next->x - k->x, next->z - k->z) / 8.0f;
+		FVec3 left[3], right[3];
+		for (int r = 0; r <= rings; ++r) {
+			const float t = (float)r / rings;
+			const float ax = lerpf(j->x, k->x, t), az = lerpf(j->z, k->z, t);
+			const float ex = lerpf(j->x, next->x, t), ez = lerpf(j->z, next->z, t);
+			left[r] = local(c, ax, deck(c, ax, az, j->y, lerpf(lift, k->lift, t)), az);
+			right[r] = local(c, ex, deck(c, ex, ez, j->y, lerpf(lift, next->lift, t)), ez);
+		}
+		const float v0 = along, v1 = along + run, middle = along + run * 0.5f;
+		const float u1 = lerpf(inner, outer, 1.0f / rings);
+		const FVec3 first[3] = { left[0], left[1], right[1] };
+		const float uv[6] = { inner, middle, u1, v0, u1, v1 };
+		mb_tri(b, first, uv, up, WHITE);
+		for (int r = 1; r < rings; ++r)
+			mb_quad_uv(b, left[r], left[r + 1], right[r + 1], right[r],
+				lerpf(inner, outer, (float)r / rings), v0, lerpf(inner, outer, (float)(r + 1) / rings), v1,
+				up, WHITE);
+		along += run;
+	}
+}
+
 /* Edges and pillars of a bridge deck. */
 static void bridge_segment(Build *c, int s)
 {
 	const F3DSWorld *w = c->w;
 	const F3DSRoadSample *p = &w->samples[s], *q = p + 1;
+	if (p->flags & F3DS_SAMPLE_JUNCTION)
+		return;
 	const float half = road_half_width(p->type) + 0.25f;
 	float n0x, n0z, n1x, n1z;
 	road_side(w, s, &n0x, &n0z);
@@ -306,12 +420,12 @@ static void for_segments(Build *c, void (*emit)(Build *, int), bool bridgesOnly)
 	const int per = (int)(WORLD_SECTOR / WORLD_ROAD_CELL);
 	for (int cj = c->sz * per; cj < (c->sz + 1) * per; ++cj)
 		for (int ci = c->sx * per; ci < (c->sx + 1) * per; ++ci) {
-			const int cell = cj * WORLD_ROAD_CELLS + ci;
+			const int cell = cj * w->roadCells + ci;
 			for (uint32_t k = w->cellStart[cell]; k < w->cellStart[cell + 1]; ++k) {
 				const int s = w->cellItems[k];
 				const F3DSRoadSample *a = &w->samples[s];
-				if ((int)((a->x + WORLD_HALF) / WORLD_ROAD_CELL) != ci ||
-				    (int)((a->z + WORLD_HALF) / WORLD_ROAD_CELL) != cj || !in_quad(c, a->x, a->z))
+				if ((int)((a->x + w->half) / WORLD_ROAD_CELL) != ci ||
+				    (int)((a->z + w->half) / WORLD_ROAD_CELL) != cj || !in_quad(c, a->x, a->z))
 					continue;
 				if (bridgesOnly && !(a->flags & a[1].flags & F3DS_SAMPLE_BRIDGE))
 					continue;
@@ -351,6 +465,10 @@ static void ramp_shape(Build *c, const F3DSRamp *r)
 static void part_road(Build *c)
 {
 	for_segments(c, road_segment, false);
+	const int sector = c->sz * c->w->sectors + c->sx;
+	for (int k = c->w->sectorJunctions[sector]; k < c->w->sectorJunctions[sector + 1]; ++k)
+		if (in_quad(c, c->w->junctions[k].x, c->w->junctions[k].z))
+			junction(c, &c->w->junctions[k]);
 	for (int i = 0; i < c->w->rampCount; ++i)
 		if (c->w->ramps[i].x >= c->ox && c->w->ramps[i].x < c->ox + WORLD_SECTOR &&
 		    c->w->ramps[i].z >= c->oz && c->w->ramps[i].z < c->oz + WORLD_SECTOR &&
@@ -583,7 +701,7 @@ static void building(Build *c, const F3DSBuilding *bd)
 static void for_buildings(Build *c, void (*emit)(Build *, const F3DSBuilding *))
 {
 	const F3DSWorld *w = c->w;
-	const int cell = c->sz * WORLD_SECTORS + c->sx;
+	const int cell = c->sz * c->w->sectors + c->sx;
 	for (int k = w->sectorBuildings[cell]; k < w->sectorBuildings[cell + 1]; ++k)
 		if (in_quad(c, w->buildings[k].x, w->buildings[k].z))
 			emit(c, &w->buildings[k]);
@@ -834,9 +952,9 @@ static void part_shadow(Build *c)
 
 static float water_at(const F3DSWorld *w, int i, int j)
 {
-	if (i < 0 || j < 0 || i >= WORLD_BN || j >= WORLD_BN)
+	if (i < 0 || j < 0 || i >= w->bn || j >= w->bn)
 		return WORLD_DRY;
-	const int v = w->water[j * WORLD_BN + i];
+	const int v = w->water[j * w->bn + i];
 	return v == WORLD_NO_WATER ? WORLD_DRY : v * WORLD_HEIGHT_UNIT;
 }
 
@@ -867,7 +985,7 @@ static void part_water(Build *c)
 				top = fmaxf(top, water_at(w, i + (k & 1), j + (k >> 1)));
 			if (top == WORLD_DRY || top < 0.06f)
 				continue;
-			const float x = i * WORLD_BIOME_CELL - WORLD_HALF, z = j * WORLD_BIOME_CELL - WORLD_HALF;
+			const float x = i * WORLD_BIOME_CELL - w->half, z = j * WORLD_BIOME_CELL - w->half;
 			float lowest = top;
 			for (int k = 0; k < 9; ++k)
 				lowest = fminf(lowest, world_terrain_height(w, x + (k % 3) * 8.0f, z + (k / 3) * 8.0f));
@@ -928,8 +1046,8 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 	m->sx = sx;
 	m->sz = sz;
 	m->lod = lod;
-	m->ox = sx * WORLD_SECTOR - WORLD_HALF;
-	m->oz = sz * WORLD_SECTOR - WORLD_HALF;
+	m->ox = sx * WORLD_SECTOR - w->half;
+	m->oz = sz * WORLD_SECTOR - w->half;
 	F3DSBuilder b;
 	mb_init(&b, out, capacity);
 	terrain(w, &b, lod, m->ox, m->oz, sun);
@@ -1003,11 +1121,11 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m)
 {
 	F3DSBuilder b;
-	mb_init(&b, vertices, FAR_VERTICES);
-	const int row = FAR_CELLS + 1;
-	for (int j = 0; j <= FAR_CELLS; ++j)
-		for (int i = 0; i <= FAR_CELLS; ++i) {
-			const float x = i * FAR_STEP - WORLD_HALF, z = j * FAR_STEP - WORLD_HALF;
+	mb_init(&b, vertices, FAR_VERTICES_MAX);
+	const int cells = w->sectors * FAR_PER_SECTOR, row = cells + 1;
+	for (int j = 0; j <= cells; ++j)
+		for (int i = 0; i <= cells; ++i) {
+			const float x = i * FAR_STEP - w->half, z = j * FAR_STEP - w->half;
 			const float ground = world_terrain_height(w, x, z);
 			const float water = world_water_level(w, x, z);
 			const float gx = (world_terrain_height(w, x + FAR_STEP, z) -
@@ -1036,9 +1154,9 @@ void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_
 			mb_vertex(&b, fvec3(x, y, z), normal, x / 128.0f, z / 128.0f, c);
 		}
 	uint32_t count = 0;
-	for (int sz = 0; sz < WORLD_SECTORS; ++sz)
-		for (int sx = 0; sx < WORLD_SECTORS; ++sx) {
-			const int s = sz * WORLD_SECTORS + sx;
+	for (int sz = 0; sz < w->sectors; ++sz)
+		for (int sx = 0; sx < w->sectors; ++sx) {
+			const int s = sz * w->sectors + sx;
 			float lo = 1e9f, hi = -1e9f;
 			for (int j = sz * FAR_PER_SECTOR; j <= (sz + 1) * FAR_PER_SECTOR; ++j)
 				for (int i = sx * FAR_PER_SECTOR; i <= (sx + 1) * FAR_PER_SECTOR; ++i) {

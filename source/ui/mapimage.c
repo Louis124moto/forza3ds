@@ -47,14 +47,14 @@ static void road_line(uint16_t *px, int size, float x0, float y0, float x1, floa
 
 static void paint(const F3DSWorld *w, uint16_t *px, int size, bool detail)
 {
-	const float step = WORLD_SIZE / size;
+	const float step = w->size / size;
 	for (int j = 0; j < size; ++j)
 		for (int i = 0; i < size; ++i)
-			px[j * size + i] = ground_pixel(w, WORLD_HALF - (i + 0.5f) * step,
-				WORLD_HALF - (j + 0.5f) * step, step);
+			px[j * size + i] = ground_pixel(w, w->half - (i + 0.5f) * step,
+				w->half - (j + 0.5f) * step, step);
 	for (int i = 0; i < w->buildingCount && detail; ++i)
-		plot(px, size, (int)((WORLD_HALF - w->buildings[i].x) / step),
-			(int)((WORLD_HALF - w->buildings[i].z) / step), RGB565C(96, 84, 84));
+		plot(px, size, (int)((w->half - w->buildings[i].x) / step),
+			(int)((w->half - w->buildings[i].z) / step), RGB565C(96, 84, 84));
 	/* Small roads first, so that the main road stays on top. */
 	static const uint16_t colour[F3DS_ROAD_TYPE_COUNT] = {
 		RGB565C(255, 214, 90), RGB565C(246, 246, 246), RGB565C(224, 224, 228),
@@ -66,8 +66,8 @@ static void paint(const F3DSWorld *w, uint16_t *px, int size, bool detail)
 			const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
 			if ((a->flags & F3DS_SAMPLE_LAST) || a->type != type)
 				continue;
-			road_line(px, size, (WORLD_HALF - a->x) / step, (WORLD_HALF - a->z) / step,
-				(WORLD_HALF - b->x) / step, (WORLD_HALF - b->z) / step, width, colour[type]);
+			road_line(px, size, (w->half - a->x) / step, (w->half - a->z) / step,
+				(w->half - b->x) / step, (w->half - b->z) / step, width, colour[type]);
 		}
 	}
 }

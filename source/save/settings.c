@@ -6,10 +6,11 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 5u
-/* Versions 3 and 4 are the same record without the fields added since. */
+#define SETTINGS_VERSION 6u
+/* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
+#define SETTINGS_V5_SIZE offsetof(F3DSSettings, lodNear)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -43,6 +44,14 @@ void settings_defaults(F3DSSettings *s)
 	s->ambienceVolume = 0.6f;
 	s->worldSeed = 2027;
 	s->timeMode = F3DS_TIME_CYCLE;
+	s->lodNear = 130;
+	s->lodMid = 450;
+	s->viewDistance = 2200;
+	s->vegetation = 100;
+	s->islandKm = WORLD_KM_DEFAULT;
+	s->style = F3DS_STYLE_CEL;
+	s->outlines = 1;
+	s->antiAlias = F3DS_AA_OFF;
 }
 
 static bool in_range(float v, float lo, float hi) { return isfinite(v) && v >= lo && v <= hi; }
@@ -60,16 +69,35 @@ bool settings_valid(const F3DSSettings *s)
 		s->drawDistance >= 0 && s->drawDistance < F3DS_DRAW_COUNT &&
 		in_range(s->engineVolume, 0.0f, 1.0f) && in_range(s->ambienceVolume, 0.0f, 1.0f) &&
 		s->worldSeed >= 1 && s->worldSeed <= F3DS_SEED_MAX &&
-		s->timeMode >= 0 && s->timeMode < F3DS_TIME_COUNT && flag(s->esc);
+		s->timeMode >= 0 && s->timeMode < F3DS_TIME_COUNT && flag(s->esc) &&
+		s->lodNear >= F3DS_LOD_NEAR_MIN && s->lodNear <= F3DS_LOD_NEAR_MAX &&
+		s->lodMid >= F3DS_LOD_MID_MIN && s->lodMid <= F3DS_LOD_MID_MAX &&
+		s->viewDistance >= F3DS_VIEW_MIN && s->viewDistance <= F3DS_VIEW_MAX &&
+		s->vegetation >= F3DS_VEGETATION_MIN && s->vegetation <= 100 &&
+		s->islandKm >= WORLD_KM_MIN && s->islandKm <= WORLD_KM_MAX &&
+		s->style >= 0 && s->style < F3DS_STYLE_COUNT && flag(s->outlines) &&
+		s->antiAlias >= 0 && s->antiAlias < F3DS_AA_COUNT;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
+
+/* The distances that the three presets of the older versions stood for. */
+static void distances_from_preset(F3DSSettings *s)
+{
+	static const int mid[F3DS_DRAW_COUNT] = { 300, 450, 625 };
+	static const int view[F3DS_DRAW_COUNT] = { 1400, 2200, 3000 };
+	if (s->drawDistance < 0 || s->drawDistance >= F3DS_DRAW_COUNT)
+		return;
+	s->lodMid = mid[s->drawDistance];
+	s->viewDistance = view[s->drawDistance];
+}
 
 /* An older record is a prefix of the current one: the rest keeps defaults. */
 static void upgrade(F3DSSettings *s, const void *payload, size_t size)
 {
 	settings_defaults(s);
 	memcpy(s, payload, size);
+	distances_from_preset(s);
 }
 
 static bool valid_v3(const void *payload)
@@ -84,6 +112,22 @@ static bool valid_v4(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V4_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v5(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V5_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v5(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V5_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 5u, old, sizeof(old), valid_v5))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool migrate_v4(F3DSSettings *s, const char *path)
@@ -138,7 +182,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)

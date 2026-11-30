@@ -13,36 +13,202 @@ static int root(int *p, int i)
 	return i;
 }
 
+static const F3DSWorld *sortWorld;
+
+static int by_x(const void *a, const void *b)
+{
+	const float d = sortWorld->samples[*(const int *)a].x - sortWorld->samples[*(const int *)b].x;
+	return d < 0.0f ? -1 : d > 0.0f ? 1 : 0;
+}
+
 /* Every stretch of road is joined to every other one. */
 static void connectivity(const F3DSWorld *w)
 {
-	static int p[WORLD_ROAD_SAMPLE_MAX];
+	static int p[WORLD_ROAD_SAMPLE_LIMIT], order[WORLD_ROAD_SAMPLE_LIMIT];
 	for (int i = 0; i < w->sampleCount; ++i)
-		p[i] = i;
+		p[i] = order[i] = i;
 	for (int i = 0; i + 1 < w->sampleCount; ++i)
 		if (!(w->samples[i].flags & F3DS_SAMPLE_LAST))
 			p[root(p, i)] = root(p, i + 1);
-	for (int i = 0; i < w->sampleCount; ++i)
-		for (int j = i + 1; j < w->sampleCount; ++j) {
-			const float dx = w->samples[i].x - w->samples[j].x;
-			const float dz = w->samples[i].z - w->samples[j].z;
-			if (dx * dx + dz * dz < 49.0f && fabsf(w->samples[i].y - w->samples[j].y) < 1.0f)
+	sortWorld = w;
+	qsort(order, (size_t)w->sampleCount, sizeof(int), by_x);
+	for (int a = 0; a < w->sampleCount; ++a)
+		for (int b = a + 1; b < w->sampleCount; ++b) {
+			const int i = order[a], j = order[b];
+			const float dx = w->samples[j].x - w->samples[i].x;
+			if (dx > 0.1f)
+				break;
+			/* Ends meeting at the same node. */
+			if (fabsf(w->samples[i].z - w->samples[j].z) < 0.1f &&
+			    fabsf(w->samples[i].y - w->samples[j].y) < 0.1f)
 				p[root(p, i)] = root(p, j);
 		}
 	int joined = 0;
 	for (int i = 0; i < w->sampleCount; ++i)
 		joined += root(p, i) == root(p, 0);
-	CHECKF(joined == w->sampleCount, "seed %u: %d of %d", w->seed, joined, w->sampleCount);
+	CHECKF(joined == w->sampleCount, "seed %u %d km: %d of %d", w->seed, w->km, joined, w->sampleCount);
+}
+
+typedef struct { float x[4], z[4]; } Quad;
+
+/* The asphalt of a segment, as it is drawn. */
+static Quad ribbon(const F3DSWorld *w, int s)
+{
+	Quad q;
+	for (int e = 0; e < 2; ++e) {
+		const F3DSRoadSample *p = &w->samples[s + e];
+		const F3DSRoadSample *a = s + e > 0 && !(p[-1].flags & F3DS_SAMPLE_LAST) ? p - 1 : p;
+		const F3DSRoadSample *b = s + e + 1 < w->sampleCount && !(p->flags & F3DS_SAMPLE_LAST) ? p + 1 : p;
+		const float dx = b->x - a->x, dz = b->z - a->z, len = fmaxf(hypotf(dx, dz), 0.001f);
+		const float half = road_half_width(p->type);
+		const int l = e ? 2 : 0, r = e ? 3 : 1;
+		q.x[l] = p->x - dz / len * half;
+		q.z[l] = p->z + dx / len * half;
+		q.x[r] = p->x + dz / len * half;
+		q.z[r] = p->z - dx / len * half;
+	}
+	/* In order around the quadrilateral. */
+	const float tx = q.x[2], tz = q.z[2];
+	q.x[2] = q.x[3];
+	q.z[2] = q.z[3];
+	q.x[3] = tx;
+	q.z[3] = tz;
+	return q;
+}
+
+/* How deep two convex quadrilaterals reach into each other (0: apart). */
+static float overlap(const Quad *a, const Quad *b)
+{
+	float depth = 1e9f;
+	for (int k = 0; k < 8; ++k) {
+		const Quad *o = k < 4 ? a : b;
+		const int i = k & 3, j = (i + 1) & 3;
+		float nx = o->z[i] - o->z[j], nz = o->x[j] - o->x[i];
+		const float len = hypotf(nx, nz);
+		if (len < 0.001f)
+			continue;
+		nx /= len;
+		nz /= len;
+		float lo[2] = { 1e9f, 1e9f }, hi[2] = { -1e9f, -1e9f };
+		for (int v = 0; v < 4; ++v) {
+			const float pa = a->x[v] * nx + a->z[v] * nz, pb = b->x[v] * nx + b->z[v] * nz;
+			lo[0] = fminf(lo[0], pa);
+			hi[0] = fmaxf(hi[0], pa);
+			lo[1] = fminf(lo[1], pb);
+			hi[1] = fmaxf(hi[1], pb);
+		}
+		depth = fminf(depth, fminf(hi[0] - lo[1], hi[1] - lo[0]));
+		if (depth <= 0.0f)
+			return 0.0f;
+	}
+	return depth;
+}
+
+static float segment_distance(const F3DSWorld *w, int s, float x, float z)
+{
+	const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
+	const float dx = b->x - a->x, dz = b->z - a->z, len2 = dx * dx + dz * dz;
+	const float u = len2 > 0.0f ? clampf(((x - a->x) * dx + (z - a->z) * dz) / len2, 0.0f, 1.0f) : 0.0f;
+	return hypotf(x - a->x - dx * u, z - a->z - dz * u);
+}
+
+/* No road lies on, crosses or sticks to another one: they only meet at flat
+ * junctions. */
+static void check_junctions(const F3DSWorld *w)
+{
+	static int road[WORLD_ROAD_SAMPLE_LIMIT];
+	for (int r = 0; r < w->roadCount; ++r)
+		for (int i = 0; i < w->roads[r].count; ++i)
+			road[w->roads[r].first + i] = r;
+	int overlaps = 0;
+	float worst = 0.0f, wx = 0.0f, wz = 0.0f;
+	const int cells = w->roadCells * w->roadCells;
+	for (int c = 0; c < cells; ++c)
+		for (uint32_t i = w->cellStart[c]; i < w->cellStart[c + 1]; ++i) {
+			const int s = w->cellItems[i];
+			if (w->samples[s].flags & F3DS_SAMPLE_JUNCTION)
+				continue;
+			/* Each segment is tested once, from the cell of its start. */
+			if ((int)((w->samples[s].x + w->half) / WORLD_ROAD_CELL) != c % w->roadCells ||
+			    (int)((w->samples[s].z + w->half) / WORLD_ROAD_CELL) != c / w->roadCells)
+				continue;
+			const Quad a = ribbon(w, s);
+			for (uint32_t j = w->cellStart[c]; j < w->cellStart[c + 1]; ++j) {
+				const int o = w->cellItems[j];
+				if (o == s || (w->samples[o].flags & F3DS_SAMPLE_JUNCTION) ||
+				    (road[o] == road[s] && abs(o - s) <= 3))
+					continue;
+				const Quad b = ribbon(w, o);
+				const float d = overlap(&a, &b);
+				if (d > 0.1f) {
+					overlaps++;
+					if (d > worst) {
+						worst = d;
+						wx = w->samples[s].x;
+						wz = w->samples[s].z;
+					}
+				}
+			}
+		}
+	CHECKF(overlaps == 0, "seed %u %d km: %d overlaps, worst %.2f at %.0f %.0f", w->seed, w->km,
+		overlaps, worst, wx, wz);
+
+	int uneven = 0, loose = 0, close = 0, three = 0;
+	CHECK(w->junctionCount > 0);
+	CHECK(w->sectorJunctions[w->sectors * w->sectors] == w->junctionCount);
+	for (int c = 0; c < w->sectors * w->sectors; ++c)
+		for (int k = w->sectorJunctions[c]; k < w->sectorJunctions[c + 1]; ++k) {
+			const F3DSJunction *j = &w->junctions[k];
+			CHECK((int)((j->x + w->half) / WORLD_SECTOR) == c % w->sectors);
+			CHECK((int)((j->z + w->half) / WORLD_SECTOR) == c / w->sectors);
+			CHECKF(j->arms >= 2, "junction with %d arm", j->arms);
+			three += j->arms >= 3;
+			float widest = 0.0f;
+			for (int a = 0; a < j->arms; ++a) {
+				const int s = j->arm[a];
+				const F3DSRoadSample *p = &w->samples[s];
+				widest = fmaxf(widest, road_half_width(p->type));
+				uneven += fabsf(p->y - j->y) > 0.05f;
+				/* The arm stops a short way from the centre, and the piece
+				 * inside the junction leads to it. */
+				const float d = hypotf(p->x - j->x, p->z - j->z);
+				loose += d < 3.0f || d > 12.0f;
+				const int inner = s > 0 && (w->samples[s - 1].flags & F3DS_SAMPLE_JUNCTION) &&
+					hypotf(w->samples[s - 1].x - j->x, w->samples[s - 1].z - j->z) < 0.1f ? s - 1 : s;
+				loose += !(w->samples[inner].flags & F3DS_SAMPLE_JUNCTION);
+			}
+			/* No other road runs over the patch. */
+			const int ci = (int)((j->x + w->half) / WORLD_ROAD_CELL);
+			const int cj = (int)((j->z + w->half) / WORLD_ROAD_CELL);
+			const int cell = cj * w->roadCells + ci;
+			for (uint32_t i = w->cellStart[cell]; i < w->cellStart[cell + 1]; ++i) {
+				const int s = w->cellItems[i];
+				bool arm = false;
+				for (int a = 0; a < j->arms; ++a)
+					arm |= road[j->arm[a]] == road[s];
+				if (!arm)
+					close += segment_distance(w, s, j->x, j->z) <
+						widest + road_half_width(w->samples[s].type);
+			}
+		}
+	CHECKF(uneven == 0, "seed %u %d km: %d uneven arms", w->seed, w->km, uneven);
+	CHECKF(loose == 0, "seed %u %d km: %d loose arms", w->seed, w->km, loose);
+	CHECKF(close == 0, "seed %u %d km: %d roads over a junction", w->seed, w->km, close);
+	CHECK(three > 3);
 }
 
 static void check_island(const F3DSWorld *w)
 {
-	CHECKF(w->roadLength > 30000.0f, "%f", w->roadLength);
-	CHECKF(w->peakHeight > 300.0f && w->peakHeight < 1000.0f, "%f", w->peakHeight);
+	CHECK(w->size == w->km * WORLD_KM && w->half == w->size * 0.5f);
+	CHECKF(w->roadLength > 350.0f * w->km * w->km, "%d km: %f", w->km, w->roadLength);
+	CHECKF(w->peakHeight > 150.0f && w->peakHeight < 1000.0f, "%d km: %f", w->km, w->peakHeight);
+	CHECK(w->sampleCount <= w->sampleMax && w->sampleMax <= WORLD_ROAD_SAMPLE_LIMIT);
+	CHECK(w->roadCount <= WORLD_ROAD_MAX && w->junctionCount > 0);
 	CHECK(w->routeFailures == 0);
-	CHECK(w->lakeCount > 0 && w->riverCells > 100);
-	CHECK(w->buildingCount > 500 && w->buildingCount <= WORLD_BUILDING_MAX);
-	CHECKF(world_memory(w) < 4u * 1024u * 1024u, "%zu", world_memory(w));
+	CHECKF(w->lakeCount > 0 && w->riverCells > 10 * w->km, "%d km: %d %d", w->km, w->lakeCount, w->riverCells);
+	CHECKF(w->buildingCount > 50 * w->km && w->buildingCount <= w->buildingMax, "%d km: %d of %d", w->km,
+		w->buildingCount, w->buildingMax);
+	CHECKF(world_memory(w) < 9u * 1024u * 1024u, "%zu", world_memory(w));
 
 	int kinds[F3DS_SITE_KIND_COUNT] = { 0 };
 	for (int i = 0; i < w->siteCount; ++i) {
@@ -54,20 +220,24 @@ static void check_island(const F3DSWorld *w)
 			hypotf(s->roadX - s->x, s->roadZ - s->z));
 		CHECK(s->name[0] != '\0');
 	}
-	CHECK(kinds[F3DS_SITE_CITY] == 1 && kinds[F3DS_SITE_INDUSTRY] == 1);
-	CHECK(kinds[F3DS_SITE_VILLAGE] >= 4 && kinds[F3DS_SITE_VIEWPOINT] == 1);
+	/* Small islands have no room for the industrial area. */
+	CHECK(kinds[F3DS_SITE_CITY] == 1 && kinds[F3DS_SITE_INDUSTRY] == (w->km >= 4));
+	CHECKF(kinds[F3DS_SITE_VILLAGE] >= (w->km <= 5 ? w->km - 1 : w->km == 6 ? 5 : w->km - 3) &&
+		kinds[F3DS_SITE_VIEWPOINT] == 1, "%d km: %d villages", w->km, kinds[F3DS_SITE_VILLAGE]);
 	CHECK(kinds[F3DS_SITE_LIGHTHOUSE] == 1 && kinds[F3DS_SITE_HARBOUR] == 1);
 
 	/* Many different environments. */
 	int biomes[F3DS_BIOME_COUNT] = { 0 };
-	for (int c = 0; c < WORLD_BN * WORLD_BN; ++c)
+	for (int c = 0; c < w->bn * w->bn; ++c)
 		biomes[w->biome[c]]++;
 	for (int b = 0; b < F3DS_BIOME_COUNT; ++b)
-		CHECKF(biomes[b] > 10, "seed %u biome %s: %d", w->seed, world_biome_name((F3DSBiome)b), biomes[b]);
+		if (b != F3DS_BIOME_INDUSTRY || w->km >= 4)
+			CHECKF(biomes[b] > 10, "seed %u %d km biome %s: %d", w->seed, w->km,
+				world_biome_name((F3DSBiome)b), biomes[b]);
 	/* The sea all around. */
-	for (float t = -WORLD_HALF; t <= WORLD_HALF; t += 64.0f) {
-		CHECK(world_terrain_height(w, t, -WORLD_HALF) < 0.0f);
-		CHECK(world_terrain_height(w, WORLD_HALF, t) < 0.0f);
+	for (float t = -w->half; t <= w->half; t += 64.0f) {
+		CHECK(world_terrain_height(w, t, -w->half) < 0.0f);
+		CHECK(world_terrain_height(w, w->half, t) < 0.0f);
 	}
 
 	/* Roads: bounded grade, no step, ground below, never under water. */
@@ -101,12 +271,12 @@ static void check_island(const F3DSWorld *w)
 	CHECKF(wet == 0, "seed %u wet %d", w->seed, wet);
 
 	/* Buildings: sorted by sector, on land, off the road. */
-	CHECK(w->sectorBuildings[WORLD_SECTORS * WORLD_SECTORS] == w->buildingCount);
-	for (int c = 0; c < WORLD_SECTORS * WORLD_SECTORS; ++c)
+	CHECK(w->sectorBuildings[w->sectors * w->sectors] == w->buildingCount);
+	for (int c = 0; c < w->sectors * w->sectors; ++c)
 		for (int i = w->sectorBuildings[c]; i < w->sectorBuildings[c + 1]; ++i) {
 			const F3DSBuilding *o = &w->buildings[i];
-			CHECK((int)((o->x + WORLD_HALF) / WORLD_SECTOR) == c % WORLD_SECTORS);
-			CHECK((int)((o->z + WORLD_HALF) / WORLD_SECTOR) == c / WORLD_SECTORS);
+			CHECK((int)((o->x + w->half) / WORLD_SECTOR) == c % w->sectors);
+			CHECK((int)((o->z + w->half) / WORLD_SECTOR) == c / w->sectors);
 			if (o->kind == F3DS_BUILD_TORII || o->kind == F3DS_BUILD_PIER)
 				continue;
 			CHECK(o->y > 0.0f);
@@ -120,8 +290,8 @@ static void check_island(const F3DSWorld *w)
 	F3DSRoadHit hit;
 	CHECK(world_road_nearest(w, w->spawnX, w->spawnZ, 2.0f, &hit));
 	CHECK(world_surface(w, w->spawnX, w->spawnZ) == F3DS_SURFACE_ASPHALT);
-	CHECK(world_surface(w, WORLD_HALF - 10.0f, 0.0f) == F3DS_SURFACE_WATER);
-	CHECK(world_water_level(w, WORLD_HALF - 10.0f, 0.0f) == 0.0f);
+	CHECK(world_surface(w, w->half - 10.0f, 0.0f) == F3DS_SURFACE_WATER);
+	CHECK(world_water_level(w, w->half - 10.0f, 0.0f) == 0.0f);
 }
 
 /* Decor: reproducible, bounded, off the road, and driven by the details seed. */
@@ -130,8 +300,8 @@ static void check_props(F3DSWorld *w)
 	static F3DSSector a, b;
 	static F3DSScenery scenery;
 	int total = 0, most = 0, rails = 0, mostRails = 0, kinds[F3DS_PROP_COUNT] = { 0 }, blocked = 0;
-	for (int sz = 0; sz < WORLD_SECTORS; ++sz)
-		for (int sx = 0; sx < WORLD_SECTORS; ++sx) {
+	for (int sz = 0; sz < w->sectors; ++sz)
+		for (int sx = 0; sx < w->sectors; ++sx) {
 			props_build(w, sx, sz, &a);
 			total += a.propCount;
 			rails += a.railCount;
@@ -157,8 +327,8 @@ static void check_props(F3DSWorld *w)
 
 	/* A town sector: same seeds, same decor; other details, other decor and
 	 * the same structure. */
-	const int sx = (int)((w->sites[0].x + WORLD_HALF) / WORLD_SECTOR);
-	const int sz = (int)((w->sites[0].z + WORLD_HALF) / WORLD_SECTOR);
+	const int sx = (int)((w->sites[0].x + w->half) / WORLD_SECTOR);
+	const int sz = (int)((w->sites[0].z + w->half) / WORLD_SECTOR);
 	memset(&a, 0, sizeof(a));
 	memset(&b, 0, sizeof(b));
 	props_build(w, sx, sz, &a);
@@ -193,11 +363,12 @@ void test_island(void)
 	static const uint32_t seeds[] = { 1u, 8u, 13u, 2026u };
 	uint32_t previous = 0;
 	for (int i = 0; i < 4; ++i) {
-		CHECK(world_generate(&w, seeds[i], 1u, NULL, NULL));
+		CHECK(world_generate(&w, seeds[i], 1u, WORLD_KM_DEFAULT, NULL, NULL));
 		if (!w.height)
 			return;
 		check_island(&w);
 		connectivity(&w);
+		check_junctions(&w);
 		const uint32_t sum = world_checksum(&w);
 		CHECK(sum != previous);
 		previous = sum;
@@ -205,7 +376,7 @@ void test_island(void)
 			check_props(&w);
 		if (i == 0) {
 			/* Same seed, same island; details do not touch the structure. */
-			CHECK(world_generate(&other, seeds[i], 99u, NULL, NULL));
+			CHECK(world_generate(&other, seeds[i], 99u, WORLD_KM_DEFAULT, NULL, NULL));
 			CHECK(world_checksum(&other) == sum);
 			CHECK(other.detail == 99u && other.version == WORLD_GEN_VERSION);
 			world_free(&other);
@@ -213,4 +384,30 @@ void test_island(void)
 		}
 		world_free(&w);
 	}
+	/* Every size of island. */
+	for (int km = WORLD_KM_MIN; km <= WORLD_KM_MAX; ++km)
+		for (uint32_t seed = 3u; seed <= (km == WORLD_KM_DEFAULT ? 3u : 5u); seed += 2u) {
+			CHECK(world_generate(&w, seed, seed, km, NULL, NULL));
+			if (!w.height)
+				return;
+			CHECK(w.km == km && w.sectors == 4 * km);
+			check_island(&w);
+			connectivity(&w);
+			check_junctions(&w);
+			if (km == WORLD_KM_MIN || km == WORLD_KM_MAX) {
+				static F3DSSector sector;
+				int most = 0;
+				for (int sz = 0; sz < w.sectors; ++sz)
+					for (int sx = 0; sx < w.sectors; ++sx) {
+						props_build(&w, sx, sz, &sector);
+						if (sector.propCount > most)
+							most = sector.propCount;
+					}
+				CHECKF(most > 0 && most < PROPS_MAX, "%d km: %d", km, most);
+			}
+			world_free(&w);
+		}
+	/* A size out of range is brought back in it. */
+	CHECK(world_generate(&w, 5u, 5u, 99, NULL, NULL) && w.km == WORLD_KM_MAX);
+	world_free(&w);
 }

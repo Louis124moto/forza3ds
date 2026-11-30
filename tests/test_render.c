@@ -11,7 +11,7 @@ static F3DSMeshes s_meshes;
 static F3DSScene s_scene;
 static F3DSApp s_app;
 static F3DSStream s_stream;
-static uint16_t s_farIndices[FAR_INDICES], s_farScratch[FAR_INDICES];
+static uint16_t s_farIndices[FAR_INDICES_MAX], s_farScratch[FAR_INDICES_MAX];
 
 static bool inside(F3DSRange r) { return r.count % 3 == 0 && r.start + r.count <= s_meshes.count; }
 
@@ -57,7 +57,7 @@ static void check_scene(void)
 		if (d->buffer == F3DS_BUF_STATIC) {
 			ok &= !(d->flags & F3DS_DRAW_INDEXED) && end <= s_meshes.count;
 		} else if (d->buffer == F3DS_BUF_FAR) {
-			ok &= (d->flags & F3DS_DRAW_INDEXED) && end <= FAR_INDICES;
+			ok &= (d->flags & F3DS_DRAW_INDEXED) && end <= FAR_INDICES_MAX;
 		} else if (d->buffer == F3DS_BUF_FX) {
 			ok &= !(d->flags & F3DS_DRAW_INDEXED) && end <= s_scene.fxCount &&
 				s_scene.fxCount <= s_scene.fxCapacity;
@@ -179,8 +179,8 @@ static void sectors(const F3DSWorld *w)
 	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
 	uint32_t most[SECTOR_LODS] = { 0 };
 	int failed = 0, invalid = 0;
-	for (int sz = 0; sz < WORLD_SECTORS; ++sz)
-		for (int sx = 0; sx < WORLD_SECTORS; ++sx) {
+	for (int sz = 0; sz < w->sectors; ++sz)
+		for (int sx = 0; sx < w->sectors; ++sx) {
 			props_build(w, sx, sz, &props);
 			for (int lod = 0; lod < SECTOR_LODS; ++lod) {
 				F3DSSectorMesh m;
@@ -205,22 +205,22 @@ static void sectors(const F3DSWorld *w)
 	/* A buffer too small is reported, never overrun. */
 	F3DSSectorMesh m;
 	static F3DSVertex tiny[TERRAIN_VERTICES(TERRAIN0_CELLS) + 30];
-	props_build(w, WORLD_SECTORS / 2, WORLD_SECTORS / 2, &props);
-	CHECK(!sector_mesh_build(w, &props, WORLD_SECTORS / 2, WORLD_SECTORS / 2, SECTOR_LOD0, sun, tiny,
+	props_build(w, w->sectors / 2, w->sectors / 2, &props);
+	CHECK(!sector_mesh_build(w, &props, w->sectors / 2, w->sectors / 2, SECTOR_LOD0, sun, tiny,
 		TERRAIN_VERTICES(TERRAIN0_CELLS) + 30, &m));
 	CHECK(m.vertices <= TERRAIN_VERTICES(TERRAIN0_CELLS) + 30);
 
-	static F3DSVertex far[FAR_VERTICES];
+	static F3DSVertex far[FAR_VERTICES_MAX];
 	static F3DSFarMesh fm;
 	far_mesh_build(w, sun, far, s_farIndices, &fm);
 	invalid = 0;
 	uint32_t used = 0;
-	for (int s = 0; s < WORLD_SECTORS * WORLD_SECTORS; ++s) {
+	for (int s = 0; s < w->sectors * w->sectors; ++s) {
 		const F3DSRange r = fm.sector[s];
 		if (!r.count) continue;
-		invalid += r.count % 3 || r.start + r.count > FAR_INDICES;
+		invalid += r.count % 3 || r.start + r.count > FAR_INDICES_MAX;
 		for (uint32_t i = 0; i < r.count; ++i)
-			invalid += s_farIndices[r.start + i] >= FAR_VERTICES;
+			invalid += s_farIndices[r.start + i] >= FAR_VERTICES_MAX;
 		used += r.count;
 	}
 	CHECK(invalid == 0 && used > 1000);
@@ -243,10 +243,11 @@ static int settle(float x, float z, int distance, FVec3 sun)
 /* Every sector in range has its level, whatever the way the camera came. */
 static void covered(float x, float z, int distance)
 {
+	const F3DSWorld *w = &s_app.world;
 	int missing = 0;
-	for (int sz = 0; sz < WORLD_SECTORS; ++sz)
-		for (int sx = 0; sx < WORLD_SECTORS; ++sx) {
-			const float d = stream_sector_distance(x, z, sx, sz);
+	for (int sz = 0; sz < w->sectors; ++sz)
+		for (int sx = 0; sx < w->sectors; ++sx) {
+			const float d = stream_sector_distance(w, x, z, sx, sz);
 			if (d <= STREAM_NEAR)
 				missing += !stream_find(&s_stream, sx, sz, SECTOR_LOD0);
 			if (d <= stream_mid_radius(distance))
@@ -267,7 +268,7 @@ static void streaming(const F3DSWorld *w)
 	CHECK(stream_plan(&s_stream, w->spawnX, w->spawnZ, 1, noon, &job));
 	/* The ground under the car comes first. */
 	CHECK(job.kind == STREAM_JOB_SECTOR && job.lod == SECTOR_LOD0 &&
-		stream_sector_distance(w->spawnX, w->spawnZ, job.sx, job.sz) == 0.0f);
+		stream_sector_distance(w, w->spawnX, w->spawnZ, job.sx, job.sz) == 0.0f);
 	for (int d = 0; d < F3DS_DRAW_COUNT; ++d) {
 		stream_reset(&s_stream, w);
 		settle(w->spawnX, w->spawnZ, d, noon);
@@ -279,8 +280,8 @@ static void streaming(const F3DSWorld *w)
 			settle(x, z, d, noon);
 			covered(x, z, d);
 		}
-		settle(-WORLD_HALF + 1.0f, -WORLD_HALF + 1.0f, d, noon);
-		covered(-WORLD_HALF + 1.0f, -WORLD_HALF + 1.0f, d);
+		settle(-w->half + 1.0f, -w->half + 1.0f, d, noon);
+		covered(-w->half + 1.0f, -w->half + 1.0f, d);
 	}
 	/* A meaningful turn of the light rebuilds what is near, once. */
 	settle(w->spawnX, w->spawnZ, 1, noon);
@@ -493,12 +494,12 @@ void test_render(void)
 	app_init(&s_app, dir);
 	CHECK(app_load_world(&s_app, NULL, NULL));
 	F3DSVertex *vertices = malloc(sizeof(F3DSVertex) * STREAM_VERTICES);
-	F3DSVertex *far = malloc(sizeof(F3DSVertex) * FAR_VERTICES * 2);
+	F3DSVertex *far = malloc(sizeof(F3DSVertex) * FAR_VERTICES_MAX * 2);
 	CHECK(vertices && far);
 	if (vertices && far && s_app.worldReady) {
 		printf("  streamed geometry: %u KiB, far mesh %u KiB\n",
 			(unsigned)(sizeof(F3DSVertex) * STREAM_VERTICES / 1024),
-			(unsigned)(sizeof(F3DSVertex) * FAR_VERTICES * 2 / 1024));
+			(unsigned)(sizeof(F3DSVertex) * FAR_VERTICES_MAX * 2 / 1024));
 		geometry();
 		textures();
 		sectors(&s_app.world);

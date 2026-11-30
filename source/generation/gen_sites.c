@@ -4,7 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
-static float coast_at(const F3DSGen *g, float x, float z) { return g->coast[gen_bindex(x, z)]; }
+static float coast_at(const F3DSGen *g, float x, float z) { return g->coast[gen_bindex(g, x, z)]; }
+
+/* Distances between places on a smaller or larger island. */
+static float plan_scale(const F3DSGen *g) { return clampf(g->scale, 0.35f, 1.3f); }
 
 /* Height range inside a disc, or a huge value when it touches water. */
 static float roughness(const F3DSGen *g, float x, float z, float radius)
@@ -16,7 +19,7 @@ static float roughness(const F3DSGen *g, float x, float z, float radius)
 				continue;
 			const float px = x + i * radius / 3.0f, pz = z + j * radius / 3.0f;
 			const float h = gen_height_at(g, px, pz);
-			if (h < 0.8f || g->wlevel[gen_bindex(px, pz)] != WORLD_DRY)
+			if (h < 0.8f || g->wlevel[gen_bindex(g, px, pz)] != WORLD_DRY)
 				return 1e9f;
 			lo = fminf(lo, h);
 			hi = fmaxf(hi, h);
@@ -71,19 +74,21 @@ static float disc_level(const F3DSGen *g, float x, float z, float radius)
 static void flatten(F3DSGen *g, float cx, float cz, float radius, float level)
 {
 	const float reach = radius * 1.55f;
-	const int i0 = gen_clampi((int)((cx - reach + WORLD_HALF) / WORLD_CELL), 0, WORLD_N - 1);
-	const int i1 = gen_clampi((int)((cx + reach + WORLD_HALF) / WORLD_CELL) + 1, 0, WORLD_N - 1);
-	const int j0 = gen_clampi((int)((cz - reach + WORLD_HALF) / WORLD_CELL), 0, WORLD_N - 1);
-	const int j1 = gen_clampi((int)((cz + reach + WORLD_HALF) / WORLD_CELL) + 1, 0, WORLD_N - 1);
+	const int n = g->w->n;
+	const float half = g->w->half;
+	const int i0 = gen_clampi((int)((cx - reach + half) / WORLD_CELL), 0, n - 1);
+	const int i1 = gen_clampi((int)((cx + reach + half) / WORLD_CELL) + 1, 0, n - 1);
+	const int j0 = gen_clampi((int)((cz - reach + half) / WORLD_CELL), 0, n - 1);
+	const int j1 = gen_clampi((int)((cz + reach + half) / WORLD_CELL) + 1, 0, n - 1);
 	for (int j = j0; j <= j1; ++j)
 		for (int i = i0; i <= i1; ++i) {
-			const float dx = gen_x(i) - cx, dz = gen_x(j) - cz;
+			const float dx = gen_x(g, i) - cx, dz = gen_x(g, j) - cz;
 			const float d = sqrtf(dx * dx + dz * dz);
-			float *h = &g->h[j * WORLD_N + i];
+			float *h = &g->h[j * n + i];
 			/* The coastline and rivers keep their shape. */
 			if (d >= reach || *h <= 0.3f)
 				continue;
-			const int c = gen_bindex(gen_x(i), gen_x(j));
+			const int c = gen_bindex(g, gen_x(g, i), gen_x(g, j));
 			if (g->wlevel[c] != WORLD_DRY)
 				continue;
 			const float t = 1.0f - smoothstepf((d - radius) / (reach - radius));
@@ -102,7 +107,8 @@ static bool place(F3DSGen *g, uint32_t seed, float radius, float gap, float maxR
 		F3DSRng r = rng_make(hash_seed(seed, (uint32_t)pass));
 		float best = -1e30f;
 		for (int t = 0; t < 2600; ++t) {
-			const float x = rng_range(&r, -3600.0f, 3600.0f), z = rng_range(&r, -3600.0f, 3600.0f);
+			const float edge = g->w->half * 0.88f;
+			const float x = rng_range(&r, -edge, edge), z = rng_range(&r, -edge, edge);
 			if (gen_height_at(g, x, z) < 1.0f || !spaced(g->w, x, z, gap))
 				continue;
 			const float range = roughness(g, x, z, radius);
@@ -126,18 +132,20 @@ static bool place(F3DSGen *g, uint32_t seed, float radius, float gap, float maxR
 static float score_city(const F3DSGen *g, float x, float z, float range, int pass)
 {
 	const float c = coast_at(g, x, z);
-	if (pass < 4 && (c < 260.0f || c > 1100.0f))
+	const float k = plan_scale(g);
+	if (pass < 4 && (c < 260.0f * k || c > 1100.0f * k))
 		return -1e30f;
-	return -range - 0.03f * fabsf(c - 480.0f);
+	return -range - 0.03f * fabsf(c - 480.0f * k);
 }
 
 static float score_industry(const F3DSGen *g, float x, float z, float range, int pass)
 {
 	const F3DSSite *city = &g->w->sites[0];
 	const float d = hypotf(x - city->x, z - city->z);
-	if (pass < 3 && (d > 2300.0f || coast_at(g, x, z) > 700.0f))
+	const float k = plan_scale(g);
+	if (pass < 3 && (d > 2300.0f * k || coast_at(g, x, z) > 700.0f * k))
 		return -1e30f;
-	return -range - 0.012f * fabsf(d - 1200.0f) - 0.02f * coast_at(g, x, z);
+	return -range - 0.012f * fabsf(d - 1200.0f * k) - 0.02f * coast_at(g, x, z);
 }
 
 static float score_village(const F3DSGen *g, float x, float z, float range, int pass)
@@ -151,7 +159,7 @@ static float score_village(const F3DSGen *g, float x, float z, float range, int 
 static float score_viewpoint(const F3DSGen *g, float x, float z, float range, int pass)
 {
 	const float h = gen_height_at(g, x, z);
-	if (pass < 4 && (h < 130.0f || h > 330.0f))
+	if (pass < 4 && (h < 130.0f * g->relief_scale || h > 330.0f * g->relief_scale))
 		return -1e30f;
 	return h * 0.4f - range;
 }
@@ -186,26 +194,37 @@ bool gen_sites(F3DSGen *g)
 	w->siteRetries = 0;
 	float x, z;
 	const uint32_t seed = g->cities;
+	const float k = plan_scale(g);
 #define PLACE(salt, radius, gap, range, score) \
 	place(g, hash_seed(seed, salt), radius, gap, range, score, &x, &z)
 
-	/* The city must exist: fall back to the best land spot if need be. */
-	if (!PLACE(1, 380.0f, 0.0f, 26.0f, score_city)) {
+	/* The city must exist: fall back to the best land spot if need be. It is
+	 * smaller on a small island. */
+	const float size = clampf(sqrtf(g->scale), 0.5f, 1.0f);
+	if (!PLACE(1, 380.0f * size, 0.0f, 26.0f, score_city)) {
 		x = 0.0f;
 		z = 0.0f;
 	}
-	add_site(w, F3DS_SITE_CITY, "Minato", x, z, 430.0f, disc_level(g, x, z, 300.0f));
-	flatten(g, x, z, 430.0f, w->sites[0].height);
+	add_site(w, F3DS_SITE_CITY, "Minato", x, z, 430.0f * size, disc_level(g, x, z, 300.0f * size));
+	flatten(g, x, z, 430.0f * size, w->sites[0].height);
 
-	if (PLACE(2, 230.0f, 420.0f, 24.0f, score_industry)) {
-		add_site(w, F3DS_SITE_INDUSTRY, "Zone Kojo", x, z, 260.0f, disc_level(g, x, z, 180.0f));
-		flatten(g, x, z, 260.0f, w->sites[w->siteCount - 1].height);
+	if (w->km >= 4) {
+		const float works = clampf(size, 0.7f, 1.0f);
+		if (PLACE(2, 230.0f * works, 420.0f * k, 24.0f, score_industry)) {
+			add_site(w, F3DS_SITE_INDUSTRY, "Zone Kojo", x, z, 260.0f * works,
+				disc_level(g, x, z, 180.0f * works));
+			flatten(g, x, z, 260.0f * works, w->sites[w->siteCount - 1].height);
+		}
 	}
-	static const char *villages[6] = {
-		"Sakura-mura", "Takedani", "Hoshi-mura", "Kawabe", "Yamanoue", "Shiozaki"
+	static const char *villages[10] = {
+		"Sakura-mura", "Takedani", "Hoshi-mura", "Kawabe", "Yamanoue", "Shiozaki",
+		"Hanazono", "Tsukimi", "Aoyama", "Mizuho"
 	};
-	for (int i = 0; i < 6; ++i)
-		if (PLACE(10 + (uint32_t)i, 130.0f, 720.0f, 22.0f, score_village)) {
+	/* One village on the smallest island, ten on the largest. */
+	const int wanted = w->km <= 6 ? w->km - 1 : w->km == 7 ? 5 : w->km - 2;
+	for (int i = 0; i < wanted && i < 10; ++i)
+		if (PLACE(10 + (uint32_t)i, 130.0f, 720.0f * clampf(g->scale, 0.4f, 1.0f), 22.0f,
+		    score_village)) {
 			add_site(w, F3DS_SITE_VILLAGE, villages[i], x, z, 165.0f, disc_level(g, x, z, 110.0f));
 			flatten(g, x, z, 165.0f, w->sites[w->siteCount - 1].height);
 		}
@@ -226,19 +245,20 @@ bool gen_sites(F3DSGen *g)
 		if (found)
 			add_site(w, F3DS_SITE_HARBOUR, "Port de Minato", x, z, 45.0f, gen_height_at(g, x, z));
 	}
-	if (PLACE(33, 30.0f, 400.0f, 8.0f, score_beach))
+	if (PLACE(33, 30.0f, 400.0f * k, 8.0f, score_beach))
 		add_site(w, F3DS_SITE_BEACH, "Plage Nagisa", x, z, 60.0f, gen_height_at(g, x, z));
 #undef PLACE
 	/* The largest lake: centre of mass of its first connected patch. */
 	int bestCell = -1, bestCount = 0;
-	for (int c = 0; c < WORLD_BN * WORLD_BN; c += 3) {
+	const int bn = w->bn;
+	for (int c = 0; c < bn * bn; c += 3) {
 		if (!(g->wet[c] & GEN_WET_LAKE))
 			continue;
 		int n = 0;
 		for (int dy = -8; dy <= 8; dy += 2)
 			for (int dx = -8; dx <= 8; dx += 2) {
-				const int q = c + dy * WORLD_BN + dx;
-				if (q >= 0 && q < WORLD_BN * WORLD_BN && (g->wet[q] & GEN_WET_LAKE))
+				const int q = c + dy * bn + dx;
+				if (q >= 0 && q < bn * bn && (g->wet[q] & GEN_WET_LAKE))
 					++n;
 			}
 		if (n > bestCount) {
@@ -247,8 +267,8 @@ bool gen_sites(F3DSGen *g)
 		}
 	}
 	if (bestCell >= 0)
-		add_site(w, F3DS_SITE_LAKE, "Lac Kagami", gen_bx(bestCell % WORLD_BN),
-			gen_bx(bestCell / WORLD_BN), 40.0f, g->wlevel[bestCell]);
+		add_site(w, F3DS_SITE_LAKE, "Lac Kagami", gen_bx(g, bestCell % bn),
+			gen_bx(g, bestCell / bn), 40.0f, g->wlevel[bestCell]);
 	return true;
 }
 
@@ -257,10 +277,14 @@ bool gen_biomes(F3DSGen *g)
 {
 	F3DSWorld *w = g->w;
 	const uint32_t seed = g->biome;
-	for (int j = 0; j < WORLD_BN; ++j)
-		for (int i = 0; i < WORLD_BN; ++i) {
-			const int c = j * WORLD_BN + i;
-			const float x = gen_bx(i), z = gen_bx(j);
+	const int bn = w->bn;
+	const float hk = g->relief_scale;
+	/* Lower when the mountain is modest, so that every island has snow. */
+	const float snowline = fminf(390.0f * hk, 0.9f * w->peakHeight);
+	for (int j = 0; j < bn; ++j)
+		for (int i = 0; i < bn; ++i) {
+			const int c = j * bn + i;
+			const float x = gen_bx(g, i), z = gen_bx(g, j);
 			const float h = gen_height_at(g, x, z);
 			const float sx = gen_height_at(g, x + 8.0f, z) - gen_height_at(g, x - 8.0f, z);
 			const float sz = gen_height_at(g, x, z + 8.0f) - gen_height_at(g, x, z - 8.0f);
@@ -274,17 +298,17 @@ bool gen_biomes(F3DSGen *g)
 				b = F3DS_BIOME_OCEAN;
 			else if (h < 3.6f + jitter && coast < 80.0f && slope < 0.22f)
 				b = F3DS_BIOME_BEACH;
-			else if (h > 390.0f + 30.0f * jitter)
+			else if (h > snowline + 30.0f * jitter * hk)
 				b = F3DS_BIOME_SNOW;
-			else if (slope > 0.74f + 0.1f * jitter || h > 330.0f)
+			else if (slope > 0.74f + 0.1f * jitter || h > 330.0f * hk)
 				b = F3DS_BIOME_ROCK;
 			else if (coast < 110.0f + 40.0f * jitter)
 				b = F3DS_BIOME_COAST;
-			else if (h > 190.0f + 30.0f * jitter)
+			else if (h > (190.0f + 30.0f * jitter) * hk)
 				b = F3DS_BIOME_HIGHLAND;
-			else if (bamboo > 0.20f && h > 12.0f && h < 170.0f)
+			else if (bamboo > 0.20f && h > 12.0f * hk && h < 170.0f * hk)
 				b = F3DS_BIOME_BAMBOO;
-			else if (moist + h * 0.0011f + 0.03f * jitter > 0.08f)
+			else if (moist + h * 0.0011f / hk + 0.03f * jitter > 0.08f)
 				b = F3DS_BIOME_FOREST;
 			else if (slope < 0.11f && h < 90.0f && moist < -0.06f)
 				b = F3DS_BIOME_FARM;
@@ -304,23 +328,23 @@ bool gen_biomes(F3DSGen *g)
 		case F3DS_SITE_VILLAGE: b = F3DS_BIOME_VILLAGE; radius *= 0.95f; break;
 		default: continue;
 		}
-		const int i0 = gen_clampi((int)((site->x - radius + WORLD_HALF) / WORLD_BIOME_CELL), 0, WORLD_BN - 1);
-		const int i1 = gen_clampi((int)((site->x + radius + WORLD_HALF) / WORLD_BIOME_CELL) + 1, 0, WORLD_BN - 1);
-		const int j0 = gen_clampi((int)((site->z - radius + WORLD_HALF) / WORLD_BIOME_CELL), 0, WORLD_BN - 1);
-		const int j1 = gen_clampi((int)((site->z + radius + WORLD_HALF) / WORLD_BIOME_CELL) + 1, 0, WORLD_BN - 1);
+		const int i0 = gen_clampi((int)((site->x - radius + w->half) / WORLD_BIOME_CELL), 0, bn - 1);
+		const int i1 = gen_clampi((int)((site->x + radius + w->half) / WORLD_BIOME_CELL) + 1, 0, bn - 1);
+		const int j0 = gen_clampi((int)((site->z - radius + w->half) / WORLD_BIOME_CELL), 0, bn - 1);
+		const int j1 = gen_clampi((int)((site->z + radius + w->half) / WORLD_BIOME_CELL) + 1, 0, bn - 1);
 		for (int j = j0; j <= j1; ++j)
 			for (int i = i0; i <= i1; ++i) {
-				const int c = j * WORLD_BN + i;
-				const float dx = gen_bx(i) - site->x, dz = gen_bx(j) - site->z;
+				const int c = j * bn + i;
+				const float dx = gen_bx(g, i) - site->x, dz = gen_bx(g, j) - site->z;
 				const float edge = radius * (1.0f + 0.10f * noise2(seed + 4u,
-					gen_bx(i) / 70.0f, gen_bx(j) / 70.0f));
+					gen_bx(g, i) / 70.0f, gen_bx(g, j) / 70.0f));
 				const int old = w->biome[c];
 				if (dx * dx + dz * dz < edge * edge && old != F3DS_BIOME_OCEAN &&
 				    old != F3DS_BIOME_LAKE && old != F3DS_BIOME_RIVER)
 					w->biome[c] = (uint8_t)b;
 			}
 	}
-	for (int c = 0; c < WORLD_BN * WORLD_BN; ++c) {
+	for (int c = 0; c < bn * bn; ++c) {
 		const float level = g->wlevel[c];
 		w->water[c] = level == WORLD_DRY ? WORLD_NO_WATER
 			: (int16_t)lroundf(clampf(level, -900.0f, 900.0f) / WORLD_HEIGHT_UNIT);

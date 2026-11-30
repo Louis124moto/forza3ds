@@ -4,6 +4,7 @@
 #define F3DS_SETTINGS_H
 
 #include "input.h"
+#include "world.h"
 
 enum { F3DS_SIM_PERFORMANCE = 0, F3DS_SIM_PRECISE = 1 };
 enum { F3DS_DRAW_NEAR = 0, F3DS_DRAW_MEDIUM, F3DS_DRAW_FAR, F3DS_DRAW_COUNT };
@@ -29,14 +30,38 @@ typedef struct {
 	int32_t timeMode;
 	/* Added in version 5. */
 	int32_t esc;           /* stability control, engine torque only */
+	/* Added in version 6. */
+	int32_t lodNear;       /* detailed sectors up to this distance, m */
+	int32_t lodMid;        /* simpler sectors up to this distance, m */
+	int32_t viewDistance;  /* end of the fog, m */
+	int32_t vegetation;    /* share of the plants that are drawn, % */
+	int32_t islandKm;      /* side of the island, km */
+	int32_t style;         /* F3DS_STYLE_* */
+	int32_t outlines;      /* black outlines of the cel style */
+	int32_t antiAlias;     /* F3DS_AA_* */
 } F3DSSettings;
+
+enum { F3DS_STYLE_CEL = 0, F3DS_STYLE_REAL, F3DS_STYLE_COUNT };
+enum { F3DS_AA_OFF = 0, F3DS_AA_X2, F3DS_AA_X4, F3DS_AA_COUNT };
+
+#define F3DS_LOD_NEAR_MIN 60
+#define F3DS_LOD_NEAR_MAX 400
+#define F3DS_LOD_NEAR_STEP 10
+#define F3DS_LOD_MID_MIN 150
+#define F3DS_LOD_MID_MAX 1200
+#define F3DS_LOD_MID_STEP 25
+#define F3DS_VIEW_MIN 600
+#define F3DS_VIEW_MAX 4500
+#define F3DS_VIEW_STEP 100
+#define F3DS_VEGETATION_MIN 25
+#define F3DS_VEGETATION_STEP 5
 
 /* The driving aids, each switched on its own. */
 enum { F3DS_AID_ABS = 0, F3DS_AID_TCS, F3DS_AID_ESC, F3DS_AID_COUNT };
 
 void settings_defaults(F3DSSettings *s);
 bool settings_valid(const F3DSSettings *s);
-/* Loads the current format, or migrates a version 4, 3 or 2 file. */
+/* Loads the current format, or migrates a version 5, 4, 3 or 2 file. */
 bool settings_load(F3DSSettings *s, const char *path);
 bool settings_save(const F3DSSettings *s, const char *path);
 float settings_sim_dt(const F3DSSettings *s);

@@ -35,12 +35,12 @@ static float road_clearance(const F3DSWorld *w, float x, float z)
 /* Whether a disc overlaps a building of the sector or of its neighbours. */
 static bool near_building(const F3DSWorld *w, float x, float z, float radius, const F3DSBuilding *ignore)
 {
-	const int cx = (int)((x + WORLD_HALF) / WORLD_SECTOR), cz = (int)((z + WORLD_HALF) / WORLD_SECTOR);
+	const int cx = (int)((x + w->half) / WORLD_SECTOR), cz = (int)((z + w->half) / WORLD_SECTOR);
 	for (int j = cz - 1; j <= cz + 1; ++j)
 		for (int i = cx - 1; i <= cx + 1; ++i) {
-			if (i < 0 || j < 0 || i >= WORLD_SECTORS || j >= WORLD_SECTORS)
+			if (i < 0 || j < 0 || i >= w->sectors || j >= w->sectors)
 				continue;
-			const int c = j * WORLD_SECTORS + i;
+			const int c = j * w->sectors + i;
 			for (int k = w->sectorBuildings[c]; k < w->sectorBuildings[c + 1]; ++k) {
 				const F3DSBuilding *b = &w->buildings[k];
 				if (b == ignore || b->kind == F3DS_BUILD_TORII)
@@ -126,13 +126,15 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 	const int perSector = (int)(WORLD_SECTOR / WORLD_ROAD_CELL);
 	for (int cj = s->sz * perSector; cj < (s->sz + 1) * perSector; ++cj)
 		for (int ci = s->sx * perSector; ci < (s->sx + 1) * perSector; ++ci) {
-			const int c = cj * WORLD_ROAD_CELLS + ci;
+			const int c = cj * w->roadCells + ci;
 			for (uint32_t k = w->cellStart[c]; k < w->cellStart[c + 1]; ++k) {
 				const int n = w->cellItems[k];
 				const F3DSRoadSample *a = &w->samples[n], *b = a + 1;
 				/* A segment is listed in several cells: use its start. */
-				if ((int)((a->x + WORLD_HALF) / WORLD_ROAD_CELL) != ci ||
-				    (int)((a->z + WORLD_HALF) / WORLD_ROAD_CELL) != cj)
+				/* Junctions stay free of roadside furniture. */
+				if ((int)((a->x + w->half) / WORLD_ROAD_CELL) != ci ||
+				    (int)((a->z + w->half) / WORLD_ROAD_CELL) != cj ||
+				    (a->flags & F3DS_SAMPLE_JUNCTION))
 					continue;
 				const float dx = b->x - a->x, dz = b->z - a->z;
 				const float len = hypotf(dx, dz);
@@ -185,7 +187,7 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 /* Parked cars beside buildings and boats by the piers. */
 static void around_buildings(const F3DSWorld *w, F3DSSector *s, F3DSRng *r)
 {
-	const int c = s->sz * WORLD_SECTORS + s->sx;
+	const int c = s->sz * w->sectors + s->sx;
 	for (int k = w->sectorBuildings[c]; k < w->sectorBuildings[c + 1]; ++k) {
 		const F3DSBuilding *b = &w->buildings[k];
 		const float chance = rng_float(r);
@@ -225,11 +227,11 @@ void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out)
 	out->sz = sz;
 	out->propCount = 0;
 	out->railCount = 0;
-	if (sx < 0 || sz < 0 || sx >= WORLD_SECTORS || sz >= WORLD_SECTORS || !w->height)
+	if (!w->height || sx < 0 || sz < 0 || sx >= w->sectors || sz >= w->sectors)
 		return;
 	const uint32_t seed = hash_seed(hash_seed(w->seed, SALT_PROPS), w->detail);
 	F3DSRng r = rng_make(hash_2d(seed, sx, sz));
-	const float x0 = sx * WORLD_SECTOR - WORLD_HALF, z0 = sz * WORLD_SECTOR - WORLD_HALF;
+	const float x0 = sx * WORLD_SECTOR - w->half, z0 = sz * WORLD_SECTOR - w->half;
 	/* Solid things first, so that vegetation never crowds them out. */
 	roadside(w, out);
 	around_buildings(w, out, &r);
@@ -323,14 +325,14 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 	if (!w || !w->height)
 		return 0;
 	int n = 0;
-	const int cx = (int)floorf((x + WORLD_HALF) / WORLD_SECTOR);
-	const int cz = (int)floorf((z + WORLD_HALF) / WORLD_SECTOR);
+	const int cx = (int)floorf((x + w->half) / WORLD_SECTOR);
+	const int cz = (int)floorf((z + w->half) / WORLD_SECTOR);
 	/* Buildings are few: look at every neighbouring sector. */
 	for (int j = cz - 1; j <= cz + 1; ++j)
 		for (int i = cx - 1; i <= cx + 1; ++i) {
-			if (i < 0 || j < 0 || i >= WORLD_SECTORS || j >= WORLD_SECTORS)
+			if (i < 0 || j < 0 || i >= w->sectors || j >= w->sectors)
 				continue;
-			const int c = j * WORLD_SECTORS + i;
+			const int c = j * w->sectors + i;
 			for (int k = w->sectorBuildings[c]; k < w->sectorBuildings[c + 1]; ++k) {
 				const F3DSBuilding *b = &w->buildings[k];
 				F3DSCollider o = { b->x, b->z, b->hx, b->hz, b->yaw, b->y - 2.0f,
@@ -375,13 +377,13 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 	/* Props and rails belong to the sector their position starts in; rails and
 	 * parked cars reach a few metres beyond it. */
 	const float edge = radius + 9.0f;
-	const int i0 = (int)floorf((x - edge + WORLD_HALF) / WORLD_SECTOR);
-	const int i1 = (int)floorf((x + edge + WORLD_HALF) / WORLD_SECTOR);
-	const int j0 = (int)floorf((z - edge + WORLD_HALF) / WORLD_SECTOR);
-	const int j1 = (int)floorf((z + edge + WORLD_HALF) / WORLD_SECTOR);
+	const int i0 = (int)floorf((x - edge + w->half) / WORLD_SECTOR);
+	const int i1 = (int)floorf((x + edge + w->half) / WORLD_SECTOR);
+	const int j0 = (int)floorf((z - edge + w->half) / WORLD_SECTOR);
+	const int j1 = (int)floorf((z + edge + w->half) / WORLD_SECTOR);
 	for (int j = j0; j <= j1; ++j)
 		for (int i = i0; i <= i1; ++i) {
-			if (i < 0 || j < 0 || i >= WORLD_SECTORS || j >= WORLD_SECTORS)
+			if (i < 0 || j < 0 || i >= w->sectors || j >= w->sectors)
 				continue;
 			const F3DSSector *sector = scenery_sector(s, i, j);
 			for (int k = 0; k < sector->propCount; ++k) {

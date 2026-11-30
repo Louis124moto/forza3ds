@@ -5,9 +5,8 @@
 
 #include "world.h"
 
-#define MAP_DETAIL 512          /* 16 m per pixel */
+#define MAP_DETAIL 512          /* 4 to 24 m per pixel */
 #define MAP_OVERVIEW 184
-#define MAP_DETAIL_METRES (WORLD_SIZE / MAP_DETAIL)
 
 typedef struct {
 	uint16_t *detail;       /* MAP_DETAIL^2, RGB565, rows from north */

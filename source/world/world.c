@@ -5,22 +5,25 @@
 
 float world_terrain_height(const F3DSWorld *w, float x, float z)
 {
-	const float fx = clampf((x + WORLD_HALF) / WORLD_CELL, 0.0f, WORLD_N - 1.001f);
-	const float fz = clampf((z + WORLD_HALF) / WORLD_CELL, 0.0f, WORLD_N - 1.001f);
+	const int n = w->n;
+	const float fx = clampf((x + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
+	const float fz = clampf((z + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
 	const int i = (int)fx, j = (int)fz;
 	const float u = fx - i, v = fz - j;
-	const int16_t *p = &w->height[j * WORLD_N + i];
-	const float h00 = p[0], h11 = p[WORLD_N + 1];
+	const int16_t *p = &w->height[j * n + i];
+	const float h00 = p[0], h11 = p[n + 1];
 	/* Each cell is two triangles split along the (0,0)-(1,1) diagonal. */
 	const float h = u > v ? h00 + (p[1] - h00) * u + (h11 - p[1]) * v
-		: h00 + (h11 - p[WORLD_N]) * u + (p[WORLD_N] - h00) * v;
+		: h00 + (h11 - p[n]) * u + (p[n] - h00) * v;
 	return h * WORLD_HEIGHT_UNIT;
 }
 
-static int road_cell(float v)
+#define JUNCTION_MARGIN 1.2f
+
+static int road_cell(const F3DSWorld *w, float v)
 {
-	const int i = (int)((v + WORLD_HALF) / WORLD_ROAD_CELL);
-	return i < 0 ? 0 : i >= WORLD_ROAD_CELLS ? WORLD_ROAD_CELLS - 1 : i;
+	const int i = (int)((v + w->half) / WORLD_ROAD_CELL);
+	return i < 0 ? 0 : i >= w->roadCells ? w->roadCells - 1 : i;
 }
 
 static void project(const F3DSWorld *w, int s, float x, float z, F3DSRoadHit *hit)
@@ -35,13 +38,14 @@ static void project(const F3DSWorld *w, int s, float x, float z, F3DSRoadHit *hi
 	hit->x = a->x + dx * u;
 	hit->z = a->z + dz * u;
 	hit->y = lerpf(a->y, b->y, u);
-	hit->half = road_half_width(a->type);
+	/* The patch of a junction reaches a little past its arms. */
+	hit->half = road_half_width(a->type) + (a->flags & F3DS_SAMPLE_JUNCTION ? JUNCTION_MARGIN : 0.0f);
 	hit->distance = sqrtf((x - hit->x) * (x - hit->x) + (z - hit->z) * (z - hit->z));
 }
 
 bool world_road_nearest(const F3DSWorld *w, float x, float z, float reach, F3DSRoadHit *hit)
 {
-	const int c = road_cell(z) * WORLD_ROAD_CELLS + road_cell(x);
+	const int c = road_cell(w, z) * w->roadCells + road_cell(w, x);
 	float best = reach;
 	bool found = false;
 	for (uint32_t k = w->cellStart[c]; k < w->cellStart[c + 1]; ++k) {
@@ -77,7 +81,7 @@ bool world_road_search(const F3DSWorld *w, float x, float z, F3DSRoadHit *hit)
 float world_height(const F3DSWorld *w, float x, float z)
 {
 	const float ground = world_terrain_height(w, x, z);
-	const int c = road_cell(z) * WORLD_ROAD_CELLS + road_cell(x);
+	const int c = road_cell(w, z) * w->roadCells + road_cell(w, x);
 	float sum = 0.0f, weight = 0.0f, cover = 0.0f;
 	/* One candidate per stretch of road (segments of a cell are listed in
 	 * order), blended so that junctions have no step. */
@@ -150,30 +154,30 @@ float world_ramp_height(const F3DSWorld *w, float x, float z)
 	return -1.0f;
 }
 
-static int biome_index(float v)
+static int biome_index(const F3DSWorld *w, float v)
 {
-	const int i = (int)((v + WORLD_HALF) / WORLD_BIOME_CELL + 0.5f);
-	return i < 0 ? 0 : i >= WORLD_BN ? WORLD_BN - 1 : i;
+	const int i = (int)((v + w->half) / WORLD_BIOME_CELL + 0.5f);
+	return i < 0 ? 0 : i >= w->bn ? w->bn - 1 : i;
 }
 
 F3DSBiome world_biome(const F3DSWorld *w, float x, float z)
 {
-	if (fabsf(x) > WORLD_HALF || fabsf(z) > WORLD_HALF)
+	if (fabsf(x) > w->half || fabsf(z) > w->half)
 		return F3DS_BIOME_OCEAN;
-	return (F3DSBiome)w->biome[biome_index(z) * WORLD_BN + biome_index(x)];
+	return (F3DSBiome)w->biome[biome_index(w, z) * w->bn + biome_index(w, x)];
 }
 
 float world_water_level(const F3DSWorld *w, float x, float z)
 {
-	if (fabsf(x) > WORLD_HALF || fabsf(z) > WORLD_HALF)
+	if (fabsf(x) > w->half || fabsf(z) > w->half)
 		return 0.0f;
 	const float ground = world_terrain_height(w, x, z);
-	const int i = (int)clampf((x + WORLD_HALF) / WORLD_BIOME_CELL, 0.0f, WORLD_BN - 2.0f);
-	const int j = (int)clampf((z + WORLD_HALF) / WORLD_BIOME_CELL, 0.0f, WORLD_BN - 2.0f);
+	const int i = (int)clampf((x + w->half) / WORLD_BIOME_CELL, 0.0f, w->bn - 2.0f);
+	const int j = (int)clampf((z + w->half) / WORLD_BIOME_CELL, 0.0f, w->bn - 2.0f);
 	int level = WORLD_NO_WATER;
 	for (int dj = 0; dj <= 1; ++dj)
 		for (int di = 0; di <= 1; ++di) {
-			const int v = w->water[(j + dj) * WORLD_BN + i + di];
+			const int v = w->water[(j + dj) * w->bn + i + di];
 			if (v > level)
 				level = v;
 		}

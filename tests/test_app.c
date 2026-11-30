@@ -70,7 +70,7 @@ static void progress(void *user, int percent, const char *step)
 	CHECKF(percent >= *last && percent <= 100 && step, "percent %d after %d", percent, *last);
 	*last = percent;
 	F3DSCanvas c = { s_pixels, s_font, 0 };
-	screens_draw_loading(&c, 9999, percent, step);
+	screens_draw_loading(&c, 9999, WORLD_KM_MAX, percent, step);
 	CHECKF(c.clipped == 0, "loading %d %s", percent, step);
 }
 
@@ -97,6 +97,19 @@ static void island(F3DSApp *a, const char *dir)
 	CHECK(a->seedChoice == 1);
 	choose(a, ISLAND_RANDOM);
 	CHECK(a->seedChoice >= 1 && a->seedChoice <= F3DS_SEED_MAX && !a->loadPending);
+	/* The size of the island, from 2 to 12 km. */
+	select_row(a, ISLAND_SIZE);
+	CHECK(a->sizeChoice == WORLD_KM_DEFAULT && a->world.km == WORLD_KM_DEFAULT);
+	for (int i = 0; i < 20; ++i)
+		press(a, KEY_DRIGHT);
+	CHECK(a->sizeChoice == WORLD_KM_MAX);
+	draw_checked(a);
+	for (int i = 0; i < 20; ++i)
+		press(a, KEY_DLEFT);
+	CHECK(a->sizeChoice == WORLD_KM_MIN && a->settings.islandKm == WORLD_KM_DEFAULT);
+	draw_checked(a);
+	press(a, KEY_DRIGHT);
+	CHECK(a->sizeChoice == WORLD_KM_MIN + 1);
 	a->seedChoice = 314;
 	/* Choosing does not change the island until it is generated. */
 	CHECK(a->settings.worldSeed == seed && a->world.seed == (uint32_t)seed);
@@ -109,7 +122,23 @@ static void island(F3DSApp *a, const char *dir)
 	int last = 0;
 	CHECK(app_load_world(a, progress, &last));
 	CHECK(!a->loadPending && a->worldReady && a->worldRevision == 2 && a->world.seed == 314);
+	CHECK(a->world.km == WORLD_KM_MIN + 1 && a->settings.islandKm == WORLD_KM_MIN + 1 && !a->sizeReduced);
 	CHECK(world_checksum(&a->world) != before && last == 100);
+	draw_checked(a);
+	static F3DSApp saved;
+	app_init(&saved, dir);
+	CHECK(saved.settings.islandKm == WORLD_KM_MIN + 1 && saved.sizeChoice == WORLD_KM_MIN + 1);
+	/* The map fits whatever the size. */
+	press(a, KEY_B);
+	choose(a, MAIN_ISLAND);
+	CHECK(a->sizeChoice == WORLD_KM_MIN + 1);
+	select_row(a, ISLAND_SIZE);
+	while (a->sizeChoice < WORLD_KM_DEFAULT)
+		press(a, KEY_DRIGHT);
+	choose(a, ISLAND_GENERATE);
+	last = 0;
+	CHECK(app_load_world(a, progress, &last));
+	CHECK(a->worldRevision == 3 && a->world.km == WORLD_KM_DEFAULT);
 	draw_checked(a);
 	press(a, KEY_B);
 	CHECK(a->screen == F3DS_SCREEN_MAIN && a->selected == MAIN_ISLAND);
@@ -153,7 +182,7 @@ static void travel(F3DSApp *a)
 		CHECK(isfinite(v.eye.y) && v.eye.y > world_height(&a->world, v.eye.x, v.eye.z) + 0.3f);
 	}
 	/* Driving into the sea brings the car back to a road. */
-	a->car.pos = fvec3(WORLD_HALF - 200.0f, -1.5f, 0.0f);
+	a->car.pos = fvec3(a->world.half - 200.0f, -1.5f, 0.0f);
 	a->car.vx = a->car.vz = 0.0f;
 	a->message[0] = '\0';
 	for (int i = 0; i < 200 && !a->message[0]; ++i)
@@ -161,7 +190,7 @@ static void travel(F3DSApp *a)
 	CHECK(!strcmp(a->message, "Voiture sortie de l'eau"));
 	CHECK(road_distance(a) < 1.0f && a->car.submerged == 0.0f);
 	/* The edge of the island is never left. */
-	a->car.pos = fvec3(0.0f, 0.0f, WORLD_HALF + 5.0f);
+	a->car.pos = fvec3(0.0f, 0.0f, a->world.half + 5.0f);
 	frame(a, 0, 0, FRAME);
 	CHECK(road_distance(a) < 1.0f);
 	/* The time of day runs while driving, in a cycle. */

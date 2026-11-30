@@ -5,9 +5,9 @@
 #define SECTOR_SUN_COS 0.990f
 #define FAR_SUN_COS 0.966f
 
-float stream_sector_distance(float x, float z, int sx, int sz)
+float stream_sector_distance(const F3DSWorld *w, float x, float z, int sx, int sz)
 {
-	const float x0 = sx * WORLD_SECTOR - WORLD_HALF, z0 = sz * WORLD_SECTOR - WORLD_HALF;
+	const float x0 = sx * WORLD_SECTOR - w->half, z0 = sz * WORLD_SECTOR - w->half;
 	const float dx = fmaxf(fmaxf(x0 - x, x - x0 - WORLD_SECTOR), 0.0f);
 	const float dz = fmaxf(fmaxf(z0 - z, z - z0 - WORLD_SECTOR), 0.0f);
 	return hypotf(dx, dz);
@@ -30,7 +30,7 @@ void stream_init(F3DSStream *s, F3DSVertex *vertices, F3DSVertex *farVertices,
 	s->spare[SECTOR_LOD0] = vertices;
 	s->spare[SECTOR_LOD1] = vertices + SECTOR_LOD0_CAPACITY;
 	s->farData[0] = farVertices;
-	s->farData[1] = farVertices + FAR_VERTICES;
+	s->farData[1] = farVertices + FAR_VERTICES_MAX;
 	s->farIndices = farIndices;
 	s->farScratch = farScratch;
 }
@@ -79,20 +79,21 @@ static void sector_job(F3DSStream *s, F3DSJob *job, int sx, int sz, int lod, int
  * a free one, or the one farthest away if it is farther than the newcomer. */
 static bool plan_missing(F3DSStream *s, float x, float z, int lod, float radius, FVec3 sun, F3DSJob *job)
 {
-	const int cx = (int)((x + WORLD_HALF) / WORLD_SECTOR), cz = (int)((z + WORLD_HALF) / WORLD_SECTOR);
+	const F3DSWorld *w = s->world;
+	const int cx = (int)((x + w->half) / WORLD_SECTOR), cz = (int)((z + w->half) / WORLD_SECTOR);
 	const int reach = (int)(radius / WORLD_SECTOR) + 1;
 	int bx = -1, bz = -1;
 	float best = 1e9f;
 	for (int sz = cz - reach; sz <= cz + reach; ++sz)
 		for (int sx = cx - reach; sx <= cx + reach; ++sx) {
-			if (sx < 0 || sz < 0 || sx >= WORLD_SECTORS || sz >= WORLD_SECTORS)
+			if (sx < 0 || sz < 0 || sx >= w->sectors || sz >= w->sectors)
 				continue;
-			const float edge = stream_sector_distance(x, z, sx, sz);
+			const float edge = stream_sector_distance(w, x, z, sx, sz);
 			if (edge > radius || stream_find(s, sx, sz, lod))
 				continue;
 			/* The centre breaks ties between touching sectors. */
-			const float centre = hypotf((sx + 0.5f) * WORLD_SECTOR - WORLD_HALF - x,
-				(sz + 0.5f) * WORLD_SECTOR - WORLD_HALF - z);
+			const float centre = hypotf((sx + 0.5f) * WORLD_SECTOR - w->half - x,
+				(sz + 0.5f) * WORLD_SECTOR - w->half - z);
 			const float score = edge + centre * 0.01f;
 			if (score < best) {
 				best = score;
@@ -103,14 +104,14 @@ static bool plan_missing(F3DSStream *s, float x, float z, int lod, float radius,
 	if (bx < 0)
 		return false;
 	int target = -1;
-	float farthest = stream_sector_distance(x, z, bx, bz) + 1.0f;
+	float farthest = stream_sector_distance(w, x, z, bx, bz) + 1.0f;
 	const int first = first_slot(lod);
 	for (int i = first; i < first + slot_count(lod); ++i) {
 		if (!s->slot[i].ready) {
 			target = i;
 			break;
 		}
-		const float d = stream_sector_distance(x, z, s->slot[i].mesh.sx, s->slot[i].mesh.sz);
+		const float d = stream_sector_distance(s->world, x, z, s->slot[i].mesh.sx, s->slot[i].mesh.sz);
 		if (d > farthest) {
 			farthest = d;
 			target = i;
@@ -132,7 +133,7 @@ static bool plan_stale(F3DSStream *s, float x, float z, int lod, float radius, F
 		const F3DSSlot *slot = &s->slot[i];
 		if (!slot->ready || fvec3_dot(slot->sun, sun) >= SECTOR_SUN_COS)
 			continue;
-		const float d = stream_sector_distance(x, z, slot->mesh.sx, slot->mesh.sz);
+		const float d = stream_sector_distance(s->world, x, z, slot->mesh.sx, slot->mesh.sz);
 		if (d <= best) {
 			best = d;
 			target = i;

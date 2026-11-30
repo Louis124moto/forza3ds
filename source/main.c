@@ -44,7 +44,7 @@ static void loading_progress(void *user, int percent, const char *step)
 {
 	(void)user;
 	F3DSCanvas canvas = { s_lower, consoleGetDefault()->font.gfx, 0 };
-	screens_draw_loading(&canvas, s_app.settings.worldSeed, percent, step);
+	screens_draw_loading(&canvas, s_app.settings.worldSeed, s_app.settings.islandKm, percent, step);
 	u16 width = 0, height = 0;
 	u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &width, &height);
 	memcpy(fb, s_lower, sizeof(s_lower));
@@ -161,8 +161,10 @@ int main(void)
 			failed = !load_island();
 			if (failed)
 				break;
-			snprintf(s_app.message, sizeof(s_app.message), "Nouvelle île prête");
-			s_app.messageTime = 4.0f;
+			if (!s_app.sizeReduced) {
+				snprintf(s_app.message, sizeof(s_app.message), "Nouvelle île prête");
+				s_app.messageTime = 4.0f;
+			}
 			/* The time spent loading is not simulated. */
 			previous = svcGetSystemTick();
 			drawnRevision = 0;

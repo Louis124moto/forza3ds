@@ -30,7 +30,7 @@ typedef enum {
 } F3DSScreen;
 
 enum { MAIN_FREE = 0, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
-enum { ISLAND_SEED = 0, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
+enum { ISLAND_SEED = 0, ISLAND_SIZE, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
 	HOME_ENGINE = 0, HOME_GEARBOX, HOME_DIFF, HOME_SUSPENSION, HOME_TIRES, HOME_LOOK,
 	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_CARS, HOME_COUNT
@@ -67,6 +67,8 @@ typedef struct {
 	bool loadPending;          /* the host must call app_load_world() */
 	uint32_t worldRevision;    /* bumps with every new island */
 	int seedChoice;            /* edited on the island screen */
+	int sizeChoice;            /* its width in km, edited there too */
+	bool sizeReduced;          /* the last load had to make a smaller island */
 	float hour;                /* time of day, 0..24 */
 	float time;                /* seconds since start, for animations */
 	F3DSVehicleState car;
@@ -109,8 +111,9 @@ typedef struct {
 /* dataDir is the folder holding settings.bin and saves/. The island is not
  * built yet: call app_load_world() next. */
 void app_init(F3DSApp *app, const char *dataDir);
-/* Builds the island of the saved seed (and again whenever loadPending is set).
- * Nothing may be using the previous island. False when memory runs out. */
+/* Builds the island of the saved seed and size (and again whenever loadPending
+ * is set). Nothing may be using the previous island. When memory runs short the
+ * size is reduced; false when even the smallest island does not fit. */
 bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user);
 void app_free(F3DSApp *app);
 /* The island as seen by the physics. */
