@@ -13,19 +13,38 @@ float stream_sector_distance(const F3DSWorld *w, float x, float z, int sx, int s
 	return hypotf(dx, dz);
 }
 
-float stream_mid_radius(int drawDistance)
+void stream_fit(size_t bytes, int *slots0, int *slots1)
 {
-	static const float radius[] = { 300.0f, 450.0f, 620.0f };
-	return radius[drawDistance < 0 ? 0 : drawDistance > 2 ? 2 : drawDistance];
+	int a = STREAM_SLOTS0_MIN, b = STREAM_SLOTS1_MIN;
+	const size_t room = bytes / sizeof(F3DSVertex);
+	/* First the proportions of the default distances up to what they need,
+	 * then more of both for longer distances. */
+	for (;;) {
+		const bool full = a >= STREAM_SLOTS0_FULL && b >= STREAM_SLOTS1_FULL;
+		const int top0 = full ? STREAM_SLOTS0_MAX : STREAM_SLOTS0_FULL;
+		const int top1 = full ? STREAM_SLOTS1_MAX : STREAM_SLOTS1_FULL;
+		const bool more0 = a < top0 && STREAM_VERTICES(a + 1, b) <= room;
+		const bool more1 = b < top1 && STREAM_VERTICES(a, b + 1) <= room;
+		if (!more0 && !more1)
+			break;
+		if (more0 && (!more1 || a * 4 < b))
+			++a;
+		else
+			++b;
+	}
+	*slots0 = a;
+	*slots1 = b;
 }
 
-void stream_init(F3DSStream *s, F3DSVertex *vertices, F3DSVertex *farVertices,
+void stream_init(F3DSStream *s, F3DSVertex *vertices, int slots0, int slots1, F3DSVertex *farVertices,
 	uint16_t *farIndices, uint16_t *farScratch)
 {
 	memset(s, 0, sizeof(*s));
-	for (int i = 0; i < STREAM_SLOTS; ++i) {
+	s->slots0 = slots0 < 1 ? 1 : slots0 > STREAM_SLOTS0_MAX ? STREAM_SLOTS0_MAX : slots0;
+	s->slots1 = slots1 < 1 ? 1 : slots1 > STREAM_SLOTS1_MAX ? STREAM_SLOTS1_MAX : slots1;
+	for (int i = 0; i < s->slots0 + s->slots1; ++i) {
 		s->slot[i].data = vertices;
-		vertices += i < STREAM_SLOTS0 ? SECTOR_LOD0_CAPACITY : SECTOR_LOD1_CAPACITY;
+		vertices += i < s->slots0 ? SECTOR_LOD0_CAPACITY : SECTOR_LOD1_CAPACITY;
 	}
 	s->spare[SECTOR_LOD0] = vertices;
 	s->spare[SECTOR_LOD1] = vertices + SECTOR_LOD0_CAPACITY;
@@ -40,19 +59,19 @@ void stream_reset(F3DSStream *s, const F3DSWorld *w)
 	s->world = w;
 	if (w)
 		scenery_reset(&s->scenery, w, true);
-	for (int i = 0; i < STREAM_SLOTS; ++i)
+	for (int i = 0; i < STREAM_SLOTS_MAX; ++i)
 		s->slot[i].ready = false;
 	s->farReady = false;
 	s->builds = s->overflows = 0;
 }
 
-static int first_slot(int lod) { return lod == SECTOR_LOD0 ? 0 : STREAM_SLOTS0; }
-static int slot_count(int lod) { return lod == SECTOR_LOD0 ? STREAM_SLOTS0 : STREAM_SLOTS1; }
+static int first_slot(const F3DSStream *s, int lod) { return lod == SECTOR_LOD0 ? 0 : s->slots0; }
+static int slot_count(const F3DSStream *s, int lod) { return lod == SECTOR_LOD0 ? s->slots0 : s->slots1; }
 
 const F3DSSlot *stream_find(const F3DSStream *s, int sx, int sz, int lod)
 {
-	const int first = first_slot(lod);
-	for (int i = first; i < first + slot_count(lod); ++i)
+	const int first = first_slot(s, lod);
+	for (int i = first; i < first + slot_count(s, lod); ++i)
 		if (s->slot[i].ready && s->slot[i].mesh.sx == sx && s->slot[i].mesh.sz == sz)
 			return &s->slot[i];
 	return NULL;
@@ -105,8 +124,8 @@ static bool plan_missing(F3DSStream *s, float x, float z, int lod, float radius,
 		return false;
 	int target = -1;
 	float farthest = stream_sector_distance(w, x, z, bx, bz) + 1.0f;
-	const int first = first_slot(lod);
-	for (int i = first; i < first + slot_count(lod); ++i) {
+	const int first = first_slot(s, lod);
+	for (int i = first; i < first + slot_count(s, lod); ++i) {
 		if (!s->slot[i].ready) {
 			target = i;
 			break;
@@ -128,8 +147,8 @@ static bool plan_stale(F3DSStream *s, float x, float z, int lod, float radius, F
 {
 	int target = -1;
 	float best = radius;
-	const int first = first_slot(lod);
-	for (int i = first; i < first + slot_count(lod); ++i) {
+	const int first = first_slot(s, lod);
+	for (int i = first; i < first + slot_count(s, lod); ++i) {
 		const F3DSSlot *slot = &s->slot[i];
 		if (!slot->ready || fvec3_dot(slot->sun, sun) >= SECTOR_SUN_COS)
 			continue;
@@ -156,19 +175,19 @@ static void far_job(F3DSStream *s, FVec3 sun, F3DSJob *job)
 	job->indices = s->farReady ? s->farScratch : s->farIndices;
 }
 
-bool stream_plan(F3DSStream *s, float x, float z, int drawDistance, FVec3 sun, F3DSJob *job)
+bool stream_plan(F3DSStream *s, float x, float z, float near, float mid, FVec3 sun, F3DSJob *job)
 {
 	if (!s->world)
 		return false;
-	const float mid = stream_mid_radius(drawDistance);
-	if (plan_missing(s, x, z, SECTOR_LOD0, STREAM_NEAR, sun, job) ||
+	mid = fmaxf(mid, near);
+	if (plan_missing(s, x, z, SECTOR_LOD0, near, sun, job) ||
 	    plan_missing(s, x, z, SECTOR_LOD1, mid, sun, job))
 		return true;
 	if (!s->farReady) {
 		far_job(s, sun, job);
 		return true;
 	}
-	if (plan_stale(s, x, z, SECTOR_LOD0, STREAM_NEAR, sun, job) ||
+	if (plan_stale(s, x, z, SECTOR_LOD0, near, sun, job) ||
 	    plan_stale(s, x, z, SECTOR_LOD1, mid, sun, job))
 		return true;
 	if (fvec3_dot(s->farSun, sun) < FAR_SUN_COS) {

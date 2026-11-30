@@ -201,6 +201,27 @@ static void settings_files(const char *dir)
 	CHECKF(evening.sun.y > 0.08f && evening.sun.y < 0.3f, "%f", evening.sun.y);
 	CHECK(evening.sunColor[0] > 1.2f * evening.sunColor[2]);
 
+	/* The detailed distance never passes the simple one. */
+	settings_defaults(&a);
+	int near = -1, mid = -1;
+	for (int i = 0; i < settings_item_count(); ++i) {
+		char text[64];
+		settings_item_text(&a, i, text, sizeof(text));
+		if (strstr(text, "proche")) near = i;
+		if (strstr(text, "moyen :")) mid = i;
+	}
+	CHECK(near >= 0 && mid >= 0);
+	for (int k = 0; k < 60; ++k) {
+		settings_adjust(&a, near, 1);
+		CHECK(a.lodNear <= a.lodMid);
+	}
+	CHECK(a.lodNear == F3DS_LOD_NEAR_MAX && a.lodMid >= F3DS_LOD_NEAR_MAX && settings_valid(&a));
+	for (int k = 0; k < 60; ++k) {
+		settings_adjust(&a, mid, -1);
+		CHECK(a.lodNear <= a.lodMid);
+	}
+	CHECK(a.lodMid == F3DS_LOD_MID_MIN && settings_valid(&a));
+
 	/* Every settings entry can be shown and adjusted without leaving bounds. */
 	settings_defaults(&a);
 	for (int i = 0; i < settings_item_count(); ++i) {

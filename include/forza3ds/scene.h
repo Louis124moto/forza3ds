@@ -10,10 +10,9 @@
 #include "meshes.h"
 #include "stream.h"
 
-#define F3DS_SCENE_MAX_DRAWS 1024
+#define F3DS_SCENE_MAX_DRAWS 2048
 #define F3DS_NEAR_CHASE 0.40f
 #define F3DS_NEAR_COCKPIT 0.15f
-#define F3DS_FAR_PLANE 3400.0f
 #define F3DS_FOV_Y (60.0f * F3DS_PI / 180.0f)
 
 #define F3DS_SHADOW_RANGE 150.0f
@@ -85,7 +84,6 @@ typedef struct {
 	uint32_t fxCapacity, fxCount;
 } F3DSScene;
 
-float scene_view_distance(int drawDistance);
 /* "stream" may be NULL (workshop, or island not loaded). */
 void scene_build(F3DSScene *scene, const F3DSMeshes *meshes, const F3DSStream *stream,
 	const F3DSView *view);

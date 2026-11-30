@@ -210,6 +210,11 @@ static void open_settings(F3DSApp *app)
 
 static void close_settings(F3DSApp *app)
 {
+	/* Growing the plants again is done once, on leaving. */
+	if (app->worldReady && app->world.vegetation != app->settings.vegetation) {
+		app->world.vegetation = (uint8_t)app->settings.vegetation;
+		app->worldRevision++;
+	}
 	autosave_settings(app);
 	go(app, app->settingsReturn, app->settingsReturn == F3DS_SCREEN_MAIN ? MAIN_SETTINGS : PAUSE_SETTINGS);
 }
@@ -692,7 +697,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->def = &app->garage.def[v->carId];
 	v->state = &app->car;
 	v->shadows = app->settings.shadows;
-	v->drawDistance = app->settings.drawDistance;
+	v->lodNear = (float)app->settings.lodNear;
+	v->lodMid = (float)app->settings.lodMid;
+	v->viewDistance = (float)app->settings.viewDistance;
 	v->hour = app->hour;
 	v->time = app->time;
 	v->world = app->worldReady ? &app->world : NULL;

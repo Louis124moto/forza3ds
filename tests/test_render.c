@@ -63,7 +63,7 @@ static void check_scene(void)
 				s_scene.fxCount <= s_scene.fxCapacity;
 		} else {
 			const int slot = d->buffer - F3DS_BUF_SLOT;
-			ok &= slot >= 0 && slot < STREAM_SLOTS && s_stream.slot[slot].ready;
+			ok &= slot >= 0 && slot < s_stream.slots0 + s_stream.slots1 && s_stream.slot[slot].ready;
 			if (ok && (d->flags & F3DS_DRAW_INDEXED))
 				ok = end <= (uint32_t)(s_stream.slot[slot].mesh.lod == SECTOR_LOD0 ?
 					TERRAIN_INDICES(TERRAIN0_CELLS) : TERRAIN_INDICES(TERRAIN1_CELLS));
@@ -227,11 +227,11 @@ static void sectors(const F3DSWorld *w)
 }
 
 /* Builds until nothing is left to do. */
-static int settle(float x, float z, int distance, FVec3 sun)
+static int settle(float x, float z, float near, float mid, FVec3 sun)
 {
 	F3DSJob job;
 	int jobs = 0;
-	while (jobs < 300 && stream_plan(&s_stream, x, z, distance, sun, &job)) {
+	while (jobs < 300 && stream_plan(&s_stream, x, z, near, mid, sun, &job)) {
 		stream_build(&s_stream, &job);
 		stream_commit(&s_stream, &job);
 		++jobs;
@@ -241,52 +241,113 @@ static int settle(float x, float z, int distance, FVec3 sun)
 }
 
 /* Every sector in range has its level, whatever the way the camera came. */
-static void covered(float x, float z, int distance)
+static const float presetNear[3] = { 130.0f, 130.0f, 130.0f };
+static const float presetMid[3] = { 300.0f, 450.0f, 620.0f };
+static const float presetView[3] = { 1400.0f, 2200.0f, 3000.0f };
+
+static void covered(float x, float z, float near, float mid)
 {
 	const F3DSWorld *w = &s_app.world;
 	int missing = 0;
 	for (int sz = 0; sz < w->sectors; ++sz)
 		for (int sx = 0; sx < w->sectors; ++sx) {
 			const float d = stream_sector_distance(w, x, z, sx, sz);
-			if (d <= STREAM_NEAR)
+			if (d <= near)
 				missing += !stream_find(&s_stream, sx, sz, SECTOR_LOD0);
-			if (d <= stream_mid_radius(distance))
+			if (d <= mid)
 				missing += !stream_find(&s_stream, sx, sz, SECTOR_LOD1);
 		}
 	CHECKF(missing == 0, "%d sectors missing at %.0f %.0f", missing, x, z);
 	CHECK(stream_far(&s_stream) != NULL);
 }
 
+/* The nearest sectors of each level are the ones kept when slots run out. */
+static void nearest_kept(float x, float z, float radius, int lod)
+{
+	const F3DSWorld *w = &s_app.world;
+	float worst = 0.0f, closest = 1e9f;
+	int missing = 0;
+	for (int sz = 0; sz < w->sectors; ++sz)
+		for (int sx = 0; sx < w->sectors; ++sx) {
+			const float d = stream_sector_distance(w, x, z, sx, sz);
+			if (d > radius)
+				continue;
+			if (stream_find(&s_stream, sx, sz, lod)) {
+				worst = fmaxf(worst, d);
+			} else {
+				closest = fminf(closest, d);
+				++missing;
+			}
+		}
+	CHECK(missing > 0);
+	CHECKF(closest + 1.5f >= worst, "kept one at %.0f, left one at %.0f", worst, closest);
+}
+
+static void slots(void)
+{
+	int a, b;
+	stream_fit(0, &a, &b);
+	CHECK(a == STREAM_SLOTS0_MIN && b == STREAM_SLOTS1_MIN);
+	stream_fit(STREAM_VERTICES(STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL) * sizeof(F3DSVertex), &a, &b);
+	CHECKF(a == STREAM_SLOTS0_FULL && b == STREAM_SLOTS1_FULL, "%d %d", a, b);
+	stream_fit((size_t)256 << 20, &a, &b);
+	CHECK(a == STREAM_SLOTS0_MAX && b == STREAM_SLOTS1_MAX);
+	int last0 = 0, last1 = 0, over = 0, shrank = 0;
+	for (size_t mb = 6; mb <= 48; ++mb) {
+		stream_fit(mb << 20, &a, &b);
+		over += STREAM_VERTICES(a, b) * sizeof(F3DSVertex) > (mb << 20) &&
+			(a > STREAM_SLOTS0_MIN || b > STREAM_SLOTS1_MIN);
+		shrank += a < last0 || b < last1;
+		last0 = a;
+		last1 = b;
+	}
+	CHECK(over == 0 && shrank == 0);
+}
+
 static void streaming(const F3DSWorld *w)
 {
 	const FVec3 noon = fvec3_normalize(fvec3(0.1f, 0.9f, -0.4f));
 	const FVec3 evening = fvec3_normalize(fvec3(0.9f, 0.3f, -0.3f));
+	slots();
 	stream_reset(&s_stream, NULL);
 	F3DSJob job;
-	CHECK(!stream_plan(&s_stream, 0.0f, 0.0f, 1, noon, &job));
+	CHECK(!stream_plan(&s_stream, 0.0f, 0.0f, 130.0f, 450.0f, noon, &job));
 	stream_reset(&s_stream, w);
-	CHECK(stream_plan(&s_stream, w->spawnX, w->spawnZ, 1, noon, &job));
+	CHECK(stream_plan(&s_stream, w->spawnX, w->spawnZ, 130.0f, 450.0f, noon, &job));
 	/* The ground under the car comes first. */
 	CHECK(job.kind == STREAM_JOB_SECTOR && job.lod == SECTOR_LOD0 &&
 		stream_sector_distance(w, w->spawnX, w->spawnZ, job.sx, job.sz) == 0.0f);
-	for (int d = 0; d < F3DS_DRAW_COUNT; ++d) {
+	for (int d = 0; d < 3; ++d) {
+		const float near = presetNear[d], mid = presetMid[d];
 		stream_reset(&s_stream, w);
-		settle(w->spawnX, w->spawnZ, d, noon);
-		covered(w->spawnX, w->spawnZ, d);
-		CHECK(settle(w->spawnX, w->spawnZ, d, noon) == 0);
+		settle(w->spawnX, w->spawnZ, near, mid, noon);
+		covered(w->spawnX, w->spawnZ, near, mid);
+		CHECK(settle(w->spawnX, w->spawnZ, near, mid, noon) == 0);
 		/* Corners are the worst case for the number of slots. */
 		for (int k = 0; k < 40; ++k) {
 			const float x = -3000.0f + k * 151.0f + (k % 3) * 0.5f, z = (k % 5) * 256.0f - 512.0f;
-			settle(x, z, d, noon);
-			covered(x, z, d);
+			settle(x, z, near, mid, noon);
+			covered(x, z, near, mid);
 		}
-		settle(-w->half + 1.0f, -w->half + 1.0f, d, noon);
-		covered(-w->half + 1.0f, -w->half + 1.0f, d);
+		settle(-w->half + 1.0f, -w->half + 1.0f, near, mid, noon);
+		covered(-w->half + 1.0f, -w->half + 1.0f, near, mid);
 	}
+	/* The longest distances: more than the slots can hold. */
+	stream_reset(&s_stream, w);
+	for (int k = 0; k < 12; ++k) {
+		const float x = -900.0f + k * 163.0f, z = 100.0f - k * 31.0f;
+		settle(x, z, F3DS_LOD_NEAR_MAX, F3DS_LOD_MID_MAX, noon);
+		nearest_kept(x, z, F3DS_LOD_MID_MAX, SECTOR_LOD1);
+		CHECK(settle(x, z, F3DS_LOD_NEAR_MAX, F3DS_LOD_MID_MAX, noon) == 0);
+	}
+	/* A detailed distance beyond the simple one is still covered. */
+	stream_reset(&s_stream, w);
+	settle(w->spawnX, w->spawnZ, 200.0f, 150.0f, noon);
+	covered(w->spawnX, w->spawnZ, 200.0f, 200.0f);
 	/* A meaningful turn of the light rebuilds what is near, once. */
-	settle(w->spawnX, w->spawnZ, 1, noon);
-	CHECK(settle(w->spawnX, w->spawnZ, 1, evening) > 5);
-	CHECK(settle(w->spawnX, w->spawnZ, 1, evening) == 0);
+	settle(w->spawnX, w->spawnZ, 130.0f, 450.0f, noon);
+	CHECK(settle(w->spawnX, w->spawnZ, 130.0f, 450.0f, evening) > 5);
+	CHECK(settle(w->spawnX, w->spawnZ, 130.0f, 450.0f, evening) == 0);
 	CHECK(s_stream.overflows == 0);
 }
 
@@ -306,8 +367,8 @@ static void scenes(void)
 	CHECK(mirrored >= 8);
 
 	s_app.screen = F3DS_SCREEN_DRIVE;
-	uint32_t worst[F3DS_DRAW_COUNT] = { 0 };
-	int draws[F3DS_DRAW_COUNT] = { 0 };
+	uint32_t worst[4] = { 0 };
+	int draws[4] = { 0 };
 	static const float hours[] = { 8.0f, 13.0f, 18.7f, 0.5f };
 	const F3DSWorld *w = &s_app.world;
 	for (int site = 0; site < w->siteCount; ++site) {
@@ -316,8 +377,11 @@ static void scenes(void)
 		s_app.car.yaw = s_app.prevYaw = p->roadYaw;
 		s_app.car.orient = s_app.prevOrient = quat_yaw(p->roadYaw);
 		s_app.hour = hours[site % 4];
-		for (int d = 0; d < F3DS_DRAW_COUNT; ++d) {
-			s_app.settings.drawDistance = d;
+		for (int d = 0; d < 4; ++d) {
+			/* Short, medium, long, then everything at its largest. */
+			s_app.settings.lodNear = d < 3 ? (int)presetNear[d] : F3DS_LOD_NEAR_MAX;
+			s_app.settings.lodMid = d < 3 ? (int)presetMid[d] : F3DS_LOD_MID_MAX;
+			s_app.settings.viewDistance = d < 3 ? (int)presetView[d] : F3DS_VIEW_MAX;
 			s_app.camera.mode = F3DS_CAM_CHASE;
 			F3DSInputState still;
 			memset(&still, 0, sizeof(still));
@@ -327,7 +391,7 @@ static void scenes(void)
 			F3DSDaylight day;
 			daylight_compute(v.hour, &day);
 			stream_reset(&s_stream, w);
-			settle(v.eye.x, v.eye.z, d, day.light);
+			settle(v.eye.x, v.eye.z, v.lodNear, v.lodMid, day.light);
 			scene_build(&s_scene, &s_meshes, &s_stream, &v);
 			check_scene();
 			if (s_scene.vertices > worst[d]) worst[d] = s_scene.vertices;
@@ -348,10 +412,15 @@ static void scenes(void)
 			CHECK(rx > sx + 0.05f);
 		}
 	}
-	for (int d = 0; d < F3DS_DRAW_COUNT; ++d)
-		printf("  worst frame, draw distance %d: %u vertices in %d draws\n", d, worst[d], draws[d]);
-	CHECK(worst[0] <= worst[1] && worst[1] <= worst[2]);
-	CHECK(worst[2] < 200000);
+	for (int d = 0; d < 4; ++d)
+		printf("  worst frame, distances %d: %u vertices in %d draws\n", d, worst[d], draws[d]);
+	CHECK(worst[0] <= worst[1] && worst[1] <= worst[2] && worst[2] <= worst[3]);
+	/* The default distances stay light for the GPU. */
+	CHECK(worst[1] < 250000);
+	CHECKF(draws[3] < F3DS_SCENE_MAX_DRAWS * 3 / 4, "%d", draws[3]);
+	s_app.settings.lodNear = 130;
+	s_app.settings.lodMid = 450;
+	s_app.settings.viewDistance = 2200;
 
 	/* Shadows by day, lamps and head lights by night, brake lights. */
 	const F3DSSite *town = &w->sites[0];
@@ -364,7 +433,7 @@ static void scenes(void)
 	F3DSDaylight day;
 	daylight_compute(v.hour, &day);
 	stream_reset(&s_stream, w);
-	settle(v.eye.x, v.eye.z, 1, day.light);
+	settle(v.eye.x, v.eye.z, v.lodNear, v.lodMid, day.light);
 	scene_build(&s_scene, &s_meshes, &s_stream, &v);
 	CHECK(find(F3DS_MAT_SHADOW) && find(F3DS_MAT_CAR_SHADOW) && find(F3DS_MAT_BUILDING));
 	CHECK(!find(F3DS_MAT_GLOW) && !find(F3DS_MAT_STARS) && s_scene.windowGlow[0] == 0.0f);
@@ -493,18 +562,23 @@ void test_render(void)
 	if (!mkdtemp(dir)) { CHECK(false); return; }
 	app_init(&s_app, dir);
 	CHECK(app_load_world(&s_app, NULL, NULL));
-	F3DSVertex *vertices = malloc(sizeof(F3DSVertex) * STREAM_VERTICES);
+	const size_t usual = STREAM_VERTICES(STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL);
+	F3DSVertex *vertices = malloc(sizeof(F3DSVertex) * STREAM_VERTICES(STREAM_SLOTS0_MAX, STREAM_SLOTS1_MAX));
 	F3DSVertex *far = malloc(sizeof(F3DSVertex) * FAR_VERTICES_MAX * 2);
 	CHECK(vertices && far);
 	if (vertices && far && s_app.worldReady) {
 		printf("  streamed geometry: %u KiB, far mesh %u KiB\n",
-			(unsigned)(sizeof(F3DSVertex) * STREAM_VERTICES / 1024),
+			(unsigned)(sizeof(F3DSVertex) * usual / 1024),
 			(unsigned)(sizeof(F3DSVertex) * FAR_VERTICES_MAX * 2 / 1024));
 		geometry();
 		textures();
 		sectors(&s_app.world);
-		stream_init(&s_stream, vertices, far, s_farIndices, s_farScratch);
+		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,
+			s_farScratch);
 		streaming(&s_app.world);
+		/* As on a console with plenty of memory: the most to draw. */
+		stream_init(&s_stream, vertices, STREAM_SLOTS0_MAX, STREAM_SLOTS1_MAX, far, s_farIndices,
+			s_farScratch);
 		scenes();
 		drawn_ground(&s_app.world);
 		canvas();

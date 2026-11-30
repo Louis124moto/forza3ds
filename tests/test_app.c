@@ -120,8 +120,10 @@ static void island(F3DSApp *a, const char *dir)
 	press(a, KEY_B);
 	CHECK(a->screen == F3DS_SCREEN_ISLAND && a->loadPending);
 	int last = 0;
+	const uint32_t revision = a->worldRevision;
 	CHECK(app_load_world(a, progress, &last));
-	CHECK(!a->loadPending && a->worldReady && a->worldRevision == 2 && a->world.seed == 314);
+	CHECK(!a->loadPending && a->worldReady && a->worldRevision == revision + 1 && a->world.seed == 314);
+	CHECK(a->world.vegetation == a->settings.vegetation);
 	CHECK(a->world.km == WORLD_KM_MIN + 1 && a->settings.islandKm == WORLD_KM_MIN + 1 && !a->sizeReduced);
 	CHECK(world_checksum(&a->world) != before && last == 100);
 	draw_checked(a);
@@ -138,7 +140,7 @@ static void island(F3DSApp *a, const char *dir)
 	choose(a, ISLAND_GENERATE);
 	last = 0;
 	CHECK(app_load_world(a, progress, &last));
-	CHECK(a->worldRevision == 3 && a->world.km == WORLD_KM_DEFAULT);
+	CHECK(a->worldRevision == revision + 2 && a->world.km == WORLD_KM_DEFAULT);
 	draw_checked(a);
 	press(a, KEY_B);
 	CHECK(a->screen == F3DS_SCREEN_MAIN && a->selected == MAIN_ISLAND);
@@ -395,8 +397,29 @@ static void flow(const char *dir)
 	CHECK(a.rebindAction == F3DS_ACT_THROTTLE && !a.mapVisible);
 	press(&a, KEY_ZR);
 	CHECK(a.rebindAction < 0 && a.settings.input.keys[F3DS_ACT_THROTTLE] == KEY_ZR);
+
+	/* Free distances apply at once; the plants grow again on leaving. */
+	int veg = -1, near = -1;
+	for (int r = 0; r < settings_item_count(); ++r) {
+		char text[64];
+		settings_item_text(&a.settings, r, text, sizeof(text));
+		if (!strncmp(text, "Végétation", strlen("Végétation"))) veg = r;
+		if (!strncmp(text, "Détail proche", strlen("Détail proche"))) near = r;
+	}
+	CHECK(veg >= 0 && near >= 0);
+	const uint32_t revision = a.worldRevision;
+	select_row(&a, near);
+	press(&a, KEY_DRIGHT);
+	app_view(&a, &view);
+	CHECK(a.settings.lodNear == 140 && view.lodNear == 140.0f && view.lodMid == (float)a.settings.lodMid);
+	press(&a, KEY_DLEFT);
+	select_row(&a, veg);
+	press(&a, KEY_DLEFT);
+	press(&a, KEY_DLEFT);
+	CHECK(a.settings.vegetation == 90 && a.world.vegetation == 100 && a.worldRevision == revision);
 	press(&a, KEY_B);
 	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.selected == PAUSE_SETTINGS && !a.settingsDirty);
+	CHECK(a.world.vegetation == 90 && a.worldRevision == revision + 1);
 	app_init(&b, dir);
 	CHECK(b.settings.input.keys[F3DS_ACT_THROTTLE] == KEY_ZR);
 

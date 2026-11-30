@@ -65,7 +65,7 @@ typedef struct {
 	F3DSMapImages map;
 	bool worldReady;
 	bool loadPending;          /* the host must call app_load_world() */
-	uint32_t worldRevision;    /* bumps with every new island */
+	uint32_t worldRevision;    /* bumps when the island or its plants change */
 	int seedChoice;            /* edited on the island screen */
 	int sizeChoice;            /* its width in km, edited there too */
 	bool sizeReduced;          /* the last load had to make a smaller island */
@@ -100,7 +100,7 @@ typedef struct {
 	const F3DSVehicleDef *def;
 	const F3DSVehicleState *state;
 	int shadows;
-	int drawDistance;
+	float lodNear, lodMid, viewDistance; /* m */
 	float hour, time;
 	bool braking;
 	const F3DSWorld *world;    /* NULL until an island is loaded */

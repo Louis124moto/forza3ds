@@ -205,7 +205,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_DRAW, ITEM_SHADOWS, ITEM_TIME, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_TIME, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -214,7 +214,6 @@ static const char *yes_no(int v) { return v ? "oui" : "non"; }
 
 void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 {
-	static const char *draw[F3DS_DRAW_COUNT] = { "courte", "moyenne", "longue" };
 	F3DSAction a;
 	if (settings_item_binding(item, &a)) {
 		snprintf(out, size, "%s : %s", input_action_name(a), input_key_name(s->input.keys[a]));
@@ -232,7 +231,10 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_FPSLIMIT: snprintf(out, size, "Limiteur : %d FPS", (int)s->fpsLimit); break;
 	case ITEM_FPS: snprintf(out, size, "Compteur FPS : %s", yes_no(s->showFps)); break;
 	case ITEM_HUD: snprintf(out, size, "HUD : %s", s->showHud ? "visible" : "masqué"); break;
-	case ITEM_DRAW: snprintf(out, size, "Distance d'affichage : %s", draw[(unsigned)s->drawDistance % F3DS_DRAW_COUNT]); break;
+	case ITEM_LOD_NEAR: snprintf(out, size, "Détail proche : %d m", (int)s->lodNear); break;
+	case ITEM_LOD_MID: snprintf(out, size, "Détail moyen : %d m", (int)s->lodMid); break;
+	case ITEM_VIEW_DISTANCE: snprintf(out, size, "Distance de vue : %d m", (int)s->viewDistance); break;
+	case ITEM_VEGETATION: snprintf(out, size, "Végétation : %d %%", (int)s->vegetation); break;
 	case ITEM_SHADOWS: snprintf(out, size, "Ombres : %s", yes_no(s->shadows)); break;
 	case ITEM_TIME: {
 		static const char *time[F3DS_TIME_COUNT] = { "cycle jour/nuit", "matin", "midi", "soir", "nuit" };
@@ -260,6 +262,11 @@ static float step(float v, int dir, float inc, float lo, float hi)
 	return clampf(roundf((v + dir * inc) / inc) * inc, lo, hi);
 }
 
+static int whole(int32_t v, int dir, int inc, int lo, int hi)
+{
+	return (int)step((float)v, dir, (float)inc, (float)lo, (float)hi);
+}
+
 bool settings_adjust(F3DSSettings *s, int item, int dir)
 {
 	if (dir == 0)
@@ -276,7 +283,24 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_FPSLIMIT: s->fpsLimit = s->fpsLimit == 30 ? 60 : 30; break;
 	case ITEM_FPS: s->showFps = !s->showFps; break;
 	case ITEM_HUD: s->showHud = !s->showHud; break;
-	case ITEM_DRAW: s->drawDistance = (s->drawDistance + dir + F3DS_DRAW_COUNT) % F3DS_DRAW_COUNT; break;
+	/* The detailed distance never passes the simple one: each pushes the
+	 * other along. */
+	case ITEM_LOD_NEAR:
+		s->lodNear = whole(s->lodNear, dir, F3DS_LOD_NEAR_STEP, F3DS_LOD_NEAR_MIN, F3DS_LOD_NEAR_MAX);
+		if (s->lodMid < s->lodNear)
+			s->lodMid = (s->lodNear + F3DS_LOD_MID_STEP - 1) / F3DS_LOD_MID_STEP * F3DS_LOD_MID_STEP;
+		break;
+	case ITEM_LOD_MID:
+		s->lodMid = whole(s->lodMid, dir, F3DS_LOD_MID_STEP, F3DS_LOD_MID_MIN, F3DS_LOD_MID_MAX);
+		if (s->lodNear > s->lodMid)
+			s->lodNear = s->lodMid / F3DS_LOD_NEAR_STEP * F3DS_LOD_NEAR_STEP;
+		break;
+	case ITEM_VIEW_DISTANCE:
+		s->viewDistance = whole(s->viewDistance, dir, F3DS_VIEW_STEP, F3DS_VIEW_MIN, F3DS_VIEW_MAX);
+		break;
+	case ITEM_VEGETATION:
+		s->vegetation = whole(s->vegetation, dir, F3DS_VEGETATION_STEP, F3DS_VEGETATION_MIN, 100);
+		break;
 	case ITEM_SHADOWS: s->shadows = !s->shadows; break;
 	case ITEM_TIME: s->timeMode = (s->timeMode + dir + F3DS_TIME_COUNT) % F3DS_TIME_COUNT; break;
 	case ITEM_ENGINE_VOLUME: s->engineVolume = step(s->engineVolume, dir, 0.1f, 0.0f, 1.0f); break;

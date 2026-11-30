@@ -28,7 +28,7 @@ Demande du porteur du projet, précisée le soir même (cel shading « BD marqu�
 - [x] Sur Old 3DS, ne pas utiliser les cœurs, l'horloge 804 MHz et la mémoire qui n'existent pas ; aucun plantage faute de mémoire.
 
 ### LOD et affichage
-- [ ] Réglage libre du niveau de détail (LOD) : distances réglables à la valeur près.
+- [x] Réglage libre du niveau de détail (LOD) : « Détail proche », « Détail moyen », « Distance de vue » et « Végétation », réglables à la valeur près ; les emplacements de secteurs suivent la mémoire de la console.
 - [ ] Anticrénelage réglable et désactivable.
 
 ### Générateur d'île

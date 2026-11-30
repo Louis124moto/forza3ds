@@ -41,10 +41,14 @@ The `assets/` module of the roadmap does not exist yet.
 
 The island is 2 to 12 km wide (1 km = 1024 m), split into sectors of 256 m: its
 dimensions are fields of `F3DSWorld`, and arrays indexed by sector are sized for the
-largest island. The sector under and
-around the camera uses the detailed level (32 terrain cells per side), farther ones a
-coarse level (16), and a single 64 m mesh covers the horizon. Sector buffers live in a
-fixed pool with one spare per level, so no allocation happens while driving.
+largest island. Sectors near the
+camera use the detailed level (32 terrain cells per side), farther ones a coarse level
+(16), and a single 64 m mesh covers the horizon. The player sets both radii and the view
+distance (`F3DSView.lodNear`, `lodMid`, `viewDistance`); `stream_plan` fills the slots
+nearest first. The sector buffers are a pool sized once at start from the free linear
+memory (`stream_fit`: 4 + 9 slots at least, 9 + 36 usual, 20 + 90 at most), with one spare
+per level, so no allocation happens while driving; a distance asking for more sectors than
+there are slots keeps the nearest ones.
 
 Roads are routed on a 32 m lattice with eight directions. Two edges never cross, the
 arms of a node are at least 90 degrees apart, and `relax_conflicts` pulls back the

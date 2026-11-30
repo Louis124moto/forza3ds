@@ -15,7 +15,10 @@
 	GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
 	GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
 
-#define COMMAND_BUFFER 0x80000
+/* Long distances draw many sectors. */
+#define COMMAND_BUFFER 0x100000
+/* Linear memory left free for the sound and the system. */
+#define LINEAR_RESERVE (2u << 20)
 #define WORKER_STACK (64 * 1024)
 #define PRIME_JOBS 64
 /* A jump of the camera larger than this rebuilds the surroundings at once. */
@@ -124,7 +127,7 @@ static void prime(const F3DSView *v, FVec3 light)
 	}
 	F3DSJob job;
 	for (int i = 0; i < PRIME_JOBS &&
-	     stream_plan(s_stream, v->eye.x, v->eye.z, v->drawDistance, light, &job); ++i) {
+	     stream_plan(s_stream, v->eye.x, v->eye.z, v->lodNear, v->lodMid, light, &job); ++i) {
 		run_job(&job);
 		stream_commit(s_stream, &job);
 	}
@@ -156,7 +159,7 @@ static void update_stream(const F3DSView *v)
 		s_busy = false;
 		stream_commit(s_stream, &s_job);
 	}
-	if (!stream_plan(s_stream, v->eye.x, v->eye.z, v->drawDistance, day.light, &s_job))
+	if (!stream_plan(s_stream, v->eye.x, v->eye.z, v->lodNear, v->lodMid, day.light, &s_job))
 		return;
 	if (s_thread) {
 		s_busy = true;
@@ -536,7 +539,6 @@ static int location(const char *name)
 static bool buffers_init(void)
 {
 	s_static = linearAlloc(F3DS_MESH_CAPACITY * sizeof(F3DSVertex));
-	s_streamVertices = linearAlloc(STREAM_VERTICES * sizeof(F3DSVertex));
 	s_farVertices = linearAlloc(2 * FAR_VERTICES_MAX * sizeof(F3DSVertex));
 	s_terrain[0] = linearAlloc(TERRAIN_INDICES(TERRAIN0_CELLS) * sizeof(uint16_t));
 	s_terrain[1] = linearAlloc(TERRAIN_INDICES(TERRAIN1_CELLS) * sizeof(uint16_t));
@@ -545,13 +547,34 @@ static bool buffers_init(void)
 	s_stream = malloc(sizeof(*s_stream));
 	s_scene.fx = linearAlloc(F3DS_FX_VERTICES * sizeof(F3DSVertex));
 	s_scene.fxCapacity = F3DS_FX_VERTICES;
-	if (!s_static || !s_streamVertices || !s_farVertices || !s_terrain[0] || !s_terrain[1] ||
+	if (!s_static || !s_farVertices || !s_terrain[0] || !s_terrain[1] ||
 	    !s_farIndices || !s_farScratch || !s_stream || !s_scene.fx)
 		return false;
 	F3DSRange quads[SECTOR_QUADS];
 	sector_terrain_indices(SECTOR_LOD0, s_terrain[0], quads);
 	sector_terrain_indices(SECTOR_LOD1, s_terrain[1], quads);
-	stream_init(s_stream, s_streamVertices, s_farVertices, s_farIndices, s_farScratch);
+	return true;
+}
+
+/* Last of the buffers: the sector meshes take as much of what is left as the
+ * longest distances can use, so a console with little memory keeps fewer. */
+static bool stream_buffers_init(void)
+{
+	const size_t spare = linearSpaceFree();
+	int slots0, slots1;
+	stream_fit(spare > LINEAR_RESERVE ? spare - LINEAR_RESERVE : 0, &slots0, &slots1);
+	/* The free memory may be in several pieces. */
+	for (;;) {
+		s_streamVertices = linearAlloc(STREAM_VERTICES(slots0, slots1) * sizeof(F3DSVertex));
+		if (s_streamVertices)
+			break;
+		if (slots0 <= STREAM_SLOTS0_MIN && slots1 <= STREAM_SLOTS1_MIN)
+			return false;
+		if (slots0 > STREAM_SLOTS0_MIN)
+			--slots0;
+		slots1 = slots1 - 4 > STREAM_SLOTS1_MIN ? slots1 - 4 : STREAM_SLOTS1_MIN;
+	}
+	stream_init(s_stream, s_streamVertices, slots0, slots1, s_farVertices, s_farIndices, s_farScratch);
 	return true;
 }
 
@@ -563,7 +586,7 @@ bool renderer_init(bool newModel)
 	s_target = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
 	s_dvlb = DVLB_ParseFile((u32 *)vshader_shbin, vshader_shbin_size);
 	if (!s_target || !s_dvlb || !buffers_init() || !textures_init() ||
-	    !meshes_build(&s_meshes, s_static, F3DS_MESH_CAPACITY)) {
+	    !meshes_build(&s_meshes, s_static, F3DS_MESH_CAPACITY) || !stream_buffers_init()) {
 		renderer_exit();
 		return false;
 	}

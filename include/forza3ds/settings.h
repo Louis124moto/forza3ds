@@ -23,7 +23,7 @@ typedef struct {
 	int32_t showHud, showFps;
 	int32_t simProfile;
 	int32_t abs, tcs;
-	int32_t drawDistance, shadows;
+	int32_t drawDistance, shadows; /* drawDistance: older files only */
 	float engineVolume, ambienceVolume;
 	/* Added in version 4: keep new fields at the end. */
 	int32_t worldSeed;     /* 1..F3DS_SEED_MAX */

@@ -3,11 +3,13 @@
 #include "textures.h"
 
 #define SPEED_DIAL_MAX_KMH 280.0f
-#define SKY_RADIUS 3100.0f
+/* The sky stays beyond the view distance. */
+#define SKY_RADIUS_MIN 3100.0f
 #define CLOUD_HEIGHT 600.0f
 #define CLOUD_RADIUS 2600.0f
 #define SEA_REPEATS 10.0f
-#define LOD0_KEEP (STREAM_NEAR + 60.0f)
+/* A detailed mesh stays in use this far past its distance. */
+#define LOD0_KEEP_MARGIN 60.0f
 
 static const float WHITE[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
@@ -19,14 +21,8 @@ typedef struct {
 	F3DSDaylight day;
 	C3D_Mtx projView;
 	FVec3 forward, right, up, light;
-	float tanH, tanV, secH, secV, far;
+	float tanH, tanV, secH, secV, far, skyRadius;
 } Ctx;
-
-float scene_view_distance(int drawDistance)
-{
-	static const float distance[] = { 1400.0f, 2200.0f, 3000.0f };
-	return distance[(unsigned)drawDistance < 3u ? drawDistance : 1];
-}
 
 /* ------------------------------------------------------------ draw list -- */
 
@@ -127,7 +123,7 @@ static void lighting(Ctx *c)
 	for (int i = 0; i < 3; ++i)
 		sky[i] = d->zenith[i] - d->horizon[i];
 
-	const float end = scene_view_distance(c->v->drawDistance), start = end * 0.30f;
+	const float end = c->v->viewDistance, start = end * 0.30f;
 	for (int m = 0; m < F3DS_MAT_COUNT; ++m) {
 		F3DSMaterialLight *l = &s->light[m];
 		memset(l, 0, sizeof(*l));
@@ -354,7 +350,7 @@ static void celestial(Ctx *c, FVec3 dir, float radius, F3DSRange range, const fl
 	const FVec3 x = fvec3_normalize(fvec3_cross(fabsf(z.y) > 0.99f ? fvec3(0, 0, 1) : fvec3(0, 1, 0), z));
 	const F3DSBasis b = { fvec3_scale(x, radius), fvec3_scale(fvec3_cross(z, x), radius), z };
 	C3D_Mtx model;
-	pose(&model, c, fvec3_add(c->v->eye, fvec3_scale(z, SKY_RADIUS * 0.9f)), b);
+	pose(&model, c, fvec3_add(c->v->eye, fvec3_scale(z, c->skyRadius * 0.9f)), b);
 	add_static(c, F3DS_MAT_SPRITE, range, &model, tint, 0);
 }
 
@@ -363,7 +359,7 @@ static void add_sky(Ctx *c)
 	const F3DSDaylight *d = &c->day;
 	C3D_Mtx model;
 	place(&model, c, c->v->eye.x, c->v->eye.y, c->v->eye.z);
-	Mtx_Scale(&model, SKY_RADIUS, SKY_RADIUS, SKY_RADIUS);
+	Mtx_Scale(&model, c->skyRadius, c->skyRadius, c->skyRadius);
 	F3DSDraw *dome = add(c, F3DS_MAT_SKY, F3DS_BUF_STATIC, c->m->sky, &model, WHITE, 0);
 	if (dome) {
 		/* The colour gradient is a "light" from straight above. */
@@ -380,12 +376,12 @@ static void add_sky(Ctx *c)
 			clampf(d->sunColor[2], 0, 1), 0.40f };
 		const float disc[4] = { 1.0f, clampf(d->sunColor[1] + 0.3f, 0, 1), clampf(d->sunColor[2] + 0.2f, 0, 1),
 			1.0f };
-		celestial(c, d->sun, SKY_RADIUS * 0.22f, c->m->glow, halo);
-		celestial(c, d->sun, SKY_RADIUS * 0.065f, c->m->sunDisc, disc);
+		celestial(c, d->sun, c->skyRadius * 0.22f, c->m->glow, halo);
+		celestial(c, d->sun, c->skyRadius * 0.065f, c->m->sunDisc, disc);
 	}
 	if (d->night > 0.05f && d->moon.y > -0.05f) {
 		const float moon[4] = { 0.78f, 0.84f, 0.98f, d->night * 0.9f };
-		celestial(c, d->moon, SKY_RADIUS * 0.038f, c->m->sunDisc, moon);
+		celestial(c, d->moon, c->skyRadius * 0.038f, c->m->sunDisc, moon);
 	}
 
 	place(&model, c, c->v->eye.x, c->v->eye.y + CLOUD_HEIGHT, c->v->eye.z);
@@ -414,7 +410,7 @@ typedef struct {
 	uint8_t shadows;    /* quadrants close enough for shadows */
 } Shown;
 
-#define SHOWN_MAX STREAM_SLOTS
+#define SHOWN_MAX STREAM_SLOTS_MAX
 
 static void sector_model(const Ctx *c, const F3DSSectorMesh *m, C3D_Mtx *model)
 {
@@ -460,10 +456,11 @@ static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS_MA
 {
 	const F3DSStream *stream = c->stream;
 	const F3DSView *v = c->v;
-	const float mid = stream_mid_radius(v->drawDistance) + 120.0f;
+	const float keep = v->lodNear + LOD0_KEEP_MARGIN;
+	const float mid = fmaxf(v->lodMid, v->lodNear) + 120.0f;
 	int count = 0;
 	memset(covered, 0, WORLD_SECTORS_MAX * WORLD_SECTORS_MAX);
-	for (int i = 0; i < STREAM_SLOTS; ++i) {
+	for (int i = 0; i < stream->slots0 + stream->slots1; ++i) {
 		const F3DSSlot *slot = &stream->slot[i];
 		if (!slot->ready)
 			continue;
@@ -473,10 +470,10 @@ static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS_MA
 			m->lod == SECTOR_LOD0 ? SECTOR_LOD1 : SECTOR_LOD0);
 		/* Which of the two levels represents this sector? */
 		if (m->lod == SECTOR_LOD0) {
-			if (distance > LOD0_KEEP && (other || distance > mid))
+			if (distance > keep && (other || distance > mid))
 				continue;
 		} else {
-			if ((other && distance <= LOD0_KEEP) || distance > mid)
+			if ((other && distance <= keep) || distance > mid)
 				continue;
 		}
 		covered[m->sz * stream->world->sectors + m->sx] = 1;
@@ -660,11 +657,12 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	c.tanH = c.tanV * 400.0f / 240.0f;
 	c.secV = sqrtf(1.0f + c.tanV * c.tanV);
 	c.secH = sqrtf(1.0f + c.tanH * c.tanH);
-	c.far = scene_view_distance(v->drawDistance);
+	c.far = v->viewDistance;
+	c.skyRadius = fmaxf(SKY_RADIUS_MIN, v->viewDistance + 300.0f);
 
 	C3D_Mtx projection, view;
 	Mtx_PerspTilt(&projection, F3DS_FOV_Y, 400.0f / 240.0f,
-		v->cockpit ? F3DS_NEAR_COCKPIT : F3DS_NEAR_CHASE, F3DS_FAR_PLANE, false);
+		v->cockpit ? F3DS_NEAR_COCKPIT : F3DS_NEAR_CHASE, c.skyRadius + 300.0f, false);
 	const FVec3 look = fvec3_sub(v->target, v->eye);
 	Mtx_LookAt(&view, FVec3_New(0.0f, 0.0f, 0.0f), FVec3_New(look.x, look.y, look.z),
 		FVec3_New(v->up.x, v->up.y, v->up.z), false);

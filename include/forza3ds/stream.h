@@ -6,16 +6,22 @@
 
 #include "sectormesh.h"
 
-#define STREAM_SLOTS0 9
-#define STREAM_SLOTS1 36
-#define STREAM_SLOTS (STREAM_SLOTS0 + STREAM_SLOTS1)
-/* Sector buffers include one spare per level, filled while the old mesh of the
- * target slot is still being drawn. */
-#define STREAM_VERTICES ((STREAM_SLOTS0 + 1) * SECTOR_LOD0_CAPACITY + \
-	(STREAM_SLOTS1 + 1) * SECTOR_LOD1_CAPACITY)
-
-/* Sectors closer than this use the detailed level. */
-#define STREAM_NEAR 130.0f
+/* How many sector meshes of each level are kept depends on the memory of the
+ * console. With few slots, the nearest sectors get them and the far mesh shows
+ * the rest. */
+#define STREAM_SLOTS0_MAX 20
+#define STREAM_SLOTS1_MAX 90
+#define STREAM_SLOTS_MAX (STREAM_SLOTS0_MAX + STREAM_SLOTS1_MAX)
+/* Enough for the default distances. */
+#define STREAM_SLOTS0_FULL 9
+#define STREAM_SLOTS1_FULL 36
+/* The fewest the game starts with. */
+#define STREAM_SLOTS0_MIN 4
+#define STREAM_SLOTS1_MIN 9
+/* Vertices behind "slots0" and "slots1" slots. Each level has one spare
+ * buffer, filled while the old mesh of the target slot is still being drawn. */
+#define STREAM_VERTICES(slots0, slots1) \
+	(((size_t)(slots0) + 1u) * SECTOR_LOD0_CAPACITY + ((size_t)(slots1) + 1u) * SECTOR_LOD1_CAPACITY)
 
 typedef struct {
 	F3DSSectorMesh mesh;
@@ -39,7 +45,8 @@ typedef struct {
 typedef struct {
 	const F3DSWorld *world;
 	F3DSScenery scenery;
-	F3DSSlot slot[STREAM_SLOTS];
+	int slots0, slots1; /* in use: first the detailed ones */
+	F3DSSlot slot[STREAM_SLOTS_MAX];
 	F3DSVertex *spare[SECTOR_LODS];
 
 	F3DSVertex *farData[2];
@@ -51,14 +58,18 @@ typedef struct {
 	uint32_t builds, overflows;
 } F3DSStream;
 
-/* "vertices" holds STREAM_VERTICES entries, "farVertices" twice
+/* The largest numbers of slots whose vertices fit in "bytes", never fewer than
+ * the minimum. */
+void stream_fit(size_t bytes, int *slots0, int *slots1);
+/* "vertices" holds STREAM_VERTICES(slots0, slots1) entries, "farVertices" twice
  * FAR_VERTICES_MAX, the index buffers FAR_INDICES_MAX entries each. */
-void stream_init(F3DSStream *s, F3DSVertex *vertices, F3DSVertex *farVertices,
+void stream_init(F3DSStream *s, F3DSVertex *vertices, int slots0, int slots1, F3DSVertex *farVertices,
 	uint16_t *farIndices, uint16_t *farScratch);
 /* Forgets everything; call when the island changes (no job may be running). */
 void stream_reset(F3DSStream *s, const F3DSWorld *w);
-/* Picks the most useful thing to build. False when everything is up to date. */
-bool stream_plan(F3DSStream *s, float x, float z, int drawDistance, FVec3 sun, F3DSJob *job);
+/* Picks the most useful thing to build: detailed sectors up to "near" metres,
+ * simple ones up to "mid". False when everything is up to date. */
+bool stream_plan(F3DSStream *s, float x, float z, float near, float mid, FVec3 sun, F3DSJob *job);
 void stream_build(F3DSStream *s, F3DSJob *job);
 void stream_commit(F3DSStream *s, const F3DSJob *job);
 
@@ -66,7 +77,5 @@ const F3DSSlot *stream_find(const F3DSStream *s, int sx, int sz, int lod);
 const F3DSFarMesh *stream_far(const F3DSStream *s);
 /* Horizontal distance from a point to a sector. */
 float stream_sector_distance(const F3DSWorld *w, float x, float z, int sx, int sz);
-/* Radius of the coarse level for a draw distance setting. */
-float stream_mid_radius(int drawDistance);
 
 #endif

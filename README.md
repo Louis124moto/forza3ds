@@ -54,7 +54,7 @@ The current build is a playable free-driving prototype built around a procedural
 - Reflective materials for vehicle paint, glass and water.
 - Dust, thrown stones and grass, water spray, tyre smoke, and skid marks or tyre tracks that depend on the surface and on how much each wheel slides.
 - Dynamic daylight with a day/night cycle, sunrise/sunset colour changes and moonlit night lighting.
-- Sector-based world rendering with level of detail and configurable draw distance.
+- Sector-based world rendering with level of detail: near detail, mid detail, view distance and vegetation density are set by the player.
 - Chase camera with C-stick orbit and adjustable distance/height; cockpit camera with steering wheel and dashboard.
 - The lower screen provides the driving HUD and island map.
 
@@ -64,7 +64,7 @@ The current build is a playable free-driving prototype built around a procedural
 - Tyre sound per surface: squeal on asphalt, scrubbing and stones when sliding on loose ground.
 - Separate engine and ambience volume settings; audio is paused with the game pause flow.
 - Rebindable driving controls, Circle Pad sensitivity and dead-zone settings.
-- Settings include camera, simulation profile, 30/60 FPS limit, HUD/FPS display, draw distance, shadows, time of day and audio volumes.
+- Settings include camera, simulation profile, 30/60 FPS limit, HUD/FPS display, detail and view distances, vegetation density, shadows, time of day and audio volumes.
 - Settings are saved automatically. The Mode Libre garage is saved on request.
 - Versioned, checksummed save files with validation, temporary-file writes and backup handling.
 
