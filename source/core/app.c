@@ -697,6 +697,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->def = &app->garage.def[v->carId];
 	v->state = &app->car;
 	v->shadows = app->settings.shadows;
+	v->cel = app->settings.style == F3DS_STYLE_CEL;
+	v->outlines = v->cel && app->settings.outlines;
+	v->antiAlias = (uint8_t)app->settings.antiAlias;
 	v->lodNear = (float)app->settings.lodNear;
 	v->lodMid = (float)app->settings.lodMid;
 	v->viewDistance = (float)app->settings.viewDistance;

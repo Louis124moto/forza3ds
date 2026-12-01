@@ -728,6 +728,120 @@ static void for_buildings(Build *c, void (*emit)(Build *, const F3DSBuilding *))
 
 static void part_building(Build *c) { for_buildings(c, building); }
 
+/* ------------------------------------------------------------- outlines -- */
+
+/* How far the hulls stand out, metres. */
+#define INK 0.15f
+
+static void hull_box(Build *c, const Frame *f, float u0, float v0, float u1, float v1, float h0, float h1)
+{
+	const FVec3 k[8] = {
+		at(c, f, u0, h0, v0), at(c, f, u1, h0, v0), at(c, f, u1, h0, v1), at(c, f, u0, h0, v1),
+		at(c, f, u0, h1, v0), at(c, f, u1, h1, v0), at(c, f, u1, h1, v1), at(c, f, u0, h1, v1)
+	};
+	const F3DSColor ink = RGBF(0.0f, 0.0f, 0.0f);
+	mb_quad(c->b, k[4], k[5], k[6], k[7], fvec3(0.0f, 1.0f, 0.0f), ink);
+	mb_quad(c->b, k[0], k[1], k[5], k[4], turned(f, 0.0f, 0.0f, -1.0f), ink);
+	mb_quad(c->b, k[3], k[2], k[6], k[7], turned(f, 0.0f, 0.0f, 1.0f), ink);
+	mb_quad(c->b, k[1], k[2], k[6], k[5], turned(f, 1.0f, 0.0f, 0.0f), ink);
+	mb_quad(c->b, k[0], k[3], k[7], k[4], turned(f, -1.0f, 0.0f, 0.0f), ink);
+}
+
+/* A centred box of half sizes (hx, hz), grown by the ink. */
+static void hull_block(Build *c, const Frame *f, float hx, float hz, float h0, float h1)
+{
+	hull_box(c, f, -hx - INK, -hz - INK, hx + INK, hz + INK, h0, h1 + INK);
+}
+
+/* The two slopes and the two ends of a pitched roof, grown by the ink. */
+static void hull_gable(Build *c, const Frame *f, float hx, float hz, float eaves, float ridge, float over)
+{
+	const F3DSColor ink = RGBF(0.0f, 0.0f, 0.0f);
+	const float x = hx + over + INK * 1.5f, z = hz + over + INK;
+	const float low = eaves - INK * 0.5f, top = ridge + INK * 1.3f;
+	for (int side = -1; side <= 1; side += 2) {
+		mb_quad(c->b, at(c, f, side * x, low, -z), at(c, f, side * x, low, z), at(c, f, 0.0f, top, z),
+			at(c, f, 0.0f, top, -z), turned(f, (float)side, 1.0f, 0.0f), ink);
+		const FVec3 tri[3] = { at(c, f, -x, low, side * z), at(c, f, x, low, side * z),
+			at(c, f, 0.0f, top, side * z) };
+		mb_tri(c->b, tri, NULL, turned(f, 0.0f, 0.0f, (float)side), ink);
+	}
+}
+
+static void hull_round(Build *c, const Frame *f, float r0, float r1, float h0, float h1, int sides)
+{
+	const F3DSColor ink = RGBF(0.0f, 0.0f, 0.0f);
+	for (int i = 0; i < sides; ++i) {
+		const float a0 = (float)i / sides * 2.0f * F3DS_PI, a1 = (float)(i + 1) / sides * 2.0f * F3DS_PI;
+		mb_quad(c->b, at(c, f, cosf(a0) * r0, h0, sinf(a0) * r0), at(c, f, cosf(a1) * r0, h0, sinf(a1) * r0),
+			at(c, f, cosf(a1) * r1, h1, sinf(a1) * r1), at(c, f, cosf(a0) * r1, h1, sinf(a0) * r1),
+			turned(f, cosf(a0) + cosf(a1), 0.0f, sinf(a0) + sinf(a1)), ink);
+	}
+}
+
+/* Only the back of each hull shows, around the building it encloses. */
+static void building_outline(Build *c, const F3DSBuilding *bd)
+{
+	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
+	const float hx = bd->hx, hz = bd->hz, h = bd->height;
+	switch (bd->kind) {
+	case F3DS_BUILD_HOUSE:
+		hull_block(c, &f, hx, hz, -0.4f, h * 0.66f - INK);
+		hull_gable(c, &f, hx, hz, h * 0.66f, h, 0.5f);
+		break;
+	case F3DS_BUILD_WAREHOUSE:
+		hull_block(c, &f, hx, hz, -0.4f, h * 0.82f - INK);
+		hull_gable(c, &f, hx, hz, h * 0.82f, h, 0.15f);
+		break;
+	case F3DS_BUILD_SHOP:
+		hull_block(c, &f, hx, hz, -0.4f, h);
+		break;
+	case F3DS_BUILD_BLOCK: /* the small things on the roof go without: city
+	                        * sectors are the fullest ones */
+		hull_block(c, &f, hx, hz, -0.4f, h);
+		break;
+	case F3DS_BUILD_TOWER:
+		hull_block(c, &f, hx, hz, -0.4f, h);
+		hull_block(c, &f, hx * 0.5f, hz * 0.5f, h, h + 3.0f);
+		break;
+	case F3DS_BUILD_FACTORY:
+		hull_block(c, &f, hx, hz, -0.4f, h * 0.85f);
+		break;
+	case F3DS_BUILD_TANK:
+		hull_round(c, &f, hx + INK, hx + INK, -0.4f, h + INK, 10);
+		break;
+	case F3DS_BUILD_CHIMNEY:
+		hull_round(c, &f, hx + INK, hx * 0.65f + INK, -0.4f, h + INK, 6);
+		break;
+	case F3DS_BUILD_LIGHTHOUSE:
+		hull_round(c, &f, hx + INK, hx * 0.6f + INK, -0.4f, h * 0.8f, 8);
+		hull_round(c, &f, hx * 0.75f + INK, 0.05f + INK, h * 0.92f - INK, h + INK, 8);
+		break;
+	case F3DS_BUILD_SHRINE:
+		hull_block(c, &f, hx + 0.6f, hz + 0.6f, -0.4f, 0.7f - INK);
+		hull_block(c, &f, hx * 0.85f, hz * 0.85f, 0.7f, h * 0.58f - INK);
+		hull_gable(c, &f, hx, hz, h * 0.58f, h, 1.3f);
+		break;
+	case F3DS_BUILD_PIER:
+		break;
+	default: /* torii */
+		for (int side = -1; side <= 1; side += 2)
+			hull_box(c, &f, side * hx - 0.28f - INK, -0.28f - INK, side * hx + 0.28f + INK, 0.28f + INK,
+				-0.4f, h);
+		hull_box(c, &f, -hx - 0.5f - INK, -0.2f - INK, hx + 0.5f + INK, 0.2f + INK, h - 1.2f - INK,
+			h - 0.8f + INK);
+		hull_box(c, &f, -hx - 1.1f - INK, -0.36f - INK, hx + 1.1f + INK, 0.36f + INK, h - INK,
+			h + 0.5f + INK);
+		break;
+	}
+}
+
+static void part_outline(Build *c)
+{
+	if (c->lod == SECTOR_LOD0)
+		for_buildings(c, building_outline);
+}
+
 /* -------------------------------------------------------------- scenery -- */
 
 typedef struct { float width, height; int cell; } Tree;
@@ -1231,7 +1345,7 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 	static void (*const emit[SPART_COUNT])(Build *) = {
 		[SPART_ROAD] = part_road, [SPART_BUILDING] = part_building, [SPART_SOLID] = part_solid,
 		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
-		[SPART_GLOW] = part_glow
+		[SPART_GLOW] = part_glow, [SPART_OUTLINE] = part_outline
 	};
 	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,
 		.ox = m->ox, .oz = m->oz, .sun = sun };

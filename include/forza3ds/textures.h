@@ -17,7 +17,7 @@ typedef enum {
 	F3DS_TEX_ENV,       /* what paint and water reflect */
 	F3DS_TEX_SPRITE,    /* left: soft disc, right: sun disc with halo */
 	F3DS_TEX_CLOUD,
-	F3DS_TEX_FOG,       /* alpha ramp used as the fog curve */
+	F3DS_TEX_FOG,       /* alpha: fog curve by u; colour: cel light bands by v */
 	F3DS_TEX_COUNT
 } F3DSTextureId;
 
@@ -40,7 +40,17 @@ enum {
 	F3DS_LEAF_CELLS
 };
 
-typedef enum { F3DS_FMT_RGB565 = 0, F3DS_FMT_RGB5A1, F3DS_FMT_RGBA4, F3DS_FMT_A8 } F3DSTexFormat;
+typedef enum {
+	F3DS_FMT_RGB565 = 0, F3DS_FMT_RGB5A1, F3DS_FMT_RGBA4, F3DS_FMT_A8, F3DS_FMT_RGBA8
+} F3DSTexFormat;
+
+/* How the textures are painted: the cel style uses smooth flat colours, and
+ * "ink" adds black outlines to the plants and window frames. */
+enum { F3DS_LOOK_CEL = 1, F3DS_LOOK_INK = 2 };
+
+/* Light level of the cel bands, see texture_paint_light. */
+#define F3DS_BAND_MID 0.14f
+#define F3DS_BAND_LIT 0.50f
 
 typedef struct {
 	uint16_t width, height;
@@ -54,7 +64,10 @@ typedef struct {
 const F3DSTextureInfo *texture_info(F3DSTextureId id);
 int texture_bytes_per_pixel(int format);
 /* Fills width * height pixels, 4 bytes each (r, g, b, a). Row 0 is v = 0. */
-void texture_paint(F3DSTextureId id, uint8_t *rgba);
+void texture_paint(F3DSTextureId id, unsigned look, uint8_t *rgba);
+/* The fog texture with the cel light bands for one light: half the colour a
+ * lit surface is multiplied by, per light level v (0 shaded, 1 facing). */
+void texture_paint_light(const float sun[3], const float ambient[3], uint8_t *rgba);
 /* Halves both dimensions. "cutout" keeps alpha tested shapes from thinning. */
 void texture_downsample(const uint8_t *src, int width, int height, uint8_t *dst, bool cutout);
 /* Writes one level in the tiled GPU layout; returns the number of bytes. */

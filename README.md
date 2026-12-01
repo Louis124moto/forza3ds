@@ -2,7 +2,7 @@
 
 A native 3D driving game for the **Nintendo 3DS family**, written in C for ARM11 with **devkitARM, libctru and Citro3D**. It is a standalone homebrew application, not an emulator or a port of the original Forza engine.
 
-The current build is a playable free-driving prototype built around a procedurally generated island of adjustable size, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. The user reports that the game runs at a stable **60 FPS with every graphics setting at maximum**, with no observed frame-rate drops, on their New 3DS hardware.
+The current build is a playable free-driving prototype built around a procedurally generated island of adjustable size, a 16-car fictional catalogue, a custom vehicle simulation and a streamed 3D renderer. The user reported a stable **60 FPS with every graphics setting at maximum** on their New 3DS for an earlier build; cel shading, anti-aliasing, the free detail distances and the forests have not been measured on hardware yet.
 
 **Old 3DS / 2DS** consoles are accepted too, with the same features and settings. The game does not detect or change any setting for them: lower what is needed in the settings menu. The 804 MHz clock, the extra cores and the extra memory of the New 3DS are only used when present. Performance on the older consoles has not been measured on hardware.
 
@@ -49,6 +49,8 @@ The current build is a playable free-driving prototype built around a procedural
 ### Graphics and cameras
 
 - Native Citro3D renderer for the PICA200 GPU.
+- Cel shading by default, like a comic book: light in three flat bands, black outlines around cars, trees and buildings (can be switched off), strong colours and smooth textures. The realistic style remains in the settings.
+- Anti-aliasing: off (default), x2 or x4.
 - Procedurally generated textures for ground, rocks, roads, buildings, foliage, water and environment elements; no external texture pack is required.
 - Sun and vehicle shadows.
 - Reflective materials for vehicle paint, glass and water.
@@ -64,7 +66,7 @@ The current build is a playable free-driving prototype built around a procedural
 - Tyre sound per surface: squeal on asphalt, scrubbing and stones when sliding on loose ground.
 - Separate engine and ambience volume settings; audio is paused with the game pause flow.
 - Rebindable driving controls, Circle Pad sensitivity and dead-zone settings.
-- Settings include camera, simulation profile, 30/60 FPS limit, HUD/FPS display, detail and view distances, vegetation density, shadows, time of day and audio volumes.
+- Settings include camera, simulation profile, 30/60 FPS limit, HUD/FPS display, style, outlines, anti-aliasing, detail and view distances, vegetation density, shadows, time of day and audio volumes.
 - Settings are saved automatically. The Mode Libre garage is saved on request.
 - Versioned, checksummed save files with validation, temporary-file writes and backup handling.
 
@@ -133,7 +135,7 @@ A successful host test or cross-compilation does **not** prove correct behaviour
 - Positional audio, reverb and biome-specific ambient soundscapes are not implemented.
 - Texture quality is not a user-adjustable setting.
 - Stereoscopic 3D is not part of the current build.
-- The user reports stable 60 FPS at maximum graphics settings with no observed drops on their New 3DS. This is a user-reported real-hardware result; no independent benchmark log is currently published in the repository.
+- The user reported stable 60 FPS at maximum graphics settings on their New 3DS for an earlier build. The current graphics (cel shading, outlines, anti-aliasing, forests, free distances) have only been checked in an emulator and on a PC; no benchmark log is published.
 
 ## Documentation
 

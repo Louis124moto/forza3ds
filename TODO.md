@@ -29,7 +29,7 @@ Demande du porteur du projet, précisée le soir même (cel shading « BD marqu�
 
 ### LOD et affichage
 - [x] Réglage libre du niveau de détail (LOD) : « Détail proche », « Détail moyen », « Distance de vue » et « Végétation », réglables à la valeur près ; les emplacements de secteurs suivent la mémoire de la console.
-- [ ] Anticrénelage réglable et désactivable.
+- [x] Anticrénelage réglable et désactivable : « non » (défaut), « x2 » ou « x4 » ; si la mémoire vidéo manque, le niveau inférieur est utilisé.
 
 ### Générateur d'île
 - [x] Taille de l'île réglable de 2 à 12 km par pas de 1 km.
@@ -37,13 +37,15 @@ Demande du porteur du projet, précisée le soir même (cel shading « BD marqu�
 - [x] Routes jamais superposées ni collées : elles ne se rencontrent qu'à des carrefours à plat, propres et nivelés.
 
 ### Style cel shading
-- [ ] Rendu « BD marqué » par défaut : ombres en 2 ou 3 aplats nets, contours noirs (voitures, arbres, bâtiments), couleurs vives, textures très lissées.
-- [ ] Style réaliste actuel conservé, au choix dans les réglages ; contours désactivables.
+- [x] Rendu « BD marqué » par défaut : ombres en 3 aplats nets, contours noirs (voitures, arbres, bâtiments), couleurs vives, textures très lissées.
+- [x] Style réaliste actuel conservé, au choix dans les réglages (« Style ») ; contours désactivables (« Contours noirs »).
 
 ### À vérifier sur console
 - [ ] Temps de génération et fluidité d'une île de 12 km sur Old 3DS et New 3DS (vérifié seulement dans l'émulateur et sur PC).
 - [ ] Conduite à travers les carrefours sur console.
 - [ ] Fluidité en pleine forêt sur Old 3DS et New 3DS (réglage « Végétation » si besoin).
+- [ ] Aspect du cel shading et des contours sur l'écran de la console ; durée du changement de style.
+- [ ] Coût de l'anticrénelage x2 et x4 et des grandes distances de détail sur Old 3DS et New 3DS.
 
 ## Points à clarifier avec le porteur du projet
 - Pluie : « soleil uniquement » contre « adapter les sons à la pluie et aux surfaces mouillées ». Non implémenté.

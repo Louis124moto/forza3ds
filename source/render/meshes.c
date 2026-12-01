@@ -652,6 +652,24 @@ static void garage(F3DSBuilder *b, F3DSMeshes *m)
 	m->garageLamps = mb_since(b, start);
 }
 
+static void body_bounds(F3DSCarMesh *car, const F3DSVertex *data)
+{
+	const F3DSRange part[3] = { car->paint, car->trim, car->glass };
+	float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+	for (int p = 0; p < 3; ++p)
+		for (uint32_t i = part[p].start; i < part[p].start + part[p].count; ++i) {
+			const float at[3] = { data[i].x, data[i].y, data[i].z };
+			for (int a = 0; a < 3; ++a) {
+				lo[a] = fminf(lo[a], at[a]);
+				hi[a] = fmaxf(hi[a], at[a]);
+			}
+		}
+	for (int a = 0; a < 3; ++a) {
+		car->centre[a] = 0.5f * (lo[a] + hi[a]);
+		car->half[a] = fmaxf(0.5f * (hi[a] - lo[a]), 0.1f);
+	}
+}
+
 bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity)
 {
 	memset(m, 0, sizeof(*m));
@@ -665,6 +683,8 @@ bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity)
 		car_exterior(&b, &m->cars[car], car);
 		car_cockpit(&b, &m->cars[car], car);
 		parked_wheels(&b, &m->cars[car], car);
+		if (!b.overflow)
+			body_bounds(&m->cars[car], buffer);
 	}
 	shared_parts(&b, m);
 	m->data = buffer;

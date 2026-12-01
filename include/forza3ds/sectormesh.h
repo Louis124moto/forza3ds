@@ -13,6 +13,7 @@ enum { SECTOR_LOD0 = 0, SECTOR_LOD1, SECTOR_LODS };
 enum {
 	SPART_ROAD = 0,   /* road atlas */
 	SPART_BUILDING,   /* building atlas, lit windows at night */
+	SPART_OUTLINE,    /* hulls around the buildings, drawn black from inside */
 	SPART_SOLID,      /* rocks, rails, poles, boats... */
 	SPART_FOLIAGE,    /* alpha tested */
 	SPART_SHADOW,     /* cast onto the ground by the sun */

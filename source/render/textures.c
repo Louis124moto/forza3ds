@@ -15,7 +15,7 @@ static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_ENV]      = { 64, 64, F3DS_FMT_RGB565, 1, 0, 0 },
 	[F3DS_TEX_SPRITE]   = { 128, 64, F3DS_FMT_A8, 1, 0, 0 },
 	[F3DS_TEX_CLOUD]    = { 128, 128, F3DS_FMT_A8, 4, 1, 1 },
-	[F3DS_TEX_FOG]      = { 128, 8, F3DS_FMT_A8, 1, 0, 0 },
+	[F3DS_TEX_FOG]      = { 128, 32, F3DS_FMT_RGBA8, 1, 0, 0 },
 };
 
 const F3DSTextureInfo *texture_info(F3DSTextureId id)
@@ -23,9 +23,18 @@ const F3DSTextureInfo *texture_info(F3DSTextureId id)
 	return &info[(unsigned)id < F3DS_TEX_COUNT ? id : 0];
 }
 
-int texture_bytes_per_pixel(int format) { return format == F3DS_FMT_A8 ? 1 : 2; }
+int texture_bytes_per_pixel(int format)
+{
+	return format == F3DS_FMT_A8 ? 1 : format == F3DS_FMT_RGBA8 ? 4 : 2;
+}
 
-typedef struct { uint8_t *px; int width, height; } Image;
+typedef struct { uint8_t *px; int width, height; unsigned look; } Image;
+
+static bool flat(const Image *im) { return (im->look & F3DS_LOOK_CEL) != 0; }
+/* Share of the grain kept: the cel style is nearly smooth. */
+static float grain(const Image *im) { return flat(im) ? 0.12f : 1.0f; }
+/* A flat step from 0 to 1 around "edge", about one texel soft. */
+static float cut(float v, float edge) { return smoothstepf((v - edge) / 0.03f + 0.5f); }
 
 static uint8_t byte(float v) { return (uint8_t)(clampf(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 
@@ -76,6 +85,22 @@ static float tile_fbm(uint32_t seed, float u, float v, int cells, int octaves)
 
 static void paint_ground(Image *im)
 {
+	if (flat(im)) {
+		/* Three soft shades in wide patches and a few strokes of grass. */
+		for (int y = 0; y < im->height; ++y)
+			for (int x = 0; x < im->width; ++x) {
+				const float n = tile_fbm(11, (float)x / im->width, (float)y / im->height, 4, 3);
+				const float s = 0.465f + 0.040f * cut(n, 0.43f) + 0.040f * cut(n, 0.57f);
+				put(im, x, y, s * 0.99f, s * 1.02f, s * 0.97f, 1.0f);
+			}
+		F3DSRng r = rng_make(13);
+		for (int i = 0; i < 90; ++i) {
+			const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
+			for (int k = 0; k < 5; ++k)
+				grey(im, (x + k / 3) % im->width, (y + k) % im->height, 0.57f);
+		}
+		return;
+	}
 	for (int y = 0; y < im->height; ++y)
 		for (int x = 0; x < im->width; ++x) {
 			const float u = (float)x / im->width, v = (float)y / im->height;
@@ -101,8 +126,10 @@ static void paint_rock(Image *im)
 			const float strata = tile_fbm(21, u, v + 0.18f * tile_fbm(22, u, v, 3, 3), 6, 4);
 			const float crack = fabsf(tile_fbm(23, u, v, 5, 3) - 0.5f);
 			float s = 0.52f + (strata - 0.5f) * 0.62f + (random01(24, x, y) - 0.5f) * 0.10f;
-			if (crack < 0.025f)
-				s *= 0.68f;
+			if (flat(im))
+				s = 0.40f + 0.13f * cut(strata, 0.44f) + 0.12f * cut(strata, 0.58f);
+			if (crack < (flat(im) ? 0.018f : 0.025f))
+				s *= flat(im) ? 0.45f : 0.68f;
 			put(im, x, y, s * 1.02f, s, s * 0.96f, 1.0f);
 		}
 }
@@ -116,8 +143,8 @@ static void road_column(Image *im, int column)
 		for (int i = 0; i < w; ++i) {
 			const float across = (i + 0.5f) / w;      /* 0 right edge .. 1 left edge */
 			const float along = (float)y / im->height; /* one repeat is 8 m */
-			const float speck = random01(31, i + column * 64, y) - 0.5f;
-			const float patch = tile_fbm(32 + (uint32_t)column, across, along, 4, 3) - 0.5f;
+			const float speck = (random01(31, i + column * 64, y) - 0.5f) * grain(im);
+			const float patch = (tile_fbm(32 + (uint32_t)column, across, along, 4, 3) - 0.5f) * grain(im);
 			float r, g, b;
 			if (column <= F3DS_ROAD_STREET) {
 				float s = 0.27f + speck * 0.09f + patch * 0.08f;
@@ -142,12 +169,12 @@ static void road_column(Image *im, int column)
 				const bool rut = fabsf(across - 0.27f) < 0.11f || fabsf(across - 0.73f) < 0.11f;
 				const float s = 1.0f + speck * 0.30f + patch * 0.35f - (rut ? 0.16f : 0.0f);
 				r = 0.50f * s; g = 0.37f * s; b = 0.23f * s;
-				if (fabsf(across - 0.5f) < 0.07f && random01(33, i, y) > 0.55f) {
+				if (fabsf(across - 0.5f) < 0.07f && (flat(im) || random01(33, i, y) > 0.55f)) {
 					r = 0.30f; g = 0.38f; b = 0.16f; /* grass between the ruts */
 				}
 			} else if (column == F3DS_ROAD_HIDDEN) {
 				const float stone = random01(34, i / 2, y / 2);
-				const float s = 0.50f + (stone - 0.5f) * 0.55f + patch * 0.20f;
+				const float s = 0.50f + (stone - 0.5f) * 0.55f * grain(im) + patch * 0.20f;
 				r = s * 1.06f; g = s * 0.98f; b = s * 0.86f;
 			} else if (column == F3DS_ROADTEX_STRIPES) {
 				const bool band = ((i + y / 2) / 12) & 1;
@@ -164,10 +191,11 @@ static void road_column(Image *im, int column)
 /* ----------------------------------------------------------- buildings -- */
 
 /* A column is 8 m wide and 12 m high (four floors of 32 texels). */
-static void wall_texel(int column, int x, int y, float *r, float *g, float *b, float *lit)
+static void wall_texel(const Image *im, int column, int x, int y, float *r, float *g, float *b,
+	float *lit)
 {
-	const float speck = random01(41, x + column * 64, y) - 0.5f;
-	const float patch = tile_fbm(42 + (uint32_t)column, x / 64.0f, y / 128.0f, 4, 3) - 0.5f;
+	const float speck = (random01(41, x + column * 64, y) - 0.5f) * grain(im);
+	const float patch = (tile_fbm(42 + (uint32_t)column, x / 64.0f, y / 128.0f, 4, 3) - 0.5f) * grain(im);
 	const int fy = y % 32, floorIndex = y / 32;
 	float s = 0.80f + speck * 0.08f + patch * 0.12f;
 	*r = *g = *b = s;
@@ -244,11 +272,15 @@ static void wall_texel(int column, int x, int y, float *r, float *g, float *b, f
 		*r = 0.14f + 0.20f * k + speck * 0.03f;
 		*g = 0.22f + 0.26f * k + speck * 0.03f;
 		*b = 0.32f + 0.34f * k;
+		if (flat(im)) {
+			*r = 0.20f; *g = 0.40f; *b = 0.62f;
+		}
 		if (((x + fy) % 23) < 3) { *r += 0.14f; *g += 0.14f; *b += 0.12f; }
 		/* Which rooms have their lights on after dusk. */
 		*lit = random01(43 + (uint32_t)column, cell, floorIndex) < 0.48f ? 1.0f : 0.0f;
 	} else if (frame && column != F3DS_WALL_SHOP) {
-		*r *= 0.62f; *g *= 0.62f; *b *= 0.64f;
+		const float k = (im->look & F3DS_LOOK_INK) ? 0.16f : 0.62f;
+		*r *= k; *g *= k; *b *= k * 1.03f;
 	}
 }
 
@@ -259,7 +291,7 @@ static void paint_building(Image *im)
 		for (int y = 0; y < im->height; ++y)
 			for (int x = 0; x < w; ++x) {
 				float r, g, b, lit;
-				wall_texel(column, x, y, &r, &g, &b, &lit);
+				wall_texel(im, column, x, y, &r, &g, &b, &lit);
 				put(im, column * w + x, y, r, g, b, lit);
 			}
 }
@@ -276,11 +308,13 @@ static void blob(Leaf *l, float cx, float cy, float rx, float ry, float r, float
 			if (x < 1 || x >= l->w - 1 || y < 0 || y >= l->h - 1)
 				continue;
 			const float dx = (x - cx) / rx, dy = (y - cy) / ry;
-			const float ragged = random01(51, x + l->x0, y + l->y0) * 0.55f;
-			if (dx * dx + dy * dy > 1.15f - ragged)
+			const float ragged = random01(51, x + l->x0, y + l->y0) * (flat(l->im) ? 0.14f : 0.55f);
+			if (dx * dx + dy * dy > (flat(l->im) ? 0.98f : 1.15f) - ragged)
 				continue;
 			/* Brighter towards the upper side of each clump. */
-			const float k = 0.86f + 0.28f * dy + (random01(52, x + l->x0, y + l->y0) - 0.5f) * 0.22f;
+			float k = 0.86f + 0.28f * dy + (random01(52, x + l->x0, y + l->y0) - 0.5f) * 0.22f;
+			if (flat(l->im))
+				k = dy > 0.25f ? 1.22f : dy > -0.55f ? 0.98f : 0.78f;
 			put(l->im, l->x0 + x, l->y0 + y, r * k, g * k, b * k, 1.0f);
 		}
 }
@@ -289,7 +323,7 @@ static void trunk(Leaf *l, float x, float from, float to, float half, float r, f
 {
 	for (int y = (int)from; y < (int)to; ++y)
 		for (int i = (int)(x - half); i <= (int)(x + half); ++i) {
-			const float k = 0.85f + 0.3f * random01(53, i + l->x0, (y + l->y0) / 3);
+			const float k = 1.0f + 0.3f * grain(l->im) * (random01(53, i + l->x0, (y + l->y0) / 3) - 0.5f);
 			if (i >= 0 && i < l->w && y >= 0 && y < l->h)
 				put(l->im, l->x0 + i, l->y0 + y, r * k, g * k, b * k, 1.0f);
 		}
@@ -456,7 +490,9 @@ static void paint_water(Image *im)
 			const float u = (float)x / im->width, v = (float)y / im->height;
 			const float a = tile_fbm(71, u, v, 6, 3), b = tile_fbm(72, v, u + 0.37f, 9, 2);
 			const float crest = 1.0f - fabsf(a + b - 1.0f) * 3.2f;
-			const float s = 0.47f + (a - 0.5f) * 0.12f + (crest > 0.35f ? (crest - 0.35f) * 0.22f : 0.0f);
+			float s = 0.47f + (a - 0.5f) * 0.12f + (crest > 0.35f ? (crest - 0.35f) * 0.22f : 0.0f);
+			if (flat(im)) /* two blues and thin white foam lines */
+				s = 0.480f + 0.030f * cut(a, 0.52f) + 0.10f * cut(crest, 0.90f);
 			grey(im, x, y, s);
 		}
 }
@@ -469,6 +505,16 @@ static void paint_env(Image *im)
 		for (int x = 0; x < im->width; ++x) {
 			const float u = (float)x / im->width, v = (y + 0.5f) / im->height;
 			float r, g, b;
+			if (flat(im)) {
+				/* Black but for a hard highlight and a band at the horizon:
+				 * added to the paint, they read as drawn gleams. */
+				const float dx = u - 0.66f, dy = v - 0.80f, ex = u - 0.34f, ey = v - 0.74f;
+				float s = 0.20f * cut(v, 0.50f) * (1.0f - cut(v, 0.56f));
+				s += 0.80f * (1.0f - cut(sqrtf(dx * dx + dy * dy), 0.085f));
+				s += 0.45f * (1.0f - cut(sqrtf(ex * ex + ey * ey), 0.040f));
+				put(im, x, y, s, s, s, 1.0f);
+				continue;
+			}
 			if (v < 0.47f) {
 				/* Ground: dark, with a few broken shapes. */
 				const float s = 0.10f + 0.28f * v + (tile_fbm(81, u, v, 5, 3) - 0.5f) * 0.16f;
@@ -516,24 +562,88 @@ static void paint_cloud(Image *im)
 	for (int y = 0; y < im->height; ++y)
 		for (int x = 0; x < im->width; ++x) {
 			const float u = (float)x / im->width, v = (float)y / im->height;
-			const float n = tile_fbm(91, u, v, 4, 5);
-			put(im, x, y, 1.0f, 1.0f, 1.0f, clampf((n - 0.50f) * 3.4f, 0.0f, 1.0f));
+			const float n = tile_fbm(91, u, v, 4, flat(im) ? 3 : 5);
+			const float a = flat(im) ? 0.55f * cut(n, 0.54f) + 0.40f * cut(n, 0.61f) :
+				clampf((n - 0.50f) * 3.4f, 0.0f, 1.0f);
+			put(im, x, y, 1.0f, 1.0f, 1.0f, a);
 		}
+}
+
+static float fog_curve(int x, int width)
+{
+	const float t = (float)x / (width - 1);
+	return t * t * (3.0f - 2.0f * t) * 0.35f + t * t * 0.65f;
 }
 
 static void paint_fog(Image *im)
 {
 	for (int y = 0; y < im->height; ++y)
-		for (int x = 0; x < im->width; ++x) {
-			const float t = (float)x / (im->width - 1);
-			put(im, x, y, 1.0f, 1.0f, 1.0f, t * t * (3.0f - 2.0f * t) * 0.35f + t * t * 0.65f);
-		}
+		for (int x = 0; x < im->width; ++x)
+			put(im, x, y, 0.5f, 0.5f, 0.5f, fog_curve(x, im->width));
 }
 
-void texture_paint(F3DSTextureId id, uint8_t *rgba)
+void texture_paint_light(const float sun[3], const float ambient[3], uint8_t *rgba)
+{
+	const F3DSTextureInfo *t = texture_info(F3DS_TEX_FOG);
+	Image im = { rgba, t->width, t->height, F3DS_LOOK_CEL };
+	for (int y = 0; y < im.height; ++y) {
+		/* Three bands: shade, half light and full light. */
+		const float v = (y + 0.5f) / im.height;
+		const float k = v < F3DS_BAND_MID ? 0.06f : v < F3DS_BAND_LIT ? 0.50f : 0.96f;
+		float c[3];
+		for (int i = 0; i < 3; ++i)
+			c[i] = (ambient[i] * 0.97f + sun[i] * k) * 0.5f;
+		for (int x = 0; x < im.width; ++x)
+			put(&im, x, y, c[0], c[1], c[2], fog_curve(x, im.width));
+	}
+}
+
+/* Stronger colours for the cel style. */
+static void saturate(Image *im, float amount)
+{
+	for (int i = 0; i < im->width * im->height; ++i) {
+		uint8_t *p = &im->px[4 * i];
+		const float lum = 0.30f * p[0] + 0.59f * p[1] + 0.11f * p[2];
+		for (int c = 0; c < 3; ++c)
+			p[c] = (uint8_t)(clampf(p[c] + (p[c] - lum) * amount, 0.0f, 255.0f) + 0.5f);
+	}
+}
+
+/* A black line around every drawn shape of the foliage atlas, inside its
+ * cell. New texels are marked first so that the line stays one texel wide
+ * (two across). */
+static void ink_outlines(Image *im, int cellWidth, int cellHeight)
+{
+	for (int y = 0; y < im->height; ++y)
+		for (int x = 0; x < im->width; ++x) {
+			uint8_t *p = &im->px[4 * (y * im->width + x)];
+			if (p[3])
+				continue;
+			bool edge = false;
+			for (int dy = -2; dy <= 2 && !edge; ++dy)
+				for (int dx = -2; dx <= 2 && !edge; ++dx) {
+					const int nx = x + dx, ny = y + dy;
+					if (dx * dx + dy * dy > 4 || nx < 0 || ny < 0 || nx >= im->width || ny >= im->height ||
+					    nx / cellWidth != x / cellWidth || ny / cellHeight != y / cellHeight)
+						continue;
+					edge = im->px[4 * (ny * im->width + nx) + 3] == 255;
+				}
+			if (edge && x % cellWidth > 0 && x % cellWidth < cellWidth - 1)
+				p[3] = 128;
+		}
+	for (int i = 0; i < im->width * im->height; ++i) {
+		uint8_t *p = &im->px[4 * i];
+		if (p[3] == 128) {
+			p[0] = p[1] = p[2] = 8;
+			p[3] = 255;
+		}
+	}
+}
+
+void texture_paint(F3DSTextureId id, unsigned look, uint8_t *rgba)
 {
 	const F3DSTextureInfo *t = texture_info(id);
-	Image im = { rgba, t->width, t->height };
+	Image im = { rgba, t->width, t->height, look };
 	memset(rgba, 255, (size_t)4 * t->width * t->height);
 	switch (id) {
 	case F3DS_TEX_GROUND: paint_ground(&im); break;
@@ -550,6 +660,15 @@ void texture_paint(F3DSTextureId id, uint8_t *rgba)
 	case F3DS_TEX_CLOUD: paint_cloud(&im); break;
 	case F3DS_TEX_FOG: paint_fog(&im); break;
 	default: break; /* white */
+	}
+	if (!flat(&im))
+		return;
+	if (id == F3DS_TEX_ROCK || id == F3DS_TEX_ROAD || id == F3DS_TEX_BUILDING)
+		saturate(&im, 0.25f);
+	if (id == F3DS_TEX_FOLIAGE) {
+		saturate(&im, 0.30f);
+		if (look & F3DS_LOOK_INK)
+			ink_outlines(&im, im.width / F3DS_LEAF_COLUMNS, im.height / F3DS_LEAF_ROWS);
 	}
 }
 
@@ -597,6 +716,13 @@ size_t texture_encode(const uint8_t *rgba, int width, int height, int format, vo
 			switch (format) {
 			case F3DS_FMT_A8:
 				o8[at] = p[3];
+				break;
+			case F3DS_FMT_RGBA8:
+				/* The PICA200 reads the bytes as alpha, blue, green, red. */
+				o8[4 * at] = p[3];
+				o8[4 * at + 1] = p[2];
+				o8[4 * at + 2] = p[1];
+				o8[4 * at + 3] = p[0];
 				break;
 			case F3DS_FMT_RGBA4:
 				o16[at] = (uint16_t)((p[0] >> 4) << 12 | (p[1] >> 4) << 8 | (p[2] >> 4) << 4 | p[3] >> 4);

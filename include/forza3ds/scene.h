@@ -18,6 +18,9 @@
 #define F3DS_SHADOW_RANGE 150.0f
 #define F3DS_PARKED_RANGE 90.0f
 #define F3DS_PARKED_DRAWN 10
+/* Black outlines: buildings up to this distance, parked cars closer. */
+#define F3DS_OUTLINE_RANGE 220.0f
+#define F3DS_PARKED_OUTLINE_RANGE 40.0f
 
 /* Everything the renderer must change between two kinds of surfaces. */
 typedef enum {
@@ -44,6 +47,7 @@ typedef enum {
 	F3DS_MAT_FLOOR,       /* polished workshop floor */
 	F3DS_MAT_MARK,        /* tire tracks laid on the ground */
 	F3DS_MAT_PARTICLE,    /* dust, smoke, stones and spray */
+	F3DS_MAT_OUTLINE,     /* black hulls, only their back faces */
 	F3DS_MAT_COUNT
 } F3DSMaterial;
 

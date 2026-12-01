@@ -106,6 +106,9 @@ typedef struct {
 	const F3DSWorld *world;    /* NULL until an island is loaded */
 	uint32_t worldRevision;
 	const F3DSEffects *effects;
+	/* Cel shading and its black outlines. */
+	bool cel, outlines;
+	uint8_t antiAlias; /* F3DS_AA_* */
 } F3DSView;
 
 /* dataDir is the folder holding settings.bin and saves/. The island is not

@@ -399,14 +399,47 @@ static void flow(const char *dir)
 	CHECK(a.rebindAction < 0 && a.settings.input.keys[F3DS_ACT_THROTTLE] == KEY_ZR);
 
 	/* Free distances apply at once; the plants grow again on leaving. */
-	int veg = -1, near = -1;
+	int veg = -1, near = -1, style = -1, ink = -1, smooth = -1;
 	for (int r = 0; r < settings_item_count(); ++r) {
 		char text[64];
 		settings_item_text(&a.settings, r, text, sizeof(text));
+		if (!strncmp(text, "Style", strlen("Style"))) style = r;
+		if (!strncmp(text, "Contours", strlen("Contours"))) ink = r;
+		if (!strncmp(text, "Anticrénelage", strlen("Anticrénelage"))) smooth = r;
 		if (!strncmp(text, "Végétation", strlen("Végétation"))) veg = r;
 		if (!strncmp(text, "Détail proche", strlen("Détail proche"))) near = r;
 	}
-	CHECK(veg >= 0 && near >= 0);
+	CHECK(veg >= 0 && near >= 0 && style >= 0 && ink >= 0 && smooth >= 0);
+	/* Cel shading with outlines by default; both can go. */
+	app_view(&a, &view);
+	CHECK(view.cel && view.outlines && view.antiAlias == F3DS_AA_OFF);
+	select_row(&a, ink);
+	press(&a, KEY_DRIGHT);
+	app_view(&a, &view);
+	CHECK(view.cel && !view.outlines);
+	press(&a, KEY_DRIGHT);
+	select_row(&a, style);
+	press(&a, KEY_DRIGHT);
+	app_view(&a, &view);
+	CHECK(a.settings.style == F3DS_STYLE_REAL && !view.cel && !view.outlines);
+	/* Outlines belong to the cel style: nothing changes in the other. */
+	select_row(&a, ink);
+	press(&a, KEY_DRIGHT);
+	CHECK(a.settings.outlines);
+	select_row(&a, style);
+	press(&a, KEY_DLEFT);
+	app_view(&a, &view);
+	CHECK(view.cel && view.outlines);
+	/* Anti-aliasing: off, x2, x4 and off again. */
+	select_row(&a, smooth);
+	for (int level = 1; level <= F3DS_AA_COUNT; ++level) {
+		press(&a, KEY_DRIGHT);
+		app_view(&a, &view);
+		CHECK(view.antiAlias == level % F3DS_AA_COUNT);
+	}
+	press(&a, KEY_DLEFT);
+	CHECK(a.settings.antiAlias == F3DS_AA_X4);
+	press(&a, KEY_DRIGHT);
 	const uint32_t revision = a.worldRevision;
 	select_row(&a, near);
 	press(&a, KEY_DRIGHT);

@@ -205,7 +205,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_TIME, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_TIME, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -231,6 +231,18 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_FPSLIMIT: snprintf(out, size, "Limiteur : %d FPS", (int)s->fpsLimit); break;
 	case ITEM_FPS: snprintf(out, size, "Compteur FPS : %s", yes_no(s->showFps)); break;
 	case ITEM_HUD: snprintf(out, size, "HUD : %s", s->showHud ? "visible" : "masqué"); break;
+	case ITEM_STYLE: snprintf(out, size, "Style : %s", s->style == F3DS_STYLE_CEL ? "cel shading (BD)" : "réaliste"); break;
+	case ITEM_OUTLINES:
+		if (s->style == F3DS_STYLE_CEL)
+			snprintf(out, size, "Contours noirs : %s", yes_no(s->outlines));
+		else
+			snprintf(out, size, "Contours noirs : cel shading seul");
+		break;
+	case ITEM_ANTIALIAS: {
+		static const char *const aa[F3DS_AA_COUNT] = { "non", "x2", "x4" };
+		snprintf(out, size, "Anticrénelage : %s", aa[(unsigned)s->antiAlias < F3DS_AA_COUNT ? s->antiAlias : 0]);
+		break;
+	}
 	case ITEM_LOD_NEAR: snprintf(out, size, "Détail proche : %d m", (int)s->lodNear); break;
 	case ITEM_LOD_MID: snprintf(out, size, "Détail moyen : %d m", (int)s->lodMid); break;
 	case ITEM_VIEW_DISTANCE: snprintf(out, size, "Distance de vue : %d m", (int)s->viewDistance); break;
@@ -283,6 +295,13 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_FPSLIMIT: s->fpsLimit = s->fpsLimit == 30 ? 60 : 30; break;
 	case ITEM_FPS: s->showFps = !s->showFps; break;
 	case ITEM_HUD: s->showHud = !s->showHud; break;
+	case ITEM_STYLE: s->style = (s->style + dir + F3DS_STYLE_COUNT) % F3DS_STYLE_COUNT; break;
+	case ITEM_OUTLINES:
+		if (s->style != F3DS_STYLE_CEL)
+			return false;
+		s->outlines = !s->outlines;
+		break;
+	case ITEM_ANTIALIAS: s->antiAlias = (s->antiAlias + dir + F3DS_AA_COUNT) % F3DS_AA_COUNT; break;
 	/* The detailed distance never passes the simple one: each pushes the
 	 * other along. */
 	case ITEM_LOD_NEAR:

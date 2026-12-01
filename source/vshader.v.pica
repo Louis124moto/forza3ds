@@ -9,6 +9,10 @@
 ; that depends on how much a surface faces up. Reflective surfaces also output
 ; sphere map coordinates, a Fresnel factor and a sun highlight. The third
 ; texture coordinate looks up the fog curve with the view distance.
+;
+; Cel shading: the colour comes out unlit and more saturated, and the second
+; fog coordinate carries the direct light, which the fragment stages turn into
+; flat bands.
 
 .fvec mvp[4]
 .fvec tint
@@ -26,9 +30,12 @@
 
 .bool reflective
 .bool shadowPass
+.bool cel
 
 .constf unit(1.0, 0.00392156862, 0.00787401575, 0.5)
 .constf misc(0.0, 0.73, 0.15, 0.0)
+.constf lumw(0.30, 0.59, 0.11, 0.0)
+.constf vivid(0.30, 0.30, 0.30, 0.0)
 .alias  ones    unit.xxxx
 .alias  inv255  unit.yyyy
 .alias  inv127  unit.zzzz
@@ -72,12 +79,11 @@
 	dp4 r1.w, mvp[3], r0
 	mov outpos, r1
 
-	; Fog curve lookup.
-	mov r2, zeros
-	mul r2.x, fog.x, r1.wwww
-	add r2.x, fog.y, r2.x
-	mov r2.y, half
-	mov outtc2, r2
+	; Fog curve lookup, in r15 until the end.
+	mov r15, zeros
+	mul r15.x, fog.x, r1.wwww
+	add r15.x, fog.y, r15.x
+	mov r15.y, half
 
 	; Texture coordinates.
 	mov r3, zeros
@@ -96,13 +102,22 @@
 		dp3 r6.x, sunDir, r4
 		max r6.x, zeros, r6.x
 		mul r6.x, r6.x, r5.wwww
-		dp3 r6.y, upDir, r4
-		mul r6.y, hemi.x, r6.y
-		add r6.y, hemi.y, r6.y
-		mul r7, ambCol, r6.yyyy
-		mad r7, r6.xxxx, sunCol, r7
-		mul r8, r5, r7
-		mul r8, tint, r8
+		ifu cel
+			dp3 r7.x, lumw, r5
+			add r7.xyz, r5.xyz, -r7.xxx
+			mad r5.xyz, r7.xyz, vivid.xyz, r5.xyz
+			max r5.xyz, zeros, r5.xyz
+			mul r8, tint, r5
+			mov r15.y, r6.x
+		.else
+			dp3 r6.y, upDir, r4
+			mul r6.y, hemi.x, r6.y
+			add r6.y, hemi.y, r6.y
+			mul r7, ambCol, r6.yyyy
+			mad r7, r6.xxxx, sunCol, r7
+			mul r8, r5, r7
+			mul r8, tint, r8
+		.end
 		mul r8.w, tint.wwww, r4.wwww
 
 		ifu reflective
@@ -125,16 +140,20 @@
 			mul r13.x, refl.y, r13.x
 			add r13.x, refl.x, r13.x
 			mov r8.w, r13.xxxx
-			; Sun highlight.
-			dp3 r14.x, sunDir, r11
-			max r14.x, zeros, r14.x
-			mul r14.x, r14.x, r14.x
-			mul r14.x, r14.x, r14.x
-			mul r14.x, r14.x, r14.x
-			mul r14.x, r14.x, r14.x
-			mul r14.x, r14.x, r5.wwww
-			mul r14.x, refl.z, r14.x
-			mad r8.xyz, r14.xxx, sunCol, r8.xyz
+			; Sun highlight; the environment map draws it in cel shading.
+			ifu cel
+			.else
+				dp3 r14.x, sunDir, r11
+				max r14.x, zeros, r14.x
+				mul r14.x, r14.x, r14.x
+				mul r14.x, r14.x, r14.x
+				mul r14.x, r14.x, r14.x
+				mul r14.x, r14.x, r14.x
+				mul r14.x, r14.x, r5.wwww
+				mul r14.x, refl.z, r14.x
+				mad r8.xyz, r14.xxx, sunCol, r8.xyz
+			.end
+			nop                     ; two blocks may not end together
 		.else
 			; A second scale of the same coordinates, for rock detail.
 			mul r12.xy, rockUv, r3.xy
@@ -142,5 +161,6 @@
 		.end
 		mov outclr, r8
 	.end
+	mov outtc2, r15
 	end
 .end

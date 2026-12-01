@@ -75,6 +75,22 @@ Roads are drawn 9 to 15 cm above the ground the wheels roll on (`road_deck_lift`
 they do not flicker against the terrain; the car, its shadow, the camera and the tire
 tracks are shown on the drawn surface (`world_deck_lift`, `world_visual_height`).
 
+## Looks and anti-aliasing
+
+Cel shading is the default. In it the vertex shader outputs lit materials unlit and more
+saturated, with the direct light in the second fog coordinate; texture unit 2 holds a
+128 x 32 RGBA8 table whose alpha is the fog curve by distance and whose colour is one of
+three bands of light by that value (`texture_paint_light`, rewritten when the daylight
+changes), and one combiner stage multiplies the colour by it. Textures are repainted flat
+and smooth (`texture_paint` with `F3DS_LOOK_CEL`). Outlines (`F3DS_LOOK_INK`) are black:
+hulls around the buildings built with the sector meshes (`SPART_OUTLINE`) and the car
+bodies and tyres grown about their centre, all drawn with front faces culled, and a line
+painted around the leaves in the foliage atlas. Switching the look repaints the textures
+between two frames; meshes are shared by both styles.
+
+Anti-aliasing replaces the top screen target by one twice as wide (x2) or twice as wide
+and long (x4), averaged by the display transfer.
+
 ## Effects
 
 `effects.c` holds a fixed pool of particles (dust, smoke, stones, spray) and a ring of

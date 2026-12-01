@@ -135,7 +135,7 @@ static void textures(void)
 		CHECKF(w >= 8 && h >= 8 && w * h <= F3DS_TEX_MAX_PIXELS && !(w & (w - 1)) && !(h & (h - 1)) &&
 			t->levels >= 1 && (w >> (t->levels - 1)) >= 8 && (h >> (t->levels - 1)) >= 8,
 			"texture %d", id);
-		texture_paint((F3DSTextureId)id, painted);
+		texture_paint((F3DSTextureId)id, F3DS_LOOK_CEL | F3DS_LOOK_INK, painted);
 		int lw = w, lh = h;
 		for (int level = 0; level < t->levels; ++level) {
 			memset(encoded, 0xA5, sizeof(encoded));
@@ -153,6 +153,73 @@ static void textures(void)
 	}
 	printf("  textures: %u KiB\n", (unsigned)(total / 1024));
 	CHECK(total < 1024u * 1024u);
+}
+
+/* Pure black opaque texels of the foliage atlas, and those on a cell side. */
+static void inked(const uint8_t *px, int *lines, int *sides)
+{
+	const F3DSTextureInfo *t = texture_info(F3DS_TEX_FOLIAGE);
+	const int cell = t->width / F3DS_LEAF_COLUMNS;
+	*lines = *sides = 0;
+	for (int i = 0; i < t->width * t->height; ++i) {
+		const uint8_t *p = &px[4 * i];
+		if (p[0] != 8 || p[1] != 8 || p[2] != 8 || p[3] != 255)
+			continue;
+		++*lines;
+		*sides += i % t->width % cell == 0 || i % t->width % cell == cell - 1;
+	}
+}
+
+static void cel_look(void)
+{
+	static uint8_t a[F3DS_TEX_MAX_PIXELS * 4], b[F3DS_TEX_MAX_PIXELS * 4];
+	/* Every texture paints in every look; the ground gets calmer. */
+	const F3DSTextureInfo *g = texture_info(F3DS_TEX_GROUND);
+	double grain[2] = { 0.0, 0.0 };
+	for (int pass = 0; pass < 2; ++pass) {
+		texture_paint(F3DS_TEX_GROUND, pass ? F3DS_LOOK_CEL : 0u, a);
+		for (int y = 0; y < g->height; ++y)
+			for (int x = 1; x < g->width; ++x)
+				grain[pass] += abs(a[4 * (y * g->width + x) + 1] - a[4 * (y * g->width + x - 1) + 1]);
+	}
+	CHECKF(grain[1] < 0.35 * grain[0], "grain %.0f against %.0f", grain[1], grain[0]);
+
+	int lines, sides;
+	texture_paint(F3DS_TEX_FOLIAGE, F3DS_LOOK_CEL | F3DS_LOOK_INK, a);
+	inked(a, &lines, &sides);
+	CHECKF(lines > 2000 && sides == 0, "%d inked, %d on cell sides", lines, sides);
+	texture_paint(F3DS_TEX_FOLIAGE, F3DS_LOOK_CEL, b);
+	inked(b, &lines, &sides);
+	CHECKF(lines == 0, "%d inked without outlines", lines);
+
+	/* Three flat bands of light, brighter towards the sun, and the same fog. */
+	const F3DSTextureInfo *f = texture_info(F3DS_TEX_FOG);
+	CHECK(f->format == F3DS_FMT_RGBA8);
+	const float sun[3] = { 0.8f, 0.75f, 0.65f }, ambient[3] = { 0.45f, 0.5f, 0.6f };
+	texture_paint_light(sun, ambient, a);
+	texture_paint(F3DS_TEX_FOG, 0u, b);
+	int steps = 0, wrong = 0;
+	for (int y = 0; y < f->height; ++y)
+		for (int x = 0; x < f->width; ++x) {
+			const int at = 4 * (y * f->width + x);
+			wrong += a[at + 3] != b[at + 3] || a[at] != a[4 * y * f->width];
+			if (x == 0 && y > 0) {
+				wrong += a[at] < a[at - 4 * f->width];
+				steps += a[at] != a[at - 4 * f->width];
+			}
+		}
+	CHECKF(wrong == 0 && steps == 2, "%d wrong, %d steps", wrong, steps);
+	const int top = 4 * (f->height - 1) * f->width;
+	CHECK(abs(a[top] - (int)((0.45f * 0.97f + 0.8f * 0.96f) * 127.5f)) <= 2);
+
+	/* RGBA8 as the PICA200 reads it. */
+	uint8_t one[64 * 4] = { 0 }, out[64 * 4];
+	one[0] = 1; one[1] = 2; one[2] = 3; one[3] = 4;
+	CHECK(texture_encode(one, 8, 8, F3DS_FMT_RGBA8, out) == 256);
+	int found = 0;
+	for (int i = 0; i < 64; ++i)
+		found += out[4 * i] == 4 && out[4 * i + 1] == 3 && out[4 * i + 2] == 2 && out[4 * i + 3] == 1;
+	CHECK(found == 1);
 }
 
 /* Ground detail around the car: every sector, both levels, several islands. */
@@ -179,6 +246,7 @@ static void sectors(const F3DSWorld *w)
 	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
 	uint32_t most[SECTOR_LODS] = { 0 };
 	int failed = 0, invalid = 0;
+	int outlined = 0, unwanted = 0;
 	for (int sz = 0; sz < w->sectors; ++sz)
 		for (int sx = 0; sx < w->sectors; ++sx) {
 			props_build(w, sx, sz, &props);
@@ -192,6 +260,11 @@ static void sectors(const F3DSWorld *w)
 					for (int p = 0; p < SPART_COUNT; ++p) {
 						const F3DSRange r = m.quad[q].part[p];
 						invalid += r.count % 3 || r.start + r.count > m.vertices;
+						/* Hulls only around the buildings of the detailed level. */
+						if (p == SPART_OUTLINE && r.count) {
+							outlined++;
+							unwanted += lod != SECTOR_LOD0 || !m.quad[q].part[SPART_BUILDING].count;
+						}
 					}
 				for (uint32_t i = 0; i < m.vertices; ++i)
 					invalid += !isfinite(out[i].x) || !isfinite(out[i].y) || !isfinite(out[i].z) ||
@@ -202,6 +275,7 @@ static void sectors(const F3DSWorld *w)
 	printf("  seed %u sectors: at most %u / %u vertices\n", w->seed, most[0], most[1]);
 	CHECKF(failed == 0, "%d sectors do not fit", failed);
 	CHECKF(invalid == 0, "%d invalid values", invalid);
+	CHECKF(outlined > 20 && unwanted == 0, "%d outlined, %d unwanted", outlined, unwanted);
 	/* A buffer too small is reported, never overrun. */
 	F3DSSectorMesh m;
 	static F3DSVertex tiny[TERRAIN_VERTICES(TERRAIN0_CELLS) + 30];
@@ -365,6 +439,11 @@ static void scenes(void)
 	for (int i = 0; i < s_scene.count; ++i)
 		mirrored += (s_scene.draws[i].flags & F3DS_DRAW_MIRRORED) != 0;
 	CHECK(mirrored >= 8);
+	/* Cel shading is the default: the car and its reflection are outlined. */
+	CHECK(v.cel && v.outlines && find(F3DS_MAT_OUTLINE));
+	v.outlines = false;
+	scene_build(&s_scene, &s_meshes, NULL, &v);
+	CHECK(!find(F3DS_MAT_OUTLINE));
 
 	s_app.screen = F3DS_SCREEN_DRIVE;
 	uint32_t worst[4] = { 0 };
@@ -437,6 +516,17 @@ static void scenes(void)
 	scene_build(&s_scene, &s_meshes, &s_stream, &v);
 	CHECK(find(F3DS_MAT_SHADOW) && find(F3DS_MAT_CAR_SHADOW) && find(F3DS_MAT_BUILDING));
 	CHECK(!find(F3DS_MAT_GLOW) && !find(F3DS_MAT_STARS) && s_scene.windowGlow[0] == 0.0f);
+	/* Buildings and cars are outlined, or nothing is. */
+	CHECK(find(F3DS_MAT_OUTLINE));
+	int hulls = 0;
+	for (int i = 0; i < s_scene.count; ++i)
+		hulls += s_scene.draws[i].material == F3DS_MAT_OUTLINE && s_scene.draws[i].buffer >= F3DS_BUF_SLOT;
+	CHECK(hulls > 0);
+	v.outlines = false;
+	scene_build(&s_scene, &s_meshes, &s_stream, &v);
+	check_scene();
+	CHECK(!find(F3DS_MAT_OUTLINE) && find(F3DS_MAT_BUILDING));
+	v.outlines = true;
 	const F3DSCarMesh *car = &s_meshes.cars[s_app.garage.selected];
 	float dim = 0.0f, lit = 0.0f;
 	for (int pass = 0; pass < 2; ++pass) {
@@ -572,6 +662,7 @@ void test_render(void)
 			(unsigned)(sizeof(F3DSVertex) * FAR_VERTICES_MAX * 2 / 1024));
 		geometry();
 		textures();
+		cel_look();
 		sectors(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,
 			s_farScratch);

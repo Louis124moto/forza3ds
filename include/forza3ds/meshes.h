@@ -21,6 +21,8 @@ typedef struct {
 	F3DSRange cockpitGlow; /* instruments */
 	F3DSRange steering;    /* wheel centred on the origin, facing -Z */
 	F3DSRange parkedWheels;/* the four wheels at rest, for parked cars */
+	/* Box around the body, used to grow its black outline evenly. */
+	float centre[3], half[3];
 } F3DSCarMesh;
 
 typedef struct {

@@ -135,7 +135,7 @@ static void lighting(Ctx *c)
 	}
 	static const F3DSMaterial own[] = { F3DS_MAT_EMISSIVE, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS,
 		F3DS_MAT_SHADOW, F3DS_MAT_CAR_SHADOW, F3DS_MAT_BLOB, F3DS_MAT_GLOW, F3DS_MAT_MARK,
-		F3DS_MAT_PARTICLE };
+		F3DS_MAT_PARTICLE, F3DS_MAT_OUTLINE };
 	for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); ++i)
 		set_light(&s->light[own[i]], black, white, 0.0f, 1.0f);
 	set_light(&s->light[F3DS_MAT_SKY], sky, d->horizon, 0.0f, 1.0f);
@@ -213,6 +213,27 @@ static const F3DSCarMesh *car_mesh(const Ctx *c, int id)
 	return &c->m->cars[(unsigned)id < F3DS_CAR_COUNT ? id : 0];
 }
 
+static const float INK_BLACK[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+/* Thickness of a car's outline: about a pixel and a half at any distance. */
+static float ink_width(const Ctx *c, FVec3 at)
+{
+	return clampf(fvec3_len(fvec3_sub(at, c->v->eye)) * 0.0055f, 0.018f, 0.12f);
+}
+
+/* The body again, grown about its centre and seen from inside. */
+static void add_body_outline(Ctx *c, const F3DSCarMesh *cm, const C3D_Mtx *body, float width, int flags)
+{
+	C3D_Mtx model;
+	Mtx_Copy(&model, body);
+	Mtx_Translate(&model, cm->centre[0], cm->centre[1], cm->centre[2], true);
+	Mtx_Scale(&model, 1.0f + width / cm->half[0], 1.0f + width / cm->half[1], 1.0f + width / cm->half[2]);
+	Mtx_Translate(&model, -cm->centre[0], -cm->centre[1], -cm->centre[2], true);
+	add_static(c, F3DS_MAT_OUTLINE, cm->paint, &model, INK_BLACK, flags);
+	add_static(c, F3DS_MAT_OUTLINE, cm->trim, &model, INK_BLACK, flags);
+	add_static(c, F3DS_MAT_OUTLINE, cm->glass, &model, INK_BLACK, flags);
+}
+
 /* "flags" mirrors the whole car for the workshop floor. */
 static void add_car(Ctx *c, int flags)
 {
@@ -281,13 +302,23 @@ static void add_car(Ctx *c, int flags)
 	add_static(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags);
 	add_static(c, F3DS_MAT_EMISSIVE, cm->tails, &body, tails, flags);
 
+	const float width = v->outlines ? ink_width(c, v->pos) : 0.0f;
 	for (int axle = 0; axle < 2; ++axle)
 		for (int side = -1; side <= 1; side += 2) {
 			C3D_Mtx model;
 			wheel_matrix(c, &base, axle, side, &model);
 			add_static(c, F3DS_MAT_TRIM, c->m->tyre, &model, WHITE, flags);
 			add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, flags);
+			if (v->outlines) {
+				/* The tyre's unit axes are scaled to its size. */
+				Mtx_Scale(&model, 1.0f + width / fmaxf(vis->wheelHalfWidth, 0.05f),
+					1.0f + width / fmaxf(v->def->wheelRadius, 0.1f),
+					1.0f + width / fmaxf(v->def->wheelRadius, 0.1f));
+				add_static(c, F3DS_MAT_OUTLINE, c->m->tyre, &model, INK_BLACK, flags);
+			}
 		}
+	if (v->outlines)
+		add_body_outline(c, cm, &body, width, flags);
 }
 
 static void add_car_shadows(Ctx *c)
@@ -408,6 +439,7 @@ typedef struct {
 	float distance;
 	uint8_t quads;      /* visible quadrants */
 	uint8_t shadows;    /* quadrants close enough for shadows */
+	uint8_t outlines;   /* quadrants close enough for outlines */
 } Shown;
 
 #define SHOWN_MAX STREAM_SLOTS_MAX
@@ -423,7 +455,8 @@ static void add_part(Ctx *c, const Shown *shown, int count, int part, F3DSMateri
 {
 	for (int i = 0; i < count; ++i) {
 		const F3DSSectorMesh *m = &shown[i].slot->mesh;
-		const uint8_t mask = part == SPART_SHADOW ? shown[i].shadows : shown[i].quads;
+		const uint8_t mask = part == SPART_SHADOW ? shown[i].shadows :
+			part == SPART_OUTLINE ? shown[i].outlines : shown[i].quads;
 		if (!mask)
 			continue;
 		C3D_Mtx model;
@@ -477,12 +510,15 @@ static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS_MA
 				continue;
 		}
 		covered[m->sz * stream->world->sectors + m->sx] = 1;
-		Shown s = { slot, i, distance, 0, 0 };
+		Shown s = { slot, i, distance, 0, 0, 0 };
 		for (int q = 0; q < SECTOR_QUADS; ++q) {
 			const F3DSQuad *quad = &m->quad[q];
 			const FVec3 p = fvec3_sub(fvec3(m->ox + quad->cx, quad->cy, m->oz + quad->cz), v->eye);
-			if (visible(c, p, quad->radius))
+			if (visible(c, p, quad->radius)) {
 				s.quads |= (uint8_t)(1u << q);
+				if (m->lod == SECTOR_LOD0 && fvec3_len(p) - quad->radius < F3DS_OUTLINE_RANGE)
+					s.outlines |= (uint8_t)(1u << q);
+			}
 			/* Shadows may reach into view from just outside it. */
 			if (m->lod == SECTOR_LOD0 && fvec3_len(p) - quad->radius < F3DS_SHADOW_RANGE &&
 			    visible(c, p, quad->radius + 25.0f))
@@ -553,6 +589,8 @@ static void add_parked(Ctx *c, const Shown *shown, int count)
 			add_static(c, F3DS_MAT_TRIM, cm->trim, &model, WHITE, 0);
 			add_static(c, F3DS_MAT_GLASS, cm->glass, &model, WHITE, 0);
 			add_static(c, F3DS_MAT_TRIM, cm->parkedWheels, &model, WHITE, 0);
+			if (c->v->outlines && fvec3_len(rel) < F3DS_PARKED_OUTLINE_RANGE)
+				add_body_outline(c, cm, &model, ink_width(c, fvec3(p->x, p->y, p->z)), 0);
 			++drawn;
 		}
 	}
@@ -592,6 +630,8 @@ static void add_island(Ctx *c)
 		add_part(c, shown, count, -1, F3DS_MAT_TERRAIN, WHITE);
 		add_part(c, shown, count, SPART_ROAD, F3DS_MAT_ROAD, WHITE);
 		add_part(c, shown, count, SPART_BUILDING, F3DS_MAT_BUILDING, WHITE);
+		if (c->v->outlines)
+			add_part(c, shown, count, SPART_OUTLINE, F3DS_MAT_OUTLINE, INK_BLACK);
 		add_part(c, shown, count, SPART_SOLID, F3DS_MAT_SOLID, WHITE);
 		add_part(c, shown, count, SPART_FOLIAGE, F3DS_MAT_FOLIAGE, WHITE);
 		add_far(c, covered);
