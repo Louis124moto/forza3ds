@@ -1,0 +1,28 @@
+# Sound sources
+
+The engine, tyre, rolling, wind, rain and city sounds are made by the code. The nature
+ambiences are field recordings from [Freesound](https://freesound.org) published under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). No
+attribution is required; the recordists are thanked here.
+
+| File | Recording | Recordist | Used part |
+|---|---|---|---|
+| `data/amb_birds.bin` | [Forest quiet atmosphere with some birds](https://freesound.org/s/414098/) | felix.blume | 20 s from 0:03 |
+| `data/amb_crickets.bin` | [Crickets (close recording)](https://freesound.org/s/476672/) | felix.blume | 8 s from 3:10 |
+| `data/amb_waves.bin` | [Crashing Waves - Pacific Ocean](https://freesound.org/s/817075/) | SecureSubset | 20 s from 2:43 |
+| `data/amb_stream.bin` | [Relaxing River Sound](https://freesound.org/s/722875/) | IceVFX | 8 s from 1:05 |
+
+Obtained from the edited copies in
+[funcoder/omarchy-ambient](https://github.com/funcoder/omarchy-ambient) (commit
+`2686c861`), whose `CREDITS.md` lists these titles, authors and the CC0 licence.
+
+How far the licence was checked (1 December 2026):
+
+- felix.blume states that he publishes all his sounds under CC0
+  ([Freesound blog interview](https://blog.freesound.org/Freesound%20-%20be-steele/?paged=15)).
+- For the waves and the river recordings, only the statement of the repository above
+  could be read: their Freesound pages were not opened. Check them before any
+  redistribution that depends on it.
+
+`tools/make_sounds.py` turns the copies into the loops of `data/` (mono, 22050 Hz,
+G.711 mu-law, end crossfaded into the start).
