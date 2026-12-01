@@ -156,6 +156,42 @@ static void textures(void)
 }
 
 /* Pure black opaque texels of the foliage atlas, and those on a cell side. */
+/* The markings must survive the smallest copy of the road texture, which is
+ * the one on screen far ahead. */
+static void road_far(void)
+{
+	static uint8_t px[F3DS_TEX_MAX_PIXELS * 4], smaller[F3DS_TEX_MAX_PIXELS];
+	const F3DSTextureInfo *t = texture_info(F3DS_TEX_ROAD);
+	/* Few texels along the road (8 m a repeat), many across a column. */
+	CHECK(t->width / 8 >= 128 && t->height <= 32);
+	for (int look = 0; look < 2; ++look) {
+		texture_paint(F3DS_TEX_ROAD, look ? F3DS_LOOK_CEL : 0u, px);
+		int w = t->width, h = t->height;
+		for (int level = 1; level < t->levels; ++level) {
+			texture_downsample(px, w, h, smaller, false);
+			w /= 2;
+			h /= 2;
+			memcpy(px, smaller, (size_t)(w * h * 4));
+		}
+		const int column = w / 8;
+		for (int type = F3DS_ROAD_MAIN; type < F3DS_ROAD_STREET; ++type)
+			for (int y = 0; y < h / 2; ++y) { /* where the dashes are painted */
+				const uint8_t *row = &px[4 * (y * w + type * column)];
+				const int asphalt = row[4 * (column / 3) + 2];
+				int edge = 0, centre = 0;
+				for (int i = 0; i < column; ++i) {
+					const int red = row[4 * i];
+					if (i < column / 6 && red > edge)
+						edge = red;
+					if (i >= column * 2 / 5 && i < column * 3 / 5 && red > centre)
+						centre = red;
+				}
+				CHECKF(edge - asphalt > 70 && centre - asphalt > 70,
+					"road %d row %d: asphalt %d edge %d centre %d", type, y, asphalt, edge, centre);
+			}
+	}
+}
+
 static void inked(const uint8_t *px, int *lines, int *sides)
 {
 	const F3DSTextureInfo *t = texture_info(F3DS_TEX_FOLIAGE);
@@ -662,6 +698,7 @@ void test_render(void)
 			(unsigned)(sizeof(F3DSVertex) * FAR_VERTICES_MAX * 2 / 1024));
 		geometry();
 		textures();
+		road_far();
 		cel_look();
 		sectors(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,

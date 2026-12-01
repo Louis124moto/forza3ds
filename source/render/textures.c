@@ -8,7 +8,8 @@ static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_WHITE]    = { 8, 8, F3DS_FMT_RGB565, 1, 1, 1 },
 	[F3DS_TEX_GROUND]   = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
 	[F3DS_TEX_ROCK]     = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
-	[F3DS_TEX_ROAD]     = { 512, 128, F3DS_FMT_RGB565, 4, 0, 1 },
+	/* Wide and short on purpose: see road_column(). */
+	[F3DS_TEX_ROAD]     = { 1024, 32, F3DS_FMT_RGB565, 3, 0, 1 },
 	[F3DS_TEX_BUILDING] = { 512, 128, F3DS_FMT_RGB5A1, 4, 0, 1 },
 	[F3DS_TEX_FOLIAGE]  = { 512, 256, F3DS_FMT_RGBA4, 4, 0, 0 },
 	[F3DS_TEX_WATER]    = { 64, 64, F3DS_FMT_RGB565, 4, 1, 1 },
@@ -136,6 +137,11 @@ static void paint_rock(Image *im)
 
 /* ---------------------------------------------------------------- road -- */
 
+/* A road is seen at a grazing angle: far away, one pixel of the screen covers
+ * metres of road along the way but only centimetres across it. The GPU picks
+ * the reduced copy of a texture from the worse of the two and has no
+ * anisotropic filtering, so the texels have to be few along the road (4 a
+ * metre) and many across it (128), or the markings melt a few metres ahead. */
 static void road_column(Image *im, int column)
 {
 	const int w = im->width / 8, x0 = column * w;
@@ -143,11 +149,15 @@ static void road_column(Image *im, int column)
 		for (int i = 0; i < w; ++i) {
 			const float across = (i + 0.5f) / w;      /* 0 right edge .. 1 left edge */
 			const float along = (float)y / im->height; /* one repeat is 8 m */
-			const float speck = (random01(31, i + column * 64, y) - 0.5f) * grain(im);
+			/* Grains of about 13 x 25 cm on asphalt, square ones on tracks. */
+			const int grit = column >= F3DS_ROAD_DIRT ? 4 : 2;
+			const float speck = (random01(31, i / grit + column * 64, y) - 0.5f) * grain(im);
 			const float patch = (tile_fbm(32 + (uint32_t)column, across, along, 4, 3) - 0.5f) * grain(im);
+			/* Drawn asphalt is one flat tone: faint noise would only show as blocks. */
+			const float wear = flat(im) && column <= F3DS_ROAD_STREET ? 0.0f : 1.0f;
 			float r, g, b;
 			if (column <= F3DS_ROAD_STREET) {
-				float s = 0.27f + speck * 0.09f + patch * 0.08f;
+				float s = 0.27f + wear * (speck * 0.09f + patch * 0.08f);
 				/* Darker wheel tracks. */
 				if (fabsf(across - 0.29f) < 0.07f || fabsf(across - 0.71f) < 0.07f)
 					s -= 0.025f;
@@ -169,15 +179,15 @@ static void road_column(Image *im, int column)
 				const bool rut = fabsf(across - 0.27f) < 0.11f || fabsf(across - 0.73f) < 0.11f;
 				const float s = 1.0f + speck * 0.30f + patch * 0.35f - (rut ? 0.16f : 0.0f);
 				r = 0.50f * s; g = 0.37f * s; b = 0.23f * s;
-				if (fabsf(across - 0.5f) < 0.07f && (flat(im) || random01(33, i, y) > 0.55f)) {
+				if (fabsf(across - 0.5f) < 0.07f && (flat(im) || random01(33, i / 4, y) > 0.55f)) {
 					r = 0.30f; g = 0.38f; b = 0.16f; /* grass between the ruts */
 				}
 			} else if (column == F3DS_ROAD_HIDDEN) {
-				const float stone = random01(34, i / 2, y / 2);
-				const float s = 0.50f + (stone - 0.5f) * 0.55f * grain(im) + patch * 0.20f;
+				const float stone = random01(34, i / 4, y);
+				const float s = 0.50f + (stone - 0.5f) * 0.42f * grain(im) + patch * 0.20f;
 				r = s * 1.06f; g = s * 0.98f; b = s * 0.86f;
 			} else if (column == F3DS_ROADTEX_STRIPES) {
-				const bool band = ((i + y / 2) / 12) & 1;
+				const bool band = ((i / 2 + y * 2) / 12) & 1;
 				r = 0.95f; g = band ? 0.93f : 0.46f; b = band ? 0.88f : 0.05f;
 				r += speck * 0.08f; g += speck * 0.08f;
 			} else {

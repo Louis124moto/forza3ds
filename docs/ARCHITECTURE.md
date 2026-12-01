@@ -75,6 +75,12 @@ Roads are drawn 9 to 15 cm above the ground the wheels roll on (`road_deck_lift`
 they do not flicker against the terrain; the car, its shadow, the camera and the tire
 tracks are shown on the drawn surface (`world_deck_lift`, `world_visual_height`).
 
+The road atlas is 1024 x 32 with three mip levels: 128 texels across a road, 4 a metre
+along it. A road is seen at a grazing angle and the PICA200 has no anisotropic filtering,
+so the level it picks follows the texel density along the way; with that shape, and a LOD
+bias of -1 on this texture, the markings stay sharp far ahead. Anything painted along a
+road cannot be finer than 25 cm.
+
 ## Looks and anti-aliasing
 
 Cel shading is the default. In it the vertex shader outputs lit materials unlit and more

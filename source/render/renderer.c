@@ -234,6 +234,10 @@ static bool textures_init(void)
 		C3D_TexSetFilter(tex, GPU_LINEAR, GPU_LINEAR);
 		if (info->levels > 1)
 			C3D_TexSetFilterMipmap(tex, GPU_NEAREST);
+		/* The road keeps its finer copies twice as far along the grazing
+		 * direction: across, where its markings are, that is still sharp. */
+		if (id == F3DS_TEX_ROAD)
+			C3D_TexSetLodBias(tex, -1.0f);
 		C3D_TexSetWrap(tex, info->repeatU ? GPU_REPEAT : GPU_CLAMP_TO_EDGE,
 			info->repeatV ? GPU_REPEAT : GPU_CLAMP_TO_EDGE);
 	}
