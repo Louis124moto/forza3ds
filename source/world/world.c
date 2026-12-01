@@ -43,7 +43,22 @@ static void project(const F3DSWorld *w, int s, float x, float z, F3DSRoadHit *hi
 	hit->distance = sqrtf((x - hit->x) * (x - hit->x) + (z - hit->z) * (z - hit->z));
 }
 
+/* A tunnel segment only exists for someone under its vault. */
+static bool hidden(const F3DSWorld *w, const F3DSRoadHit *h, float refY)
+{
+	return (w->samples[h->sample].flags & F3DS_SAMPLE_TUNNEL) && refY >= h->y + TUNNEL_ABOVE;
+}
+
+/* No height at all: on top of everything. */
+#define SKY 1e9f
+
 bool world_road_nearest(const F3DSWorld *w, float x, float z, float reach, F3DSRoadHit *hit)
+{
+	return world_road_nearest_at(w, x, z, reach, SKY, hit);
+}
+
+bool world_road_nearest_at(const F3DSWorld *w, float x, float z, float reach, float refY,
+	F3DSRoadHit *hit)
 {
 	const int c = road_cell(w, z) * w->roadCells + road_cell(w, x);
 	float best = reach;
@@ -51,7 +66,7 @@ bool world_road_nearest(const F3DSWorld *w, float x, float z, float reach, F3DSR
 	for (uint32_t k = w->cellStart[c]; k < w->cellStart[c + 1]; ++k) {
 		F3DSRoadHit h;
 		project(w, w->cellItems[k], x, z, &h);
-		if (h.distance <= best) {
+		if (h.distance <= best && !hidden(w, &h, refY)) {
 			best = h.distance;
 			*hit = h;
 			found = true;
@@ -78,15 +93,100 @@ bool world_road_search(const F3DSWorld *w, float x, float z, F3DSRoadHit *hit)
 	return found;
 }
 
+int world_tunnel_at(const F3DSWorld *w, float x, float z, float refY, float *along,
+	float *across)
+{
+	for (int i = 0; i < w->tunnelCount; ++i) {
+		const F3DSTunnel *t = &w->tunnels[i];
+		const F3DSPortal *a = &t->portal[0], *b = &t->portal[1];
+		const float dx = x - a->x, dz = z - a->z;
+		const float s = dx * a->fx + dz * a->fz;
+		const float l = dz * a->fx - dx * a->fz;
+		if (s < 0.0f || s > t->length || fabsf(l) > a->half + 0.8f)
+			continue;
+		/* The floor follows the road samples, one segment after the other. */
+		const float y = lerpf(a->y, b->y, s / t->length);
+		if (refY >= y + TUNNEL_ABOVE)
+			continue;
+		if (along)
+			*along = s;
+		if (across)
+			*across = l;
+		return i;
+	}
+	return -1;
+}
+
+int world_portal_at(const F3DSWorld *w, float x, float z, float margin, float *s, float *l)
+{
+	for (int i = 0; i < w->tunnelCount; ++i)
+		for (int e = 0; e < 2; ++e) {
+			const F3DSPortal *p = &w->tunnels[i].portal[e];
+			const float dx = x - p->x, dz = z - p->z;
+			const float u = dx * p->fx + dz * p->fz, v = dz * p->fx - dx * p->fz;
+			if (fabsf(u) > PORTAL_REACH + margin || fabsf(v) > p->half + PORTAL_MARGIN + margin)
+				continue;
+			if (s)
+				*s = u;
+			if (l)
+				*l = v;
+			return i * 2 + e;
+		}
+	return -1;
+}
+
+float world_portal_roof(const F3DSWorld *w, const F3DSPortal *p, float s, float l)
+{
+	/* From the top of the facade to the hillside where the masonry ends. */
+	const float bx = p->x + p->fx * PORTAL_REACH - p->fz * l;
+	const float bz = p->z + p->fz * PORTAL_REACH + p->fx * l;
+	return lerpf(p->top, world_terrain_height(w, bx, bz),
+		clampf(s / PORTAL_REACH, 0.0f, 1.0f));
+}
+
 float world_height(const F3DSWorld *w, float x, float z)
+{
+	return world_height_at(w, x, z, SKY);
+}
+
+/* Height of the floor of a tunnel under a point known to be in one. */
+static float tunnel_floor(const F3DSWorld *w, int c, float x, float z)
+{
+	float best = 1e30f, y = 0.0f;
+	for (uint32_t k = w->cellStart[c]; k < w->cellStart[c + 1]; ++k) {
+		const int s = w->cellItems[k];
+		if (!(w->samples[s].flags & F3DS_SAMPLE_TUNNEL))
+			continue;
+		F3DSRoadHit h;
+		project(w, s, x, z, &h);
+		if (h.distance < best) {
+			best = h.distance;
+			y = h.y;
+		}
+	}
+	return best < 1e30f ? y : world_terrain_height(w, x, z);
+}
+
+float world_height_at(const F3DSWorld *w, float x, float z, float refY)
 {
 	const float ground = world_terrain_height(w, x, z);
 	const int c = road_cell(w, z) * w->roadCells + road_cell(w, x);
+	if (w->tunnelCount) {
+		if (world_tunnel_at(w, x, z, refY, NULL, NULL) >= 0)
+			return tunnel_floor(w, c, x, z);
+		/* On the masonry roof behind a portal. */
+		float along, across;
+		const int mouth = world_portal_at(w, x, z, 0.0f, &along, &across);
+		if (mouth >= 0 && along > 0.0f) {
+			const F3DSPortal *p = &w->tunnels[mouth / 2].portal[mouth % 2];
+			if (refY >= p->y + TUNNEL_ABOVE)
+				return world_portal_roof(w, p, along, across);
+		}
+	}
 	float sum = 0.0f, weight = 0.0f, cover = 0.0f;
 	/* One candidate per stretch of road (segments of a cell are listed in
 	 * order), blended so that junctions have no step. */
-	F3DSRoadHit best;
-	best.sample = -1;
+	F3DSRoadHit best = { .sample = -1 };
 	int previous = -2;
 	for (uint32_t k = w->cellStart[c]; k <= w->cellStart[c + 1]; ++k) {
 		const bool end = k == w->cellStart[c + 1];
@@ -113,6 +213,8 @@ float world_height(const F3DSWorld *w, float x, float z)
 		previous = s;
 		F3DSRoadHit h;
 		project(w, s, x, z, &h);
+		if (w->samples[s].flags & F3DS_SAMPLE_TUNNEL)
+			continue;
 		if (h.distance < h.half + SHOULDER && (best.sample < 0 || h.distance < best.distance))
 			best = h;
 	}
@@ -123,10 +225,15 @@ float world_height(const F3DSWorld *w, float x, float z)
 
 float world_deck_lift(const F3DSWorld *w, float x, float z)
 {
+	return world_deck_lift_at(w, x, z, SKY);
+}
+
+float world_deck_lift_at(const F3DSWorld *w, float x, float z, float refY)
+{
 	if (w->rampCount && world_ramp_height(w, x, z) >= 0.0f)
 		return 0.13f;
 	F3DSRoadHit hit;
-	if (!world_road_nearest(w, x, z, 7.0f, &hit))
+	if (!world_road_nearest_at(w, x, z, 7.0f, refY, &hit))
 		return 0.0f;
 	const float cover = clampf((hit.half + 0.6f - hit.distance) / 0.6f, 0.0f, 1.0f);
 	return cover * road_deck_lift(w->samples[hit.sample].type);
@@ -134,9 +241,21 @@ float world_deck_lift(const F3DSWorld *w, float x, float z)
 
 float world_visual_height(const F3DSWorld *w, float x, float z)
 {
+	return world_visual_height_at(w, x, z, SKY);
+}
+
+float world_visual_height_at(const F3DSWorld *w, float x, float z, float refY)
+{
+	if (w->tunnelCount) {
+		if (world_tunnel_at(w, x, z, refY, NULL, NULL) >= 0)
+			return world_height_at(w, x, z, refY) + world_deck_lift_at(w, x, z, refY);
+		float along;
+		if (world_portal_at(w, x, z, 0.0f, &along, NULL) >= 0 && along > 0.0f)
+			return world_height_at(w, x, z, refY);
+	}
 	const float terrain = world_terrain_height(w, x, z);
-	const float lift = world_deck_lift(w, x, z);
-	return lift > 0.0f ? fmaxf(terrain, world_height(w, x, z) + lift) : terrain;
+	const float lift = world_deck_lift_at(w, x, z, refY);
+	return lift > 0.0f ? fmaxf(terrain, world_height_at(w, x, z, refY) + lift) : terrain;
 }
 
 float world_ramp_height(const F3DSWorld *w, float x, float z)
@@ -188,7 +307,14 @@ float world_water_level(const F3DSWorld *w, float x, float z)
 
 F3DSSurface world_surface(const F3DSWorld *w, float x, float z)
 {
+	return world_surface_at(w, x, z, SKY);
+}
+
+F3DSSurface world_surface_at(const F3DSWorld *w, float x, float z, float refY)
+{
 	F3DSRoadHit hit;
+	if (w->tunnelCount && world_tunnel_at(w, x, z, refY, NULL, NULL) >= 0)
+		return F3DS_SURFACE_ASPHALT;
 	/* Ramps are surfaced. */
 	if (w->rampCount && world_ramp_height(w, x, z) >= 0.0f)
 		return F3DS_SURFACE_ASPHALT;

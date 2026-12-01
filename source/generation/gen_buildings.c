@@ -142,8 +142,8 @@ static void torii(F3DSGen *g, float x, float z)
 	float bestD = 90.0f * 90.0f;
 	for (int s = 1; s + 1 < w->sampleCount; ++s) {
 		const F3DSRoadSample *p = &w->samples[s];
-		if ((p->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) ||
-		    (p[-1].flags & F3DS_SAMPLE_LAST))
+		if ((p->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION |
+		    F3DS_SAMPLE_TUNNEL)) || (p[-1].flags & F3DS_SAMPLE_LAST))
 			continue;
 		const float d = (p->x - x) * (p->x - x) + (p->z - z) * (p->z - z);
 		/* Not right on top of the destination. */
@@ -300,7 +300,7 @@ static void settlement(F3DSGen *g, const F3DSSite *s, uint32_t seed)
 		for (int i = 1; i + 1 < road->count; i += step) {
 			const F3DSRoadSample *p = &w->samples[road->first + i];
 			const float d = hypotf(p->x - s->x, p->z - s->z) / reach;
-			if (d >= 1.0f || (p->flags & F3DS_SAMPLE_BRIDGE))
+			if (d >= 1.0f || (p->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_TUNNEL)))
 				continue;
 			const float tx = p[1].x - p[-1].x, tz = p[1].z - p[-1].z;
 			const float len = hypotf(tx, tz);

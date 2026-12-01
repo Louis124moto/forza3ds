@@ -87,6 +87,7 @@ uint32_t world_checksum(const F3DSWorld *w)
 	h = mix(h, w->samples, sizeof(F3DSRoadSample) * (size_t)w->sampleCount);
 	h = mix(h, w->buildings, sizeof(F3DSBuilding) * (size_t)w->buildingCount);
 	h = mix(h, w->ramps, sizeof(F3DSRamp) * (size_t)w->rampCount);
+	h = mix(h, w->tunnels, sizeof(F3DSTunnel) * (size_t)w->tunnelCount);
 	for (int i = 0; i < w->siteCount; ++i) {
 		h = mix(h, &w->sites[i].x, sizeof(float) * 4);
 		h = mix(h, w->sites[i].name, sizeof(w->sites[i].name));
@@ -103,8 +104,10 @@ static void arrival_points(F3DSWorld *w)
 		int sample = 0;
 		for (int k = 1; k + 2 < w->sampleCount; ++k) {
 			const F3DSRoadSample *p = &w->samples[k];
-			if ((p->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) ||
-			    (p[1].flags & F3DS_SAMPLE_LAST))
+			if ((p->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION |
+			    F3DS_SAMPLE_TUNNEL)) || (p[1].flags & F3DS_SAMPLE_LAST) ||
+			    /* Not in the mouth of a tunnel either. */
+			    world_portal_at(w, p->x, p->z, 4.0f, NULL, NULL) >= 0)
 				continue;
 			const float dx = p->x - s->x, dz = p->z - s->z;
 			float d = dx * dx + dz * dz;
@@ -196,6 +199,7 @@ bool world_generate(F3DSWorld *w, uint32_t seed, uint32_t detail, int km, F3DSPr
 		int16_t *shrunk = realloc(g.h, sizeof(int16_t) * nh);
 		w->height = shrunk ? shrunk : (int16_t *)bytes;
 		g.h = NULL;
+		gen_portals(w);
 		/* Only needed while generating: free them before the rest. */
 		arrival_points(w);
 		gen_ramps(&g);

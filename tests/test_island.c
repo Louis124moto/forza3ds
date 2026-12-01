@@ -197,8 +197,75 @@ static void check_junctions(const F3DSWorld *w)
 	CHECK(three > 3);
 }
 
+/* Tunnels: straight, under enough ground, entered and left by road, and two
+ * different answers for those inside and those on the hill. */
+static void check_tunnels(const F3DSWorld *w)
+{
+	CHECKF(w->tunnelCount >= 1 && w->tunnelCount <= 1 + w->km / 4, "seed %u %d km: %d tunnels",
+		w->seed, w->km, w->tunnelCount);
+	int flagged = 0, covered = 0;
+	for (int s = 0; s < w->sampleCount; ++s)
+		flagged += (w->samples[s].flags & F3DS_SAMPLE_TUNNEL) != 0;
+	for (int i = 0; i < w->tunnelCount; ++i) {
+		const F3DSTunnel *t = &w->tunnels[i];
+		const F3DSPortal *a = &t->portal[0], *b = &t->portal[1];
+		covered += t->last - t->first;
+		CHECKF(t->length >= 40.0f && t->length < 700.0f, "length %f", t->length);
+		CHECK(fabsf(a->fx + b->fx) < 1e-3f && fabsf(a->fz + b->fz) < 1e-3f);
+		CHECK(fabsf(a->y - b->y) < 0.08f * t->length);
+		/* A road leads to each mouth. */
+		CHECK(t->first > 0 && !(w->samples[t->first - 1].flags &
+			(F3DS_SAMPLE_LAST | F3DS_SAMPLE_TUNNEL)));
+		CHECK(!(w->samples[t->last].flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_TUNNEL)));
+		for (int s = t->first; s <= t->last; ++s) {
+			const F3DSRoadSample *p = &w->samples[s];
+			const float dx = p->x - a->x, dz = p->z - a->z;
+			CHECK(fabsf(dz * a->fx - dx * a->fz) < 0.6f);
+			if (s < t->last)
+				CHECK((p->flags & F3DS_SAMPLE_TUNNEL) &&
+					!(p->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_LAST)));
+		}
+		CHECK(a->top >= a->y + TUNNEL_CEILING + 0.5f && b->top >= b->y + TUNNEL_CEILING + 0.5f);
+		float lowest = 1e9f;
+		for (float s = PORTAL_REACH; s <= t->length - PORTAL_REACH; s += 1.5f) {
+			const float y = lerpf(a->y, b->y, s / t->length);
+			for (float l = -a->half - PORTAL_MARGIN; l <= a->half + PORTAL_MARGIN; l += 1.0f)
+				lowest = fminf(lowest, world_terrain_height(w, a->x + a->fx * s - a->fz * l,
+					a->z + a->fz * s + a->fx * l) - y);
+		}
+		CHECKF(lowest > TUNNEL_CEILING + 0.3f, "seed %u %d km: %f m of ground", w->seed, w->km,
+			lowest);
+		for (float s = 1.0f; s < t->length - 1.0f; s += 3.7f) {
+			const float x = a->x + a->fx * s, z = a->z + a->fz * s;
+			const float y = lerpf(a->y, b->y, s / t->length);
+			float along = -1.0f, across = 9.0f;
+			CHECK(world_tunnel_at(w, x, z, y + 0.6f, &along, &across) == i &&
+				fabsf(along - s) < 0.1f && fabsf(across) < 0.1f);
+			CHECKF(fabsf(world_height_at(w, x, z, y + 0.6f) - y) < 0.15f, "floor %f %f",
+				world_height_at(w, x, z, y + 0.6f), y);
+			CHECK(world_surface_at(w, x, z, y + 0.6f) == F3DS_SURFACE_ASPHALT);
+			F3DSRoadHit hit;
+			CHECK(world_road_nearest_at(w, x, z, 3.0f, y + 0.6f, &hit) && hit.distance < 0.7f);
+			CHECK(world_deck_lift_at(w, x, z, y + 0.6f) > 0.08f);
+			/* On the hill: the ground, and no road from below. */
+			CHECK(world_tunnel_at(w, x, z, y + 20.0f, NULL, NULL) < 0);
+			if (s > PORTAL_REACH && s < t->length - PORTAL_REACH) {
+				const float top = world_terrain_height(w, x, z);
+				CHECK(world_tunnel_at(w, x, z, top + 0.5f, NULL, NULL) < 0);
+				CHECK(world_height(w, x, z) == top);
+				CHECK(!world_road_nearest(w, x, z, 3.0f, &hit));
+				CHECK(world_visual_height(w, x, z) == top);
+			}
+		}
+		for (int k = 0; k < w->rampCount; ++k)
+			CHECK(world_portal_at(w, w->ramps[k].x, w->ramps[k].z, 8.0f, NULL, NULL) < 0);
+	}
+	CHECK(flagged == covered);
+}
+
 static void check_island(const F3DSWorld *w)
 {
+	check_tunnels(w);
 	CHECK(w->size == w->km * WORLD_KM && w->half == w->size * 0.5f);
 	CHECKF(w->roadLength > 350.0f * w->km * w->km, "%d km: %f", w->km, w->roadLength);
 	CHECKF(w->peakHeight > 150.0f && w->peakHeight < 1000.0f, "%d km: %f", w->km, w->peakHeight);
@@ -251,15 +318,18 @@ static void check_island(const F3DSWorld *w)
 		const float len = hypotf(b->x - a->x, b->z - a->z);
 		if (len > 1.0f)
 			worstGrade = fmaxf(worstGrade, fabsf(b->y - a->y) / len);
-		float previous = world_height(w, a->x, a->z);
+		/* As someone driving there: inside a tunnel where there is one. */
+		float previous = world_height_at(w, a->x, a->z, a->y + 0.5f);
 		const int n = (int)(len * 2.0f) + 1;
 		for (int k = 1; k <= n; ++k) {
 			const float u = (float)k / n;
-			const float y = world_height(w, lerpf(a->x, b->x, u), lerpf(a->z, b->z, u));
+			const float y = world_height_at(w, lerpf(a->x, b->x, u), lerpf(a->z, b->z, u),
+				lerpf(a->y, b->y, u) + 0.5f);
 			worstStep = fmaxf(worstStep, fabsf(y - previous));
 			previous = y;
 		}
-		if (!(a->flags & F3DS_SAMPLE_BRIDGE)) {
+		if (!(a->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_TUNNEL)) &&
+		    world_portal_at(w, a->x, a->z, 0.0f, NULL, NULL) < 0) {
 			sunk += world_terrain_height(w, a->x, a->z) > a->y + 0.02f;
 			const float level = world_water_level(w, a->x, a->z);
 			wet += level != WORLD_DRY && level > a->y + 0.05f;
@@ -467,8 +537,18 @@ static void check_props(F3DSWorld *w)
 		scenery_sector(&scenery, i, 16);
 	CHECK(scenery.builds >= builds + 20);
 	CHECK(scenery_colliders(&scenery, 1e6f, 1e6f, 10.0f, out, 64) == 0);
-	/* The start is clear. */
-	CHECK(scenery_colliders(&scenery, w->spawnX, w->spawnZ, 2.5f, out, 64) == 0);
+	/* The start is clear: no wall or trunk within reach of the car. The query
+	 * is generous, so measure to each footprint. */
+	const int around = scenery_colliders(&scenery, w->spawnX, w->spawnZ, 2.5f, out, 64);
+	for (int i = 0; i < around; ++i) {
+		const F3DSCollider *o = &out[i];
+		const float dx = w->spawnX - o->x, dz = w->spawnZ - o->z;
+		const float c = cosf(o->yaw), s = sinf(o->yaw);
+		const float u = dx * c - dz * s, v = dx * s + dz * c;
+		const float gap = o->shape == F3DS_COLLIDER_CIRCLE ? hypotf(dx, dz) - o->hx :
+			hypotf(fmaxf(fabsf(u) - o->hx, 0.0f), fmaxf(fabsf(v) - o->hz, 0.0f));
+		CHECKF(gap > 2.5f, "collider %d at %f m", i, gap);
+	}
 	check_forests(w);
 	check_plants(w);
 }

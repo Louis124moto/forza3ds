@@ -16,6 +16,9 @@ enum {
 	GEN_SEED_BUILDINGS, GEN_SEED_DETAILS
 };
 
+/* The straight line of a tunnel and of its approaches, ends included. */
+typedef struct { float ax, az, ay, bx, bz, by; } F3DSTunnelLine;
+
 typedef struct {
 	F3DSWorld *w;
 	float *h;        /* n^2 terrain heights, metres */
@@ -27,6 +30,8 @@ typedef struct {
 	uint32_t relief, biome, roads, cities, buildings;
 	float volcanoX, volcanoZ, volcanoRadius;
 	float lighthouseDirX, lighthouseDirZ;
+	F3DSTunnelLine lines[WORLD_TUNNEL_MAX];
+	int lineCount;
 	F3DSProgress progress;
 	void *user;
 } F3DSGen;
@@ -56,6 +61,8 @@ bool gen_road_index(F3DSGen *g);
 bool gen_carve_roads(F3DSGen *g);
 bool gen_buildings(F3DSGen *g);
 bool gen_biomes(F3DSGen *g);
+/* The mouths of the tunnels: needs the finished heights. */
+void gen_portals(F3DSWorld *w);
 /* Needs the finished heights, roads and biomes. */
 void gen_ramps(F3DSGen *g);
 

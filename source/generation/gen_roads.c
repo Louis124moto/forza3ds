@@ -4,6 +4,10 @@
  * A* search follows the natural relief and merges into what already exists.
  * Every junction is a flat node where arms leave at 90 degrees or more.
  *
+ * Right after the main ring, a few straight roads are driven through the
+ * hills that stand in the way: the profile stays flat while the ground rises
+ * above it, and that part becomes a tunnel.
+ *
  * The finished graph is cut into stretches between junctions; each one is
  * rounded, resampled every 8 m and given a profile limited in grade. The ground
  * is then cut and filled to meet it. */
@@ -17,6 +21,17 @@
 #define FLAT_RUN 12.0f      /* length that stays level next to junctions */
 #define DIRS 8
 #define SMOOTHING 2         /* strongest level */
+
+/* Tunnel lines, in lattice edges, approaches included. */
+#define TUNNEL_EDGES_MIN 6
+#define TUNNEL_EDGES_MAX 18
+#define TUNNEL_GRADE 0.06f
+/* The ground over a bored stretch stands at least this high above the road. */
+#define TUNNEL_COVER 7.0f
+#define TUNNEL_SHORTEST 48.0f
+#define TUNNEL_CANDIDATES 160
+/* Marks of the lattice nodes a tunnel runs through. */
+enum { NODE_OPEN = 0, NODE_BORED = 1, NODE_END = 2, NODE_BUILDING = 3 };
 
 typedef struct { float key; int32_t node; } Item;
 
@@ -39,6 +54,7 @@ typedef struct {
 	uint8_t *types;        /* four per node: directions 0..3 */
 	uint8_t *from;         /* direction of arrival during a search */
 	uint8_t *closed;
+	uint8_t *tunnel;       /* NODE_*: no road may branch off these */
 	Item *heap;
 	int heapCount, heapCapacity;
 	int32_t *path;
@@ -151,6 +167,16 @@ static float dry_floor(const F3DSGen *g, float x, float z)
 /* Height of a road point before levelling: the ground, or over the water. */
 static float natural_height(const F3DSGen *g, float x, float z, float *minimum)
 {
+	for (int i = 0; i < g->lineCount; ++i) {
+		/* A tunnel does not care about the hill above it. */
+		const F3DSTunnelLine *l = &g->lines[i];
+		const float dx = l->bx - l->ax, dz = l->bz - l->az;
+		const float u = ((x - l->ax) * dx + (z - l->az) * dz) / (dx * dx + dz * dz);
+		if (u < -0.001f || u > 1.001f || hypotf(x - l->ax - dx * u, z - l->az - dz * u) > 1.5f)
+			continue;
+		*minimum = 1.1f;
+		return lerpf(l->ay, l->by, clampf(u, 0.0f, 1.0f));
+	}
 	const float h = gen_height_at(g, x, z);
 	const float water = water_near(g, x, z);
 	*minimum = water != WORLD_DRY && h < water + 0.6f ? water + 2.0f : 1.1f;
@@ -308,6 +334,9 @@ static int search(Router *r, int start, int goal, int type, uint32_t seed, int a
 			if (m < 0 || r->closed[m] || (r->blocked[m] && m != goal && !r->mask[m]))
 				continue;
 			const bool existing = has_edge(r, n, d);
+			if (r->tunnel[m] == NODE_BUILDING ||
+			    (!existing && (r->tunnel[m] || r->tunnel[n])))
+				continue;
 			const int turn = arrived < DIRS ? turn_steps(arrived, d) : 0;
 			const float len = RCELL * (d & 1 ? 1.41421356f : 1.0f);
 			const float y = r->mask[m] ? r->nodeY[m] : r->height[m];
@@ -510,7 +539,7 @@ static void streets(Router *r, const F3DSSite *s, int spacing, int lines, bool d
 static int open_node(const Router *r, float x, float z)
 {
 	const int n = node_at(r, x, z);
-	if (r->mask[n] || (!r->blocked[n] && !r->river[n]))
+	if (!r->tunnel[n] && (r->mask[n] || (!r->blocked[n] && !r->river[n])))
 		return n;
 	for (int radius = 1; radius < 8; ++radius)
 		for (int dz = -radius; dz <= radius; ++dz)
@@ -518,7 +547,7 @@ static int open_node(const Router *r, float x, float z)
 				const int i = gen_clampi(n % r->rn + dx, 1, r->rn - 2);
 				const int j = gen_clampi(n / r->rn + dz, 1, r->rn - 2);
 				const int m = j * r->rn + i;
-				if (!r->blocked[m] && !r->river[m])
+				if (!r->blocked[m] && !r->river[m] && !r->tunnel[m])
 					return m;
 			}
 	return n;
@@ -706,7 +735,8 @@ static int cut_chains(Router *r, Chain *chains, int32_t *list, int listMax)
 	for (int type = 0; type < F3DS_ROAD_TYPE_COUNT; ++type)
 		for (int loops = 0; loops < 2; ++loops)
 			for (int s = 0; s < r->nodes; ++s) {
-				if (!r->mask[s] || (!loops && arm_count(r, s) == 2 && !junction_node(r, s)))
+				if (!r->mask[s] || (!loops && arm_count(r, s) == 2 && !junction_node(r, s) &&
+				    r->tunnel[s] != NODE_END))
 					continue;
 				for (int d = 0; d < DIRS; ++d) {
 					if (!has_edge(r, s, d) || ((used[s] >> d) & 1u) || *edge_type(r, s, d) != type)
@@ -725,8 +755,9 @@ static int cut_chains(Router *r, Chain *chains, int32_t *list, int listMax)
 						used[m] |= (uint8_t)(1u << ((dir + 4) % DIRS));
 						list[length++] = m;
 						n = m;
+						/* A tunnel end pins the height of its two stretches. */
 						if (n == s || arm_count(r, n) != 2 || junction_node(r, n) ||
-						    length - (int)c->start >= CHAIN_NODES)
+						    r->tunnel[n] == NODE_END || length - (int)c->start >= CHAIN_NODES)
 							break;
 						int next = -1;
 						for (int k = 0; k < DIRS; ++k)
@@ -1096,6 +1127,266 @@ static void classify(F3DSWorld *w)
 	}
 }
 
+/* --------------------------------------------------------------- tunnels -- */
+
+typedef struct {
+	int32_t start;
+	uint8_t d, edges;
+	float score;
+} Bore;
+
+/* Ground above a road at height y, lowest across the width of a vault. */
+static float cover_at(const F3DSGen *g, float x, float z, float dx, float dz, float y)
+{
+	float least = 1e9f;
+	for (int k = -2; k <= 2; ++k)
+		least = fminf(least, gen_height_at(g, x - dz * 4.0f * k, z + dx * 4.0f * k) - y);
+	return least;
+}
+
+/* How good a straight line from node "start" would be: the length that would
+ * run under the ground, or a negative value. */
+static float bore_score(const Router *r, int start, int d, int edges, float *ya, float *yb)
+{
+	int end = start;
+	for (int k = 0; k < edges; ++k)
+		end = step_to(r, end, d);
+	const float ax = node_x(r, start), az = node_z(r, start);
+	const float bx = node_x(r, end), bz = node_z(r, end);
+	const float length = hypotf(bx - ax, bz - az);
+	float minimum;
+	*ya = natural_height(r->g, ax, az, &minimum);
+	*yb = natural_height(r->g, bx, bz, &minimum);
+	if (fabsf(*yb - *ya) > TUNNEL_GRADE * length)
+		return -1.0f;
+	const float dx = (bx - ax) / length, dz = (bz - az) / length;
+	/* The first and last edges are approaches; portals stay clear of them. */
+	const float margin = length / edges + 24.0f;
+	float best = 0.0f, run = 0.0f;
+	for (float s = 0.0f; s <= length; s += 8.0f) {
+		const float x = ax + dx * s, z = az + dz * s, y = lerpf(*ya, *yb, s / length);
+		const float centre = gen_height_at(r->g, x, z) - y;
+		const bool covered = s >= margin && s <= length - margin && centre >= TUNNEL_COVER &&
+			cover_at(r->g, x, z, dx, dz, y) >= TUNNEL_COVER;
+		run = covered ? run + 8.0f : 0.0f;
+		best = fmaxf(best, run);
+		/* No canyon and no high embankment in the open. */
+		if (!covered && (centre < -5.0f || (centre > 13.0f &&
+		    (s < margin || s > length - margin))))
+			return -1.0f;
+		if (y < dry_floor(r->g, x, z) + 0.5f)
+			return -1.0f;
+	}
+	if (best < TUNNEL_SHORTEST)
+		return -1.0f;
+	return fminf(best, 320.0f) - 2.0f * fabsf(*yb - *ya) - 0.1f * length;
+}
+
+static bool bore_node(const Router *r, int n)
+{
+	return n >= 0 && !r->blocked[n] && !r->river[n] && !r->mask[n] && !r->tunnel[n];
+}
+
+/* Straight lines worth a tunnel, the best ones kept. */
+static int bore_candidates(const Router *r, Bore *list)
+{
+	const F3DSWorld *w = r->g->w;
+	int count = 0, poorest = 0;
+	float worst = 0.0f;
+	for (int j = 1; j < r->rn - 1; j += 2)
+		for (int i = 1; i < r->rn - 1; i += 2) {
+			const int start = j * r->rn + i;
+			if (!bore_node(r, start) || r->height[start] < 2.0f)
+				continue;
+			for (int d = 0; d < DIRS / 2; ++d) {
+				int nodes[TUNNEL_EDGES_MAX + 1];
+				nodes[0] = start;
+				for (int edges = 1; edges <= TUNNEL_EDGES_MAX; ++edges) {
+					const int m = step_to(r, nodes[edges - 1], d);
+					if (!bore_node(r, m))
+						break;
+					nodes[edges] = m;
+					if (edges < TUNNEL_EDGES_MIN || r->height[m] < 2.0f)
+						continue;
+					/* A quick look at the nodes before the careful one. */
+					const float y0 = r->height[start], y1 = r->height[m];
+					bool hill = false;
+					for (int k = 2, run = 0; k + 1 < edges && !hill; ++k) {
+						run = r->height[nodes[k]] - lerpf(y0, y1, (float)k / edges) >
+							TUNNEL_COVER ? run + 1 : 0;
+						hill = run >= 2;
+					}
+					if (!hill)
+						continue;
+					float ya, yb;
+					const float score = bore_score(r, start, d, edges, &ya, &yb);
+					if (score < 0.0f || (count == TUNNEL_CANDIDATES && score <= worst))
+						continue;
+					bool nearSite = false;
+					for (int k = 0; k < w->siteCount && !nearSite; ++k) {
+						const F3DSSite *s = &w->sites[k];
+						for (int q = 0; q <= edges && !nearSite; ++q) {
+							const float ex = node_x(r, nodes[q]) - s->x;
+							const float ez = node_z(r, nodes[q]) - s->z;
+							nearSite = ex * ex + ez * ez <
+								(s->radius + 48.0f) * (s->radius + 48.0f);
+						}
+					}
+					if (nearSite)
+						continue;
+					int at = count;
+					if (count == TUNNEL_CANDIDATES) {
+						/* Replace the poorest one kept. */
+						at = poorest;
+					} else {
+						++count;
+					}
+					list[at] = (Bore){ start, (uint8_t)d, (uint8_t)edges, score };
+					if (count == TUNNEL_CANDIDATES) {
+						poorest = 0;
+						for (int k = 1; k < count; ++k)
+							if (list[k].score < list[poorest].score)
+								poorest = k;
+						worst = list[poorest].score;
+					}
+				}
+			}
+		}
+	return count;
+}
+
+/* Lays one line and connects both of its ends to the network, or leaves
+ * everything as it was. "saved" holds a byte per node. */
+static bool bore(Router *r, const Bore *b, const int *ring, int ringCount, uint32_t *route,
+	uint8_t *saved)
+{
+	F3DSGen *g = r->g;
+	int nodes[TUNNEL_EDGES_MAX + 1];
+	nodes[0] = b->start;
+	for (int k = 1; k <= b->edges; ++k)
+		nodes[k] = step_to(r, nodes[k - 1], b->d);
+	/* The line may have been spoilt by the roads of an earlier tunnel. */
+	for (int k = 0; k <= b->edges; ++k) {
+		if (!bore_node(r, nodes[k]) ||
+		    (k < b->edges && would_cross(r, nodes[k], b->d)))
+			return false;
+		for (int d = 0; d < DIRS && k > 0 && k < b->edges; ++d) {
+			const int m = step_to(r, nodes[k], d);
+			if (m >= 0 && r->mask[m])
+				return false;
+		}
+	}
+	float ya, yb;
+	if (bore_score(r, b->start, b->d, b->edges, &ya, &yb) < 0.0f)
+		return false;
+	memcpy(saved, r->mask, (size_t)r->nodes);
+	const int a = nodes[0], z = nodes[b->edges];
+	g->lines[g->lineCount++] = (F3DSTunnelLine){ node_x(r, a), node_z(r, a), ya,
+		node_x(r, z), node_z(r, z), yb };
+	for (int k = 0; k <= b->edges; ++k) {
+		r->nodeY[nodes[k]] = lerpf(ya, yb, (float)k / b->edges);
+		if (k > 0 && k < b->edges)
+			r->tunnel[nodes[k]] = NODE_BUILDING;
+	}
+	for (int k = 0; k < b->edges; ++k)
+		add_edge(r, nodes[k], b->d, F3DS_ROAD_SECONDARY);
+	const bool joined =
+		join_site(r, ring, ringCount, node_x(r, a), node_z(r, a), F3DS_ROAD_SECONDARY, route) &&
+		join_site(r, ring, ringCount, node_x(r, z), node_z(r, z), F3DS_ROAD_SECONDARY, route);
+	/* join_site may succeed without a road when the end is the settlement
+	 * itself; sites are kept away, so each end now has a second arm. */
+	const bool ok = joined && __builtin_popcount(r->mask[a]) >= 2 &&
+		__builtin_popcount(r->mask[z]) >= 2;
+	for (int k = 1; k < b->edges; ++k)
+		r->tunnel[nodes[k]] = !ok ? NODE_OPEN :
+			k == 1 || k == b->edges - 1 ? NODE_END : NODE_BORED;
+	if (!ok) {
+		memcpy(r->mask, saved, (size_t)r->nodes);
+		--g->lineCount;
+	}
+	return ok;
+}
+
+static void tunnels(Router *r, const int *ring, int ringCount, uint32_t *route)
+{
+	const F3DSWorld *w = r->g->w;
+	if (ringCount < 1)
+		return;
+	Bore *list = malloc(sizeof(Bore) * TUNNEL_CANDIDATES);
+	uint8_t *saved = malloc((size_t)r->nodes);
+	int count = list && saved ? bore_candidates(r, list) : 0;
+	const int wanted = gen_clampi(1 + w->km / 4, 1, WORLD_TUNNEL_MAX);
+	const float spacing = clampf(900.0f * r->g->scale, 350.0f, 900.0f);
+	/* Best first. */
+	while (count > 0 && r->g->lineCount < wanted) {
+		int best = 0;
+		for (int k = 1; k < count; ++k)
+			if (list[k].score > list[best].score)
+				best = k;
+		const Bore b = list[best];
+		list[best] = list[--count];
+		const float half = b.edges * 0.5f * RCELL * (b.d & 1 ? 1.41421356f : 1.0f);
+		const float length = hypotf((float)dirX[b.d], (float)dirZ[b.d]);
+		const float x = node_x(r, b.start) + dirX[b.d] / length * half;
+		const float z = node_z(r, b.start) + dirZ[b.d] / length * half;
+		bool crowded = false;
+		for (int k = 0; k < r->g->lineCount; ++k) {
+			const F3DSTunnelLine *l = &r->g->lines[k];
+			crowded |= hypotf((l->ax + l->bx) * 0.5f - x, (l->az + l->bz) * 0.5f - z) < spacing;
+		}
+		if (!crowded)
+			bore(r, &b, ring, ringCount, route, saved);
+	}
+	free(list);
+	free(saved);
+}
+
+/* Whether a sample of a finished profile can be part of the bored stretch of a
+ * line. */
+static bool bored_sample(const F3DSGen *g, const F3DSTunnelLine *l, const F3DSRoadSample *p)
+{
+	const float dx = l->bx - l->ax, dz = l->bz - l->az;
+	const float length = hypotf(dx, dz);
+	const float s = ((p->x - l->ax) * dx + (p->z - l->az) * dz) / length;
+	const float across = ((p->z - l->az) * dx - (p->x - l->ax) * dz) / length;
+	return s > 48.0f && s < length - 48.0f && fabsf(across) < 0.5f &&
+		!(p->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) &&
+		cover_at(g, p->x, p->z, dx / length, dz / length, p->y) >= TUNNEL_COVER;
+}
+
+/* The longest covered stretch of each line becomes a tunnel. */
+static void flag_tunnels(Router *r)
+{
+	F3DSGen *g = r->g;
+	F3DSWorld *w = g->w;
+	w->tunnelCount = 0;
+	for (int n = 0; n < g->lineCount; ++n) {
+		int first = 0, segments = 0;
+		for (int k = 0; k < w->roadCount; ++k) {
+			const F3DSRoad *road = &w->roads[k];
+			int run = 0;
+			for (int i = 0; i < road->count; ++i) {
+				if (!bored_sample(g, &g->lines[n], &w->samples[road->first + i])) {
+					run = 0;
+					continue;
+				}
+				if (run++ > segments) {
+					segments = run - 1;
+					first = road->first + i - segments;
+				}
+			}
+		}
+		if (segments * WORLD_ROAD_SPACING < TUNNEL_SHORTEST - WORLD_ROAD_SPACING)
+			continue;
+		F3DSTunnel *t = &w->tunnels[w->tunnelCount++];
+		memset(t, 0, sizeof(*t));
+		t->first = (uint16_t)first;
+		t->last = (uint16_t)(first + segments);
+		for (int s = t->first; s < t->last; ++s)
+			w->samples[s].flags |= F3DS_SAMPLE_TUNNEL;
+	}
+}
+
 /* -------------------------------------------------------------- pipeline -- */
 
 static void lay_network(Router *r)
@@ -1138,7 +1429,11 @@ static void lay_network(Router *r)
 		gen_report(g, 50 + i * 14 / ringCount, "Route principale");
 	}
 
-	/* 3. Secondary roads: points of interest and a mountain crossing. */
+	/* 3. Tunnels through the hills, joined to the settlements. */
+	gen_report(g, 64, "Tunnels");
+	tunnels(r, ring, ringCount, &route);
+
+	/* 4. Secondary roads: points of interest and a mountain crossing. */
 	const F3DSSite *view = NULL;
 	for (int i = 0; i < w->siteCount; ++i)
 		if (w->sites[i].kind == F3DS_SITE_VIEWPOINT)
@@ -1172,7 +1467,7 @@ static void lay_network(Router *r)
 	}
 	gen_report(g, 70, "Pistes de rallye");
 
-	/* 4. Dirt trails into the wild, looping back where possible. */
+	/* 5. Dirt trails into the wild, looping back where possible. */
 	int trails = 0;
 	const int wanted = gen_clampi(w->km - 1, 1, 9);
 	for (int k = 0; k < ringCount * 2 && trails < wanted && ringCount > 0; ++k) {
@@ -1199,7 +1494,7 @@ static void lay_network(Router *r)
 		}
 	}
 
-	/* 5. Hidden narrow passages: shortcuts through wild country between two
+	/* 6. Hidden narrow passages: shortcuts through wild country between two
 	 * existing roads. */
 	const float reach = clampf(g->scale, 0.4f, 1.3f);
 	for (int i = 0, made = 0; i < 200 && made < 3; ++i) {
@@ -1207,10 +1502,10 @@ static void lay_network(Router *r)
 		int from = -1, to = -1;
 		/* The next road nodes after two random places. */
 		for (int k = 0; k < r->nodes && from < 0; ++k)
-			if (r->mask[(a + k) % r->nodes])
+			if (r->mask[(a + k) % r->nodes] && !r->tunnel[(a + k) % r->nodes])
 				from = (a + k) % r->nodes;
 		for (int k = 0; k < r->nodes && to < 0; ++k)
-			if (r->mask[(b + k) % r->nodes])
+			if (r->mask[(b + k) % r->nodes] && !r->tunnel[(b + k) % r->nodes])
 				to = (b + k) % r->nodes;
 		if (from < 0 || to < 0)
 			break;
@@ -1245,13 +1540,14 @@ bool gen_roads(F3DSGen *g)
 	r.types = calloc(n, 4);
 	r.from = malloc(n);
 	r.closed = malloc(n);
+	r.tunnel = calloc(n, 1);
 	r.heap = malloc(sizeof(Item) * (size_t)r.heapCapacity);
 	r.path = malloc(sizeof(int32_t) * PIECE_MAX);
 	r.px = malloc(sizeof(float) * PIECE_MAX * 5);
 	Chain *chains = NULL;
 	int32_t *list = NULL;
 	bool ok = r.height && r.nodeY && r.cost && r.anchor && r.run && r.parent && r.blocked &&
-		r.river && r.mask && r.types && r.from && r.closed && r.heap && r.path && r.px;
+		r.river && r.mask && r.types && r.from && r.closed && r.tunnel && r.heap && r.path && r.px;
 	if (!ok)
 		goto done;
 	r.pz = r.px + PIECE_MAX;
@@ -1269,6 +1565,7 @@ bool gen_roads(F3DSGen *g)
 	}
 	close_islets(&r);
 	w->routeRetries = w->routeFailures = 0;
+	g->lineCount = 0;
 	lay_network(&r);
 	prune(&r);
 
@@ -1302,6 +1599,7 @@ bool gen_roads(F3DSGen *g)
 		}
 		count = lay_samples(&r, chains, count, list);
 		profile_roads(&r, chains, list);
+		flag_tunnels(&r);
 		ok = list_junctions(&r, chains, list);
 		if (ok)
 			classify(w);
@@ -1321,6 +1619,7 @@ done:
 	free(r.types);
 	free(r.from);
 	free(r.closed);
+	free(r.tunnel);
 	free(r.heap);
 	free(r.path);
 	free(r.px);
@@ -1388,6 +1687,25 @@ bool gen_road_index(F3DSGen *g)
 #define NO_CORE 255u
 #define BAND 192
 
+/* How far beside a tunnel the hill is left untouched. */
+#define BORED_SIDE 14.0f
+
+/* Whether a ground vertex lies over a tunnel: nothing may dig there. */
+static bool over_tunnel(const F3DSWorld *w, float x, float z)
+{
+	for (int i = 0; i < w->tunnelCount; ++i) {
+		const F3DSRoadSample *a = &w->samples[w->tunnels[i].first];
+		const F3DSRoadSample *b = &w->samples[w->tunnels[i].last];
+		const float dx = b->x - a->x, dz = b->z - a->z;
+		const float length = hypotf(dx, dz);
+		const float s = ((x - a->x) * dx + (z - a->z) * dz) / length;
+		const float l = ((z - a->z) * dx - (x - a->x) * dz) / length;
+		if (s > 0.5f && s < length - 0.5f && fabsf(l) < BORED_SIDE)
+			return true;
+	}
+	return false;
+}
+
 /* Grid vertices within "reach" of a segment, restricted to rows j0..j1. */
 static bool segment_box(const F3DSWorld *w, const F3DSRoadSample *a, const F3DSRoadSample *b,
 	float reach, int *i0, int *i1, int *j0, int *j1)
@@ -1425,7 +1743,8 @@ bool gen_carve_roads(F3DSGen *g)
 		memset(weight, 0, n);
 		for (int s = 0; s + 1 < w->sampleCount; ++s) {
 			const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
-			if ((a->flags & F3DS_SAMPLE_LAST) || ((a->flags & b->flags) & F3DS_SAMPLE_BRIDGE))
+			if ((a->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_TUNNEL)) ||
+			    ((a->flags & b->flags) & F3DS_SAMPLE_BRIDGE))
 				continue;
 			const float half = road_half_width(a->type);
 			const float inner = half + 11.4f, outer = half + 30.0f;
@@ -1470,6 +1789,8 @@ bool gen_carve_roads(F3DSGen *g)
 					target = lerpf(*h, blend[k] * WORLD_HEIGHT_UNIT, weight[k] / 255.0f);
 				else
 					continue;
+				if (over_tunnel(w, gen_x(g, i), gen_x(g, j)))
+					continue;
 				/* Never fill in a river or lake bed. */
 				const float water = g->wlevel[gen_bindex(g, gen_x(g, i), gen_x(g, j))];
 				if (water != WORLD_DRY && *h < water)
@@ -1485,7 +1806,8 @@ bool gen_carve_roads(F3DSGen *g)
 	 * must not poke through the lower one. */
 	for (int s = 0; s + 1 < w->sampleCount; ++s) {
 		const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
-		if ((a->flags & F3DS_SAMPLE_LAST) || ((a->flags & b->flags) & F3DS_SAMPLE_BRIDGE))
+		if ((a->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_TUNNEL)) ||
+		    ((a->flags & b->flags) & F3DS_SAMPLE_BRIDGE))
 			continue;
 		const float half = road_half_width(a->type);
 		const float reach = half + 4.5f;
@@ -1499,7 +1821,7 @@ bool gen_carve_roads(F3DSGen *g)
 				const float u = len2 > 0.0f ?
 					clampf(((x - a->x) * dx + (z - a->z) * dz) / len2, 0.0f, 1.0f) : 0.0f;
 				const float d = hypotf(x - a->x - dx * u, z - a->z - dz * u);
-				if (d >= reach)
+				if (d >= reach || over_tunnel(w, x, z))
 					continue;
 				const float top = lerpf(a->y, b->y, u) - 0.12f + 0.25f * fmaxf(d - half, 0.0f);
 				float *h = &g->h[(size_t)j * w->n + i];
@@ -1507,4 +1829,32 @@ bool gen_carve_roads(F3DSGen *g)
 			}
 	}
 	return true;
+}
+
+void gen_portals(F3DSWorld *w)
+{
+	for (int i = 0; i < w->tunnelCount; ++i) {
+		F3DSTunnel *t = &w->tunnels[i];
+		const F3DSRoadSample *a = &w->samples[t->first], *b = &w->samples[t->last];
+		const float length = hypotf(b->x - a->x, b->z - a->z);
+		t->length = length;
+		for (int e = 0; e < 2; ++e) {
+			F3DSPortal *p = &t->portal[e];
+			const F3DSRoadSample *m = e ? b : a;
+			const float sign = e ? -1.0f : 1.0f;
+			p->x = m->x;
+			p->z = m->z;
+			p->y = m->y;
+			p->fx = sign * (b->x - a->x) / length;
+			p->fz = sign * (b->z - a->z) / length;
+			p->half = road_half_width(m->type) + TUNNEL_SIDE;
+			/* High enough to hold the vault and the ground just behind. */
+			float top = p->y + TUNNEL_CEILING + 0.7f;
+			for (float s = 0.0f; s <= 4.0f; s += 4.0f)
+				for (float l = -p->half; l <= p->half; l += p->half * 0.5f)
+					top = fmaxf(top, world_terrain_height(w, p->x + p->fx * s - p->fz * l,
+						p->z + p->fz * s + p->fx * l) + 0.3f);
+			p->top = fminf(top, p->y + TUNNEL_CEILING + 3.5f);
+		}
+	}
 }

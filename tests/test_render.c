@@ -644,9 +644,11 @@ static void drawn_ground(const F3DSWorld *w)
 	for (int s = 0; s + 1 < w->sampleCount; s += 7) {
 		const F3DSRoadSample *p = &w->samples[s];
 		if (p->flags & F3DS_SAMPLE_LAST) continue;
-		const float lift = world_deck_lift(w, p->x, p->z);
+		const float at = p->y + 0.5f;
+		const float lift = world_deck_lift_at(w, p->x, p->z, at);
 		sunk += !(lift >= 0.085f && lift <= 0.15f) ||
-			world_visual_height(w, p->x, p->z) < world_height(w, p->x, p->z) + 0.085f;
+			world_visual_height_at(w, p->x, p->z, at) <
+				world_height_at(w, p->x, p->z, at) + 0.085f;
 		checked++;
 	}
 	CHECKF(checked > 100 && sunk == 0, "%d of %d road points", sunk, checked);

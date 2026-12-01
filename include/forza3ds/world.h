@@ -11,7 +11,7 @@
 #include "vehicle.h"
 
 /* Bump when the same seed no longer produces the same island. */
-#define WORLD_GEN_VERSION 3u
+#define WORLD_GEN_VERSION 4u
 
 /* The side is chosen in "kilometres" of 1024 m, four sectors each. */
 #define WORLD_KM_MIN 2
@@ -35,6 +35,18 @@
 #define WORLD_BUILDING_LIMIT 3200
 #define WORLD_FALL_MAX 48
 #define WORLD_RAMP_MAX 24
+#define WORLD_TUNNEL_MAX 8
+/* Inside a tunnel the floor reaches this far past the road on each side, the
+ * vault this high above it. A point higher than TUNNEL_ABOVE over the road is
+ * on the hill, not in the tunnel. */
+#define TUNNEL_SIDE 1.0f
+#define TUNNEL_WALL 4.0f
+#define TUNNEL_CEILING 5.8f
+#define TUNNEL_ABOVE 6.2f
+/* Length of the cutting in front of a portal and of the roof behind it that
+ * are built as masonry, and how far past the walls the terrain is removed. */
+#define PORTAL_REACH 12.0f
+#define PORTAL_MARGIN 0.6f
 
 typedef enum {
 	F3DS_BIOME_OCEAN = 0,
@@ -76,6 +88,7 @@ typedef enum {
 #define F3DS_SAMPLE_LAST   1u   /* no segment starts here */
 #define F3DS_SAMPLE_BRIDGE 2u
 #define F3DS_SAMPLE_JUNCTION 4u /* the segment lies inside a junction */
+#define F3DS_SAMPLE_TUNNEL 8u   /* the segment runs under the ground */
 
 typedef struct {
 	float x, z, y;
@@ -100,6 +113,22 @@ typedef struct {
 	uint8_t arms;
 	uint8_t reserved[3];
 } F3DSJunction;
+
+/* The mouth of a tunnel: the middle of the road in the plane of the portal,
+ * the direction leading inside and the height of the top of its facade. */
+typedef struct {
+	float x, z, y;
+	float fx, fz;
+	float half;       /* of the tunnel, walls included */
+	float top;
+} F3DSPortal;
+
+/* A straight stretch of road bored through a hill: segments first..last-1. */
+typedef struct {
+	uint16_t first, last;
+	float length;
+	F3DSPortal portal[2];
+} F3DSTunnel;
 
 typedef enum {
 	F3DS_SITE_CITY = 0,
@@ -194,6 +223,8 @@ typedef struct {
 	int fallCount;
 	F3DSRamp ramps[WORLD_RAMP_MAX];
 	int rampCount;
+	F3DSTunnel tunnels[WORLD_TUNNEL_MAX];
+	int tunnelCount;
 
 	float spawnX, spawnZ, spawnYaw;
 
@@ -218,11 +249,28 @@ size_t world_memory(const F3DSWorld *w);
 /* Checksum of the structure (relief, water, roads, buildings). */
 uint32_t world_checksum(const F3DSWorld *w);
 
+/* The queries ending in "_at" take the height of whoever asks: below the
+ * vault of a tunnel they answer for the tunnel, otherwise for the ground and
+ * the roads on top of it, like the plain ones. */
+
 /* Ground mesh height: exactly the triangles that are drawn. */
 float world_terrain_height(const F3DSWorld *w, float x, float z);
 /* Height the car drives on: road deck where there is one. */
 float world_height(const F3DSWorld *w, float x, float z);
+float world_height_at(const F3DSWorld *w, float x, float z, float refY);
 F3DSSurface world_surface(const F3DSWorld *w, float x, float z);
+F3DSSurface world_surface_at(const F3DSWorld *w, float x, float z, float refY);
+/* The tunnel holding a point at height refY, or -1. "along" receives the
+ * distance from the first portal, "across" the offset from the middle
+ * (positive to the right of someone going from the first portal). */
+int world_tunnel_at(const F3DSWorld *w, float x, float z, float refY, float *along,
+	float *across);
+/* The portal whose cutting or roof covers (x, z), widened by "margin": its
+ * tunnel times two, plus its end. "s" is the distance past the portal plane
+ * towards the inside, "l" the offset to its right. Returns -1 elsewhere. */
+int world_portal_at(const F3DSWorld *w, float x, float z, float margin, float *s, float *l);
+/* Height of the roof behind a portal at distance s inside and offset l. */
+float world_portal_roof(const F3DSWorld *w, const F3DSPortal *p, float s, float l);
 F3DSBiome world_biome(const F3DSWorld *w, float x, float z);
 /* Ramp covering (x, z): its extra height above the road, or -1. */
 float world_ramp_height(const F3DSWorld *w, float x, float z);
@@ -238,8 +286,11 @@ typedef struct {
 	float x, z;       /* closest point */
 } F3DSRoadHit;
 
-/* Closest road segment within "reach" metres (at most one road cell). */
+/* Closest road segment within "reach" metres (at most one road cell), tunnels
+ * left out unless asked from inside. */
 bool world_road_nearest(const F3DSWorld *w, float x, float z, float reach, F3DSRoadHit *hit);
+bool world_road_nearest_at(const F3DSWorld *w, float x, float z, float reach, float refY,
+	F3DSRoadHit *hit);
 /* Closest road anywhere (slow, for placing the car). */
 bool world_road_search(const F3DSWorld *w, float x, float z, F3DSRoadHit *hit);
 
@@ -248,8 +299,10 @@ float road_half_width(int type);
 static inline float road_deck_lift(int type) { return 0.09f + (F3DS_ROAD_HIDDEN - type) * 0.014f; }
 /* The same at a point (decks and ramps), fading out just past the edges. */
 float world_deck_lift(const F3DSWorld *w, float x, float z);
+float world_deck_lift_at(const F3DSWorld *w, float x, float z, float refY);
 /* Height of what is on screen at a point: terrain, road deck or ramp. */
 float world_visual_height(const F3DSWorld *w, float x, float z);
+float world_visual_height_at(const F3DSWorld *w, float x, float z, float refY);
 const char *world_biome_name(F3DSBiome b);
 
 #endif

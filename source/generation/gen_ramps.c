@@ -20,8 +20,9 @@ static bool straight(const F3DSWorld *w, int k)
 	const float yaw = atan2f(p[1].x - p[0].x, p[1].z - p[0].z);
 	for (int i = -SEGMENTS_BEFORE; i < SEGMENTS_AFTER; ++i) {
 		const F3DSRoadSample *a = &p[i], *b = a + 1;
-		if ((a->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) ||
-		    (b->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) ||
+		if ((a->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION |
+		    F3DS_SAMPLE_TUNNEL)) || (b->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION |
+		    F3DS_SAMPLE_TUNNEL)) || world_portal_at(w, a->x, a->z, 20.0f, NULL, NULL) >= 0 ||
 		    a->type != p->type)
 			return false;
 		const float len = hypotf(b->x - a->x, b->z - a->z);
