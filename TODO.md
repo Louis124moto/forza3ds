@@ -47,13 +47,25 @@ Demande du porteur du projet, précisée le soir même (cel shading « BD marqu�
 - [ ] Aspect du cel shading et des contours sur l'écran de la console ; durée du changement de style.
 - [ ] Coût de l'anticrénelage x2 et x4 et des grandes distances de détail sur Old 3DS et New 3DS.
 
+## Sons, météo et tunnels — 01/12/2026
+Décisions du porteur du projet : sons et ambiances avant l'import OBJ et les courses ; pluie ajoutée ; vrais tunnels percés sous la montagne ; sons de roulement et de pluie créés par le code, enregistrements libres de droit pour la nature.
+
+### Tunnels
+- [ ] Vrais tunnels sous la montagne générés avec le réseau routier : portails, voûte, parois, éclairage, collisions, caméra qui reste à l'intérieur, visibles sur la carte.
+
+### Météo
+- [ ] Réglage « Météo » : Auto (défaut, averses de temps en temps), Soleil ou Pluie.
+- [ ] Pluie visible (ciel couvert, gouttes, route mouillée) ; il ne pleut pas sous les tunnels.
+- [ ] Sol mouillé réellement plus glissant.
+
+### Sons
+- [ ] Ambiances nature à partir d'enregistrements libres de droit (licences notées dans le dépôt).
+- [ ] Voir aussi « Interface, audio et sauvegarde » : surfaces, sol mouillé, son 3D, réverbération.
+
 ## Points à clarifier avec le porteur du projet
-- Pluie : « soleil uniquement » contre « adapter les sons à la pluie et aux surfaces mouillées ». Non implémenté.
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.
-- Boîte de vitesses : 10 rapports au maximum (le texte demande de ne pas plafonner les réglages).
 - Garage Libre : sauvegarde manuelle depuis l'atelier.
 - « Qualité des textures » : les textures sont générées par le code, en une seule qualité ; aucun réglage n'est proposé.
-- Réparations : une voiture retournée plus de 2 s est remise sur ses roues (dégâts conservés) ; « Replacer sur la route », le voyage rapide et la sortie d'eau réparent le train. À confirmer.
 - Mesures : journal sur carte SD avec `make PROFILE=1`, aucun panneau de statistiques en jeu.
 
 ## Objectif
@@ -73,7 +85,7 @@ Jeu de conduite 3D natif pour New Nintendo 3DS, écrit en C avec devkitARM, libc
 - [ ] Mélange d'exploration automobile, de conduite simulation et de courses.
 - [ ] Grande île fictive d'inspiration japonaise, montagneuse et découpée en plusieurs péninsules.
 - [ ] Biomes : montagnes, forêts, bambouseraies, campagnes, villages, villes, zones industrielles, côtes, plages, lacs et rivières.
-- [ ] Ambiance contemplative et colorée, soleil uniquement et cycle jour/nuit rapide.
+- [ ] Ambiance contemplative et colorée, soleil et pluie (décision du 01/12) et cycle jour/nuit rapide.
 - [ ] Disciplines : route, drift, montagne, rallye/off-road et contre-la-montre.
 - [ ] Garage 3D, collection de voitures, personnalisations visuelles et mécaniques.
 - [ ] Véhicules abandonnés placés selon les biomes et les bâtiments, restaurés automatiquement à la découverte.
@@ -240,12 +252,12 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - [x] Créer un véritable atelier accessible en jeu, avec une interface permettant de régler individuellement les paramètres de préparation moteur.
 - [x] Permettre de remplacer et configurer individuellement les pièces moteur (turbo, admission, échappement, injecteurs, pistons, arbre à cames, etc.), avec des effets cohérents sur les performances et la sonorité.
 - [ ] Ne pas imposer de plafond artificiel aux réglages de préparation (pression de turbo, régime maximal et autres paramètres) ; faire ressentir clairement chaque modification dans le comportement du véhicule et la rendre nettement audible dans le son du moteur.
-- [x] Permettre le réglage détaillé de la boîte de vitesses dans l'atelier : nombre de rapports, rapports individuels et démultiplication finale, avec des effets réels sur l'accélération, la vitesse et le comportement du véhicule.
+- [x] Permettre le réglage détaillé de la boîte de vitesses dans l'atelier : nombre de rapports (10 au maximum, décision du 01/12), rapports individuels et démultiplication finale, avec des effets réels sur l'accélération, la vitesse et le comportement du véhicule.
 - [x] Permettre le réglage des différentiels avant, central et arrière dans l'atelier, notamment leur taux de blocage et la répartition du couple, avec des effets réels sur la motricité et le comportement du véhicule.
 - [x] Permettre le réglage individuel des suspensions dans l'atelier : hauteur, raideur des ressorts, compression et détente des amortisseurs, avec des effets réels sur la tenue de route et le comportement.
 - [x] Proposer plusieurs types de pneus (route, sport, semi-slick, slick, rallye et tout-terrain), chacun avec des propriétés physiques distinctes influençant réellement l'adhérence et le comportement du véhicule.
 - [ ] Ajouter découverte et restauration automatique des véhicules abandonnés.
-- [ ] Gérer réparations et pièces récupérées/achetées.
+- [ ] Gérer réparations et pièces récupérées/achetées. Décision du 01/12 : réparation automatique en mode Libre seulement (voiture replacée, voyage rapide, sortie d'eau) ; en Progression les dégâts restent jusqu'à une réparation payante.
 - [ ] Ne pas implémenter d'usure générale permanente.
 
 ## Interface, audio et sauvegarde
