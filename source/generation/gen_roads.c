@@ -69,7 +69,7 @@ static const float radius_limit[F3DS_ROAD_TYPE_COUNT] = { 30.0f, 20.0f, 14.0f, 1
 
 float road_half_width(int type)
 {
-	static const float half[F3DS_ROAD_TYPE_COUNT] = { 5.0f, 4.2f, 4.2f, 3.0f, 2.4f };
+	static const float half[F3DS_ROAD_TYPE_COUNT] = { 6.5f, 5.5f, 5.5f, 4.0f, 3.1f };
 	return half[(unsigned)type < F3DS_ROAD_TYPE_COUNT ? type : 0];
 }
 

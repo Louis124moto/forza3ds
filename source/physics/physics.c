@@ -142,11 +142,28 @@ float physics_surface_relief(F3DSSurface surface, float x, float z)
 	return h;
 }
 
-float physics_steering_lock(const F3DSVehicleDef *d, float speed)
+/* "slide" is the angle (rad) between where the car points and where it goes:
+ * the lock may grow by that much, to catch a slide. */
+static float steering_lock(const F3DSVehicleDef *d, float speed, float slide)
 {
 	const float fast = fminf(0.21f, d->maxSteerAngle);
 	const float v = fabsf(speed) / 13.0f;
-	return fast + (d->maxSteerAngle - fast) / (1.0f + v * v);
+	const float lock = fast + (d->maxSteerAngle - fast) / (1.0f + v * v);
+	/* Around 50 km/h the full lock asks for far more than the tires give: the
+	 * front slides in every bend. Up to about 60 km/h the lock is held to what
+	 * the grip carries (about a g, plus the slip angle of the tires); the cap
+	 * fades out by 90 km/h, so fast driving keeps its feel. */
+	const float u = fabsf(speed);
+	const float grip = 0.05f + d->wheelBase * 7.0f / fmaxf(u * u, 1.0f) +
+		1.3f * fmaxf(fabsf(slide) - 0.08f, 0.0f);
+	const float t = clampf((u - 17.0f) / 8.0f, 0.0f, 1.0f);
+	const float fade = t * t * (3.0f - 2.0f * t);
+	return lerpf(fminf(lock, grip), lock, fade);
+}
+
+float physics_steering_lock(const F3DSVehicleDef *d, float speed)
+{
+	return steering_lock(d, speed, 0.0f);
 }
 
 static void sample_plane(Plane *p, const F3DSGround *g, float x, float z)
@@ -757,7 +774,7 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 	 * understeer, oversteer and counter-steering are the tires' and the
 	 * driver's business. */
 	const float command = -clampf(in->steer, -1.0f, 1.0f);
-	const float wanted = command * physics_steering_lock(d, u);
+	const float wanted = command * steering_lock(d, u, atan2f(s->lateralSpeed, fmaxf(fabsf(u), 1.0f)));
 	/* The hands move a little more gently the faster the car goes. */
 	const float hands = d->steerRate / (1.0f + fmaxf(fabsf(u) - 15.0f, 0.0f) * 0.035f);
 	s->steerAngle = approachf(s->steerAngle, wanted, hands * dt);
