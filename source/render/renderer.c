@@ -483,6 +483,7 @@ static void texture_environment(int material)
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
 		break;
 	case F3DS_MAT_ROAD:
+	case F3DS_MAT_TUNNEL:
 		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		break;
 	case F3DS_MAT_SOLID:
@@ -525,7 +526,8 @@ static C3D_Tex *main_texture(int material)
 	switch (material) {
 	case F3DS_MAT_TERRAIN:
 	case F3DS_MAT_SOLID: return &s_textures[F3DS_TEX_GROUND];
-	case F3DS_MAT_ROAD: return &s_textures[F3DS_TEX_ROAD];
+	case F3DS_MAT_ROAD:
+	case F3DS_MAT_TUNNEL: return &s_textures[F3DS_TEX_ROAD];
 	case F3DS_MAT_BUILDING: return &s_textures[F3DS_TEX_BUILDING];
 	case F3DS_MAT_FOLIAGE: return &s_textures[F3DS_TEX_FOLIAGE];
 	case F3DS_MAT_SEA:

@@ -280,6 +280,8 @@ void test_world(void)
 		if (!s_app.world.height)
 			return;
 		s_app.worldReady = true;
+		s_app.ground.world = &s_app.world;
+		s_app.ground.y = 1e9f; /* open sky: ignore the vaults */
 		scenery_reset(&s_app.scenery, &s_app.world, false);
 		app_ground(&s_app, &s_ground);
 		start();

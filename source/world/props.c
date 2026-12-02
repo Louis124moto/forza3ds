@@ -166,7 +166,8 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 	float scale = rng_range(r, 0.75f, 1.35f);
 	const float yaw = rng_range(r, 0.0f, 2.0f * F3DS_PI), thin = rng_float(r) * 100.0f;
 	const F3DSBiome biome = plant_biome(w, x, z);
-	if (biome == F3DS_BIOME_OCEAN)
+	/* Nothing roots in the masonry of a tunnel mouth. */
+	if (biome == F3DS_BIOME_OCEAN || world_portal_at(w, x, z, 2.5f, NULL, NULL) >= 0)
 		return false;
 	const float cover = cover_of(w, biome, x, z);
 	float density = 0.0f;
@@ -338,7 +339,8 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 				/* Junctions stay free of roadside furniture. */
 				if ((int)((a->x + w->half) / WORLD_ROAD_CELL) != ci ||
 				    (int)((a->z + w->half) / WORLD_ROAD_CELL) != cj ||
-				    (a->flags & F3DS_SAMPLE_JUNCTION))
+				    (a->flags & (F3DS_SAMPLE_JUNCTION | F3DS_SAMPLE_TUNNEL)) ||
+				    world_portal_at(w, a->x, a->z, 2.0f, NULL, NULL) >= 0)
 					continue;
 				const float dx = b->x - a->x, dz = b->z - a->z;
 				const float len = hypotf(dx, dz);
@@ -538,12 +540,62 @@ static int keep(const F3DSCollider *c, float x, float z, float radius, F3DSColli
 	return n;
 }
 
+/* Half the thickness of the walls of a tunnel: more than a car covers in one
+ * simulation step, so that it is always pushed back inside. */
+#define WALL_HALF 1.5f
+
+/* The two walls of the tunnels around (x, z), as far as the retaining walls of
+ * their cuttings. They stop below the hill: a car up there passes over. */
+static int tunnel_walls(const F3DSWorld *w, float x, float z, float radius, F3DSCollider *out,
+	int max)
+{
+	int n = 0;
+	for (int i = 0; i < w->tunnelCount; ++i) {
+		const F3DSTunnel *t = &w->tunnels[i];
+		const F3DSPortal *a = &t->portal[0], *b = &t->portal[1];
+		const float dx = x - a->x, dz = z - a->z;
+		const float s = dx * a->fx + dz * a->fz;
+		const float l = dz * a->fx - dx * a->fz;
+		const float reach = radius + 6.0f;
+		if (s < -PORTAL_REACH - reach || s > t->length + PORTAL_REACH + reach ||
+		    fabsf(l) > a->half + 2.0f * WALL_HALF + reach)
+			continue;
+		for (int side = -1; side <= 1; side += 2) {
+			/* Inside, then the cutting at each end where it is deep enough
+			 * to need a wall. */
+			const float from[3] = { 0.0f, -PORTAL_REACH, t->length };
+			const float to[3] = { t->length, 0.0f, t->length + PORTAL_REACH };
+			for (int k = 0; k < 3 && n < max; ++k) {
+				const float lo = fmaxf(from[k], s - reach), hi = fminf(to[k], s + reach);
+				if (hi - lo < 0.05f)
+					continue;
+				const float mid = (lo + hi) * 0.5f;
+				const float y = lerpf(a->y, b->y, clampf(mid / t->length, 0.0f, 1.0f));
+				if (k) {
+					const float edge = side * (a->half + PORTAL_MARGIN);
+					const float at = k == 1 ? -PORTAL_REACH * 0.3f :
+						t->length + PORTAL_REACH * 0.3f;
+					if (world_terrain_height(w, a->x + a->fx * at - a->fz * edge,
+					    a->z + a->fz * at + a->fx * edge) < y + 0.7f)
+						continue;
+				}
+				const float off = side * (a->half + WALL_HALF);
+				out[n++] = (F3DSCollider){ a->x + a->fx * mid - a->fz * off,
+					a->z + a->fz * mid + a->fx * off, WALL_HALF, (hi - lo) * 0.5f,
+					atan2f(a->fx, a->fz), y - 2.0f, y + TUNNEL_WALL + 0.8f,
+					F3DS_COLLIDER_BOX };
+			}
+		}
+	}
+	return n;
+}
+
 int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollider *out, int max)
 {
 	const F3DSWorld *w = s->world;
 	if (!w || !w->height)
 		return 0;
-	int n = 0;
+	int n = tunnel_walls(w, x, z, radius, out, max);
 	const int cx = (int)floorf((x + w->half) / WORLD_SECTOR);
 	const int cz = (int)floorf((z + w->half) / WORLD_SECTOR);
 	/* Buildings are few: look at every neighbouring sector. */

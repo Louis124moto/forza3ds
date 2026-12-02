@@ -21,10 +21,34 @@ static void notify(F3DSApp *app, const char *text)
 
 static F3DSVehicleDef *current_def(F3DSApp *app) { return &app->garage.def[app->garage.selected]; }
 
-static float ground_height(const void *ctx, float x, float z) { return world_height(ctx, x, z); }
-static F3DSSurface ground_surface(const void *ctx, float x, float z) { return world_surface(ctx, x, z); }
-static float ground_water(const void *ctx, float x, float z) { return world_water_level(ctx, x, z); }
-static float drawn_height(const void *ctx, float x, float z) { return world_visual_height(ctx, x, z); }
+/* How far above the point it stands on the car is taken to be. */
+#define BODY_HEIGHT 0.6f
+#define OPEN_SKY 1e9f
+
+typedef struct { const F3DSWorld *world; float y; } GroundRef;
+
+static float ground_height(const void *ctx, float x, float z)
+{
+	const GroundRef *g = ctx;
+	return world_height_at(g->world, x, z, g->y);
+}
+
+static F3DSSurface ground_surface(const void *ctx, float x, float z)
+{
+	const GroundRef *g = ctx;
+	return world_surface_at(g->world, x, z, g->y);
+}
+
+static float ground_water(const void *ctx, float x, float z)
+{
+	return world_water_level(((const GroundRef *)ctx)->world, x, z);
+}
+
+static float drawn_height(const void *ctx, float x, float z)
+{
+	const GroundRef *g = ctx;
+	return world_visual_height_at(g->world, x, z, g->y);
+}
 
 void app_ground(const F3DSApp *app, F3DSGround *out)
 {
@@ -32,14 +56,18 @@ void app_ground(const F3DSApp *app, F3DSGround *out)
 	memset(out, 0, sizeof(*out));
 	if (!app->worldReady)
 		return;
-	out->ctx = &app->world;
+	out->ctx = &app->ground;
 	out->height = ground_height;
 	out->surface = ground_surface;
 	out->water = ground_water;
 }
 
-static void place_car(F3DSApp *app, float x, float z, float yaw)
+/* "level" is the height the car is dropped from: it picks the floor of a
+ * tunnel or the hill above it. */
+static void place_car(F3DSApp *app, float x, float z, float yaw, float level)
 {
+	app->ground.world = &app->world;
+	app->ground.y = level;
 	F3DSGround ground;
 	app_ground(app, &ground);
 	app->car.visualModelId = app->garage.selected;
@@ -47,6 +75,7 @@ static void place_car(F3DSApp *app, float x, float z, float yaw)
 	app->prevPos = app->car.pos;
 	app->prevYaw = app->car.yaw;
 	app->prevOrient = app->car.orient;
+	app->ground.y = app->car.pos.y + BODY_HEIGHT;
 	app->pendingGearUp = app->pendingGearDown = 0;
 	app->camera.orbitYaw = 0.0f;
 	app->camera.wasStopped = true;
@@ -57,7 +86,7 @@ static void place_car(F3DSApp *app, float x, float z, float yaw)
 
 static void place_car_at_start(F3DSApp *app)
 {
-	place_car(app, app->world.spawnX, app->world.spawnZ, app->world.spawnYaw);
+	place_car(app, app->world.spawnX, app->world.spawnZ, app->world.spawnYaw, OPEN_SKY);
 }
 
 /* Puts the car back on the closest road, heading the way it already was. */
@@ -72,7 +101,7 @@ static void place_car_on_road(F3DSApp *app)
 	float yaw = atan2f(b->x - a->x, b->z - a->z);
 	if (fabsf(wrap_angle(yaw - app->car.yaw)) > 0.5f * F3DS_PI)
 		yaw = wrap_angle(yaw + F3DS_PI);
-	place_car(app, hit.x, hit.z, yaw);
+	place_car(app, hit.x, hit.z, yaw, hit.y + BODY_HEIGHT);
 }
 
 static void camera_from_settings(F3DSApp *app)
@@ -492,7 +521,7 @@ static void update_travel(F3DSApp *app)
 		resume_drive(app);
 	} else if (app->input.menuConfirm) {
 		const F3DSSite *site = &app->world.sites[app->selected];
-		place_car(app, site->roadX, site->roadZ, site->roadYaw);
+		place_car(app, site->roadX, site->roadZ, site->roadYaw, OPEN_SKY);
 		resume_drive(app);
 		notify(app, site->name);
 	}
@@ -528,13 +557,15 @@ static void update_drive(F3DSApp *app, int steps)
 		app->prevPos = app->car.pos;
 		app->prevYaw = app->car.yaw;
 		app->prevOrient = app->car.orient;
+		app->ground.y = app->car.pos.y + BODY_HEIGHT;
 		physics_step(current_def(app), &app->car, &step, &ground, app->loop.dt);
 		collision_resolve(current_def(app), &app->car, near, obstacles);
 		impact = fmaxf(impact, app->car.impact);
 	}
 	if (steps > 0) {
 		app->car.impact = impact;
-		const F3DSGround drawn = { .ctx = &app->world, .height = app->worldReady ? drawn_height : NULL };
+		app->ground.y = app->car.pos.y + BODY_HEIGHT;
+		const F3DSGround drawn = { .ctx = &app->ground, .height = app->worldReady ? drawn_height : NULL };
 		effects_update(&app->effects, current_def(app), &app->car, &drawn, steps * app->loop.dt);
 	}
 	if (app->car.submerged > SUNK_LIMIT || fabsf(app->car.pos.x) > app->world.half - 8.0f ||
@@ -660,8 +691,11 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		/* The chase view stays above the ground behind the car. */
 		if (app->camera.mode == F3DS_CAM_CHASE && app->worldReady) {
 			const float x = app->camera.eye.x, z = app->camera.eye.z;
-			app->camera.eye.y = fmaxf(app->camera.eye.y, fmaxf(world_height(&app->world, x, z),
-				world_water_level(&app->world, x, z)) + 0.6f);
+			const float level = app->car.pos.y + BODY_HEIGHT;
+			app->camera.eye.y = fmaxf(app->camera.eye.y, fmaxf(world_height_at(&app->world, x, z,
+				level), world_water_level(&app->world, x, z)) + 0.6f);
+			/* It follows the car through tunnels instead of cutting walls. */
+			world_tunnel_clamp(&app->world, level, 0.35f, &app->camera.eye);
 		}
 	} else if (app->screen == F3DS_SCREEN_PAUSE || (over_drive(app) && !in_garage(app))) {
 		/* Preview camera settings without letting the pause inputs move it. */
@@ -740,16 +774,17 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->effects = &app->effects;
 	/* Roads are drawn a little above the ground the wheels roll on: show the
 	 * car, its shadow and the camera riding on that surface. */
-	const float lift = world_deck_lift(&app->world, v->pos.x, v->pos.z);
+	const float level = v->pos.y + BODY_HEIGHT;
+	const float lift = world_deck_lift_at(&app->world, v->pos.x, v->pos.z, level);
 	v->pos.y += lift;
 	v->eye.y += lift;
 	v->target.y += lift;
-	v->groundY = world_height(&app->world, v->pos.x, v->pos.z) + lift;
+	v->groundY = world_height_at(&app->world, v->pos.x, v->pos.z, level) + lift;
 	const float e = 1.0f;
-	const float dx = world_height(&app->world, v->pos.x + e, v->pos.z) -
-		world_height(&app->world, v->pos.x - e, v->pos.z);
-	const float dz = world_height(&app->world, v->pos.x, v->pos.z + e) -
-		world_height(&app->world, v->pos.x, v->pos.z - e);
+	const float dx = world_height_at(&app->world, v->pos.x + e, v->pos.z, level) -
+		world_height_at(&app->world, v->pos.x - e, v->pos.z, level);
+	const float dz = world_height_at(&app->world, v->pos.x, v->pos.z + e, level) -
+		world_height_at(&app->world, v->pos.x, v->pos.z - e, level);
 	/* Sides and backs of ramps are steps, not slopes. */
 	v->groundNormal = fvec3_normalize(fvec3(-clampf(dx / (2.0f * e), -0.5f, 0.5f), 1.0f,
 		-clampf(dz / (2.0f * e), -0.5f, 0.5f)));

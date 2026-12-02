@@ -22,6 +22,7 @@ typedef struct {
 	C3D_Mtx projView;
 	FVec3 forward, right, up, light;
 	float tanH, tanV, secH, secV, far, skyRadius;
+	bool inTunnel;
 } Ctx;
 
 /* ------------------------------------------------------------ draw list -- */
@@ -135,11 +136,12 @@ static void lighting(Ctx *c)
 	}
 	static const F3DSMaterial own[] = { F3DS_MAT_EMISSIVE, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS,
 		F3DS_MAT_SHADOW, F3DS_MAT_CAR_SHADOW, F3DS_MAT_BLOB, F3DS_MAT_GLOW, F3DS_MAT_MARK,
-		F3DS_MAT_PARTICLE, F3DS_MAT_OUTLINE };
+		F3DS_MAT_PARTICLE, F3DS_MAT_OUTLINE, F3DS_MAT_TUNNEL };
 	for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); ++i)
 		set_light(&s->light[own[i]], black, white, 0.0f, 1.0f);
 	set_light(&s->light[F3DS_MAT_SKY], sky, d->horizon, 0.0f, 1.0f);
-	static const F3DSMaterial unfogged[] = { F3DS_MAT_SKY, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS };
+	static const F3DSMaterial unfogged[] = { F3DS_MAT_SKY, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS,
+		F3DS_MAT_TUNNEL };
 	for (unsigned i = 0; i < sizeof(unfogged) / sizeof(unfogged[0]); ++i)
 		s->light[unfogged[i]].fog[0] = s->light[unfogged[i]].fog[1] = 0.0f;
 
@@ -154,6 +156,16 @@ static void lighting(Ctx *c)
 	for (int i = 0; i < 3; ++i) {
 		s->fogColor[i] = d->horizon[i];
 		s->envTint[i] = garage ? garageEnv[i] : d->env[i];
+	}
+	/* Under a vault the car is lit by the lamps, not by the sky. */
+	if (c->inTunnel) {
+		static const float lamps[3] = { 0.34f, 0.28f, 0.18f }, bounce[3] = { 0.50f, 0.43f, 0.32f };
+		static const F3DSMaterial car[] = { F3DS_MAT_PAINT, F3DS_MAT_GLASS, F3DS_MAT_RIM,
+			F3DS_MAT_TRIM };
+		for (unsigned i = 0; i < sizeof(car) / sizeof(car[0]); ++i)
+			set_light(&s->light[car[i]], lamps, bounce, 0.22f, 0.78f);
+		for (int i = 0; i < 3; ++i)
+			s->envTint[i] = lamps[i] + bounce[i] * 0.5f;
 	}
 	s->windowGlow[0] = garage ? 0.0f : 0.95f * d->night;
 	s->windowGlow[1] = garage ? 0.0f : 0.74f * d->night;
@@ -342,7 +354,7 @@ static void add_car_shadows(Ctx *c)
 
 	/* The silhouette cast by the sun on the ground plane. */
 	const float facing = fvec3_dot(n, c->light);
-	if (v->garageScene || v->cockpit || c->day.shadow < 0.02f || facing < 0.2f)
+	if (v->garageScene || v->cockpit || c->inTunnel || c->day.shadow < 0.02f || facing < 0.2f)
 		return;
 	const FVec3 l = c->light;
 	const FVec3 g = fvec3_sub(fvec3(v->pos.x, ground + 0.09f, v->pos.z), v->eye);
@@ -461,11 +473,30 @@ static void add_part(Ctx *c, const Shown *shown, int count, int part, F3DSMateri
 			continue;
 		C3D_Mtx model;
 		sector_model(c, m, &model);
+		F3DSRange list[SECTOR_QUADS + SECTOR_HOLES_MAX + 1];
+		int pieces = 0;
+		for (int q = 0, h = 0; q < SECTOR_QUADS; ++q) {
+			if (!(mask >> q & 1))
+				continue;
+			F3DSRange r = part < 0 ? m->quad[q].terrain : m->quad[q].part[part];
+			if (part < 0) {
+				/* The shared terrain pattern, around the holes. */
+				const uint32_t end = r.start + r.count;
+				for (; h < m->holeCount && m->hole[h] < end; ++h) {
+					if (m->hole[h] < r.start)
+						continue;
+					if (m->hole[h] > r.start)
+						list[pieces++] = (F3DSRange){ r.start, m->hole[h] - r.start };
+					r.start = m->hole[h] + 6u;
+				}
+				r.count = end - r.start;
+			}
+			if (r.count)
+				list[pieces++] = r;
+		}
 		F3DSRange run = { 0, 0 };
-		for (int q = 0; q <= SECTOR_QUADS; ++q) {
-			F3DSRange r = { 0, 0 };
-			if (q < SECTOR_QUADS && (mask >> q & 1))
-				r = part < 0 ? m->quad[q].terrain : m->quad[q].part[part];
+		for (int k = 0; k <= pieces; ++k) {
+			const F3DSRange r = k < pieces ? list[k] : (F3DSRange){ 0, 0 };
 			if (r.count && run.count && run.start + run.count == r.start) {
 				run.count += r.count;
 				continue;
@@ -628,6 +659,8 @@ static void add_island(Ctx *c)
 		count = choose_sectors(c, shown, covered);
 		add_parked(c, shown, count);
 		add_part(c, shown, count, -1, F3DS_MAT_TERRAIN, WHITE);
+		add_part(c, shown, count, SPART_GROUND, F3DS_MAT_TERRAIN, WHITE);
+		add_part(c, shown, count, SPART_TUNNEL, F3DS_MAT_TUNNEL, WHITE);
 		add_part(c, shown, count, SPART_ROAD, F3DS_MAT_ROAD, WHITE);
 		add_part(c, shown, count, SPART_BUILDING, F3DS_MAT_BUILDING, WHITE);
 		if (c->v->outlines)
@@ -661,8 +694,10 @@ static void add_island(Ctx *c)
 		const float glow[4] = { 1.0f, 1.0f, 1.0f, 0.75f * c->day.night };
 		add_part(c, shown, count, SPART_GLOW, F3DS_MAT_GLOW, glow);
 	}
-	if (c->day.night > 0.25f) {
-		const float beam[4] = { 1.0f, 0.94f, 0.76f, 0.70f * c->day.night };
+	/* Headlights at night, and under a vault at any hour. */
+	const float dark = c->inTunnel ? fmaxf(c->day.night, 0.55f) : c->day.night;
+	if (dark > 0.25f) {
+		const float beam[4] = { 1.0f, 0.94f, 0.76f, 0.70f * dark };
 		pose(&model, c, fvec3(c->v->pos.x, c->v->groundY + 0.14f, c->v->pos.z),
 			basis_from_up(c->v->yaw, c->v->groundNormal));
 		add_static(c, F3DS_MAT_GLOW, c->m->beam, &model, beam, 0);
@@ -708,6 +743,8 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 		FVec3_New(v->up.x, v->up.y, v->up.z), false);
 	Mtx_Multiply(&c.projView, &projection, &view);
 
+	c.inTunnel = !v->garageScene && v->world &&
+		world_tunnel_at(v->world, v->pos.x, v->pos.z, v->pos.y + 0.6f, NULL, NULL) >= 0;
 	lighting(&c);
 	if (v->garageScene) {
 		s->clearColor = 0x20262EFF;

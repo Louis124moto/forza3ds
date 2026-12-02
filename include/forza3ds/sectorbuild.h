@@ -1,0 +1,50 @@
+/* Forza3DS - shared by the files that build sector meshes (private to
+ * render/). */
+#ifndef F3DS_SECTORBUILD_H
+#define F3DS_SECTORBUILD_H
+
+#include "sectormesh.h"
+
+#define HALF_SECTOR (WORLD_SECTOR * 0.5f)
+
+typedef struct {
+	const F3DSWorld *w;
+	const F3DSSector *props;
+	F3DSBuilder *b;
+	F3DSSectorMesh *m;
+	int sx, sz, lod, quad;
+	float ox, oz;
+	FVec3 sun;
+	/* Foliage: sun on a 32 m grid, share of the deep wood that fits in the
+	 * buffer, and the vertex where the foliage has to stop. */
+	float light[9][9], keep;
+	uint32_t foliageEnd;
+} F3DSBuild;
+
+static inline bool sector_in_quad(const F3DSBuild *c, float x, float z)
+{
+	const int qx = x - c->ox >= HALF_SECTOR, qz = z - c->oz >= HALF_SECTOR;
+	return qx + 2 * qz == c->quad;
+}
+
+static inline FVec3 sector_local(const F3DSBuild *c, float x, float y, float z)
+{
+	return fvec3(x - c->ox, y, z - c->oz);
+}
+
+/* Height of a vertex of the terrain grid of a level, and of the ground that
+ * level draws between its vertices. */
+float tunnel_grid_height(const F3DSWorld *w, int lod, float x, float z);
+float tunnel_drawn_ground(const F3DSWorld *w, int lod, float x, float z);
+/* Bottom of a skirt hanging at (x, z): never into a tunnel. */
+float tunnel_skirt_height(const F3DSWorld *w, float x, float z, float y);
+
+/* The terrain cells cut open by portals (recorded in the mesh) with what is
+ * left of them, and the ground over the roofs behind the facades. */
+void tunnel_ground_part(F3DSBuild *c);
+/* Facades and retaining walls, lit by the sun (road atlas). */
+void tunnel_masonry(F3DSBuild *c);
+/* The inside: road, walls, vault and lamps with their light painted on. */
+void tunnel_inside_part(F3DSBuild *c);
+
+#endif

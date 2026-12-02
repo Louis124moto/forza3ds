@@ -66,6 +66,9 @@ typedef struct {
 	bool worldReady;
 	bool loadPending;          /* the host must call app_load_world() */
 	uint32_t worldRevision;    /* bumps when the island or its plants change */
+	/* The island as the car meets it: "y" tells a tunnel from the hill over
+	 * it. */
+	struct { const F3DSWorld *world; float y; } ground;
 	int seedChoice;            /* edited on the island screen */
 	int sizeChoice;            /* its width in km, edited there too */
 	bool sizeReduced;          /* the last load had to make a smaller island */

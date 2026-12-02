@@ -1,11 +1,9 @@
-#include "sectormesh.h"
+#include "sectorbuild.h"
 #include <string.h>
 #include "catalog.h"
 #include "noise.h"
 #include "rng.h"
 #include "textures.h"
-
-#define HALF_SECTOR (WORLD_SECTOR * 0.5f)
 
 static const F3DSColor WHITE = { 1.0f, 1.0f, 1.0f };
 
@@ -169,7 +167,7 @@ static void terrain(const F3DSWorld *w, F3DSBuilder *b, int lod, float ox, float
 	for (int j = 0; j <= n; ++j)
 		for (int i = 0; i <= n; ++i) {
 			const float lx = i * step, lz = j * step, x = ox + lx, z = oz + lz;
-			const float y = world_terrain_height(w, x, z);
+			const float y = tunnel_grid_height(w, lod, x, z);
 			const float gx = (world_terrain_height(w, x + step, z) - world_terrain_height(w, x - step, z)) /
 				(2.0f * step);
 			const float gz = (world_terrain_height(w, x, z + step) - world_terrain_height(w, x, z - step)) /
@@ -190,7 +188,8 @@ static void terrain(const F3DSWorld *w, F3DSBuilder *b, int lod, float ox, float
 				return;
 			}
 			F3DSVertex v = b->data[base + g];
-			v.y -= lod == SECTOR_LOD0 ? 4.0f : 12.0f;
+			v.y = tunnel_skirt_height(w, ox + v.x, oz + v.z,
+				v.y - (lod == SECTOR_LOD0 ? 4.0f : 12.0f));
 			b->data[b->count++] = v;
 		}
 	b->factor = 1.0f;
@@ -199,43 +198,10 @@ static void terrain(const F3DSWorld *w, F3DSBuilder *b, int lod, float ox, float
 
 /* ------------------------------------------------------------- context -- */
 
-typedef struct {
-	const F3DSWorld *w;
-	const F3DSSector *props;
-	F3DSBuilder *b;
-	F3DSSectorMesh *m;
-	int sx, sz, lod, quad;
-	float ox, oz;
-	FVec3 sun;
-	/* Foliage: sun on a 32 m grid, share of the deep wood that fits in the
-	 * buffer, and the vertex where the foliage has to stop. */
-	float light[9][9], keep;
-	uint32_t foliageEnd;
-} Build;
+typedef F3DSBuild Build;
 
-static bool in_quad(const Build *c, float x, float z)
-{
-	const int qx = x - c->ox >= HALF_SECTOR, qz = z - c->oz >= HALF_SECTOR;
-	return qx + 2 * qz == c->quad;
-}
-
-static FVec3 local(const Build *c, float x, float y, float z) { return fvec3(x - c->ox, y, z - c->oz); }
-
-/* The ground as drawn by the coarse level: 16 m triangles. */
-static float coarse_height(const F3DSWorld *w, float x, float z)
-{
-	const float step = WORLD_SECTOR / TERRAIN1_CELLS;
-	const float fx = floorf((x + w->half) / step) * step - w->half;
-	const float fz = floorf((z + w->half) / step) * step - w->half;
-	const float u = (x - fx) / step, v = (z - fz) / step;
-	const float h00 = world_terrain_height(w, fx, fz), h11 = world_terrain_height(w, fx + step, fz + step);
-	if (u > v) {
-		const float h10 = world_terrain_height(w, fx + step, fz);
-		return h00 + (h10 - h00) * u + (h11 - h10) * v;
-	}
-	const float h01 = world_terrain_height(w, fx, fz + step);
-	return h00 + (h11 - h01) * u + (h01 - h00) * v;
-}
+#define in_quad sector_in_quad
+#define local sector_local
 
 /* ---------------------------------------------------------------- roads -- */
 
@@ -254,9 +220,13 @@ static float deck(const Build *c, float x, float z, float centre, float lift)
 {
 	if (c->lod == SECTOR_LOD0) {
 		const float ramp = world_ramp_height(c->w, x, z);
-		return world_height(c->w, x, z) - fmaxf(ramp, 0.0f) + lift;
+		return world_height_at(c->w, x, z, centre + 0.5f) - fmaxf(ramp, 0.0f) + lift;
 	}
-	return fmaxf(centre, coarse_height(c->w, x, z)) + 0.25f + lift;
+	/* In a cutting the road lies below the coarse ground, which is not drawn
+	 * there. */
+	if (c->w->tunnelCount && world_portal_at(c->w, x, z, 1.0f, NULL, NULL) >= 0)
+		return centre + 0.12f + lift;
+	return fmaxf(centre, tunnel_drawn_ground(c->w, SECTOR_LOD1, x, z)) + 0.25f + lift;
 }
 
 static void road_segment(Build *c, int s)
@@ -264,8 +234,9 @@ static void road_segment(Build *c, int s)
 	const F3DSWorld *w = c->w;
 	F3DSBuilder *b = c->b;
 	const F3DSRoadSample *p = &w->samples[s], *q = p + 1;
-	if (p->flags & F3DS_SAMPLE_JUNCTION)
-		return; /* the junction patch covers this stretch */
+	/* A junction patch covers some stretches, tunnels draw their own road. */
+	if (p->flags & (F3DS_SAMPLE_JUNCTION | F3DS_SAMPLE_TUNNEL))
+		return;
 	const float half = road_half_width(p->type);
 	const float lift = road_deck_lift(p->type);
 	float n0x, n0z, n1x, n1z;
@@ -484,6 +455,7 @@ static void ramp_shape(Build *c, const F3DSRamp *r)
 static void part_road(Build *c)
 {
 	for_segments(c, road_segment, false);
+	tunnel_masonry(c);
 	const int sector = c->sz * c->w->sectors + c->sx;
 	for (int k = c->w->sectorJunctions[sector]; k < c->w->sectorJunctions[sector + 1]; ++k)
 		if (in_quad(c, c->w->junctions[k].x, c->w->junctions[k].z))
@@ -1345,7 +1317,8 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 	static void (*const emit[SPART_COUNT])(Build *) = {
 		[SPART_ROAD] = part_road, [SPART_BUILDING] = part_building, [SPART_SOLID] = part_solid,
 		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
-		[SPART_GLOW] = part_glow, [SPART_OUTLINE] = part_outline
+		[SPART_GLOW] = part_glow, [SPART_OUTLINE] = part_outline,
+		[SPART_GROUND] = tunnel_ground_part, [SPART_TUNNEL] = tunnel_inside_part
 	};
 	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,
 		.ox = m->ox, .oz = m->oz, .sun = sun };

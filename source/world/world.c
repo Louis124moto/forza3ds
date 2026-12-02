@@ -117,6 +117,29 @@ int world_tunnel_at(const F3DSWorld *w, float x, float z, float refY, float *alo
 	return -1;
 }
 
+void world_tunnel_clamp(const F3DSWorld *w, float refY, float margin, FVec3 *p)
+{
+	for (int i = 0; i < w->tunnelCount; ++i) {
+		const F3DSTunnel *t = &w->tunnels[i];
+		const F3DSPortal *a = &t->portal[0], *b = &t->portal[1];
+		const float dx = p->x - a->x, dz = p->z - a->z;
+		const float s = dx * a->fx + dz * a->fz;
+		const float l = dz * a->fx - dx * a->fz;
+		if (s < -PORTAL_REACH || s > t->length + PORTAL_REACH || fabsf(l) > a->half + 4.0f)
+			continue;
+		const float y = lerpf(a->y, b->y, clampf(s / t->length, 0.0f, 1.0f));
+		if (refY >= y + TUNNEL_ABOVE)
+			continue;
+		const float inside = a->half - margin;
+		const float kept = clampf(l, -inside, inside);
+		p->x += (l - kept) * a->fz;
+		p->z -= (l - kept) * a->fx;
+		if (s >= -1.0f && s <= t->length + 1.0f)
+			p->y = fminf(p->y, y + TUNNEL_WALL - 0.1f);
+		return;
+	}
+}
+
 int world_portal_at(const F3DSWorld *w, float x, float z, float margin, float *s, float *l)
 {
 	for (int i = 0; i < w->tunnelCount; ++i)

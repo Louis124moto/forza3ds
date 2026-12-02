@@ -269,6 +269,9 @@ int world_tunnel_at(const F3DSWorld *w, float x, float z, float refY, float *alo
  * tunnel times two, plus its end. "s" is the distance past the portal plane
  * towards the inside, "l" the offset to its right. Returns -1 elsewhere. */
 int world_portal_at(const F3DSWorld *w, float x, float z, float margin, float *s, float *l);
+/* Keeps a point that follows someone at height refY inside the tunnel they are
+ * in, "margin" away from the walls and under the vault. Cuttings included. */
+void world_tunnel_clamp(const F3DSWorld *w, float refY, float margin, FVec3 *p);
 /* Height of the roof behind a portal at distance s inside and offset l. */
 float world_portal_roof(const F3DSWorld *w, const F3DSPortal *p, float s, float l);
 F3DSBiome world_biome(const F3DSWorld *w, float x, float z);

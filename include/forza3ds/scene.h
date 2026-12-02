@@ -48,6 +48,7 @@ typedef enum {
 	F3DS_MAT_MARK,        /* tire tracks laid on the ground */
 	F3DS_MAT_PARTICLE,    /* dust, smoke, stones and spray */
 	F3DS_MAT_OUTLINE,     /* black hulls, only their back faces */
+	F3DS_MAT_TUNNEL,      /* road atlas with the light painted on */
 	F3DS_MAT_COUNT
 } F3DSMaterial;
 

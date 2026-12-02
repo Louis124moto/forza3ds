@@ -64,11 +64,19 @@ static void paint(const F3DSWorld *w, uint16_t *px, int size, bool detail)
 		const int width = detail && type <= F3DS_ROAD_SECONDARY ? 2 : 1;
 		for (int s = 0; s + 1 < w->sampleCount; ++s) {
 			const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
-			if ((a->flags & F3DS_SAMPLE_LAST) || a->type != type)
+			if ((a->flags & F3DS_SAMPLE_LAST) || a->type != type || (a->flags & F3DS_SAMPLE_TUNNEL))
 				continue;
 			road_line(px, size, (w->half - a->x) / step, (w->half - a->z) / step,
 				(w->half - b->x) / step, (w->half - b->z) / step, width, colour[type]);
 		}
+	}
+	/* Tunnels run under the hill: a dashed dark line, over the ground. */
+	for (int s = 0; s + 1 < w->sampleCount; ++s) {
+		const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
+		if ((a->flags & F3DS_SAMPLE_LAST) || !(a->flags & F3DS_SAMPLE_TUNNEL) || ((s / 2) & 1))
+			continue;
+		road_line(px, size, (w->half - a->x) / step, (w->half - a->z) / step,
+			(w->half - b->x) / step, (w->half - b->z) / step, 1, RGB565C(70, 70, 86));
 	}
 }
 

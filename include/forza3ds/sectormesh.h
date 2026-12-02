@@ -15,6 +15,8 @@ enum {
 	SPART_BUILDING,   /* building atlas, lit windows at night */
 	SPART_OUTLINE,    /* hulls around the buildings, drawn black from inside */
 	SPART_SOLID,      /* rocks, rails, poles, boats... */
+	SPART_GROUND,     /* terrain redrawn around the mouths of tunnels */
+	SPART_TUNNEL,     /* inside the tunnels, with its own light */
 	SPART_FOLIAGE,    /* alpha tested */
 	SPART_SHADOW,     /* cast onto the ground by the sun */
 	SPART_WATER,      /* lakes and rivers */
@@ -24,6 +26,8 @@ enum {
 
 #define SECTOR_QUADS 4
 #define SECTOR_PARKED_MAX 24
+/* Cells and skirt pieces of the shared terrain pattern left out of a sector. */
+#define SECTOR_HOLES_MAX 64
 
 typedef struct {
 	F3DSRange part[SPART_COUNT]; /* vertices of the sector buffer */
@@ -41,6 +45,9 @@ typedef struct {
 	F3DSQuad quad[SECTOR_QUADS];
 	F3DSParked parked[SECTOR_PARKED_MAX];
 	int parkedCount;
+	/* First index of each six-index piece not to be drawn, in order. */
+	uint16_t hole[SECTOR_HOLES_MAX];
+	int holeCount;
 	uint32_t vertices;
 } F3DSSectorMesh;
 
