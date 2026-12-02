@@ -124,7 +124,8 @@ static void lighting(Ctx *c)
 	for (int i = 0; i < 3; ++i)
 		sky[i] = d->zenith[i] - d->horizon[i];
 
-	const float end = c->v->viewDistance, start = end * 0.30f;
+	/* Rain closes the horizon in. */
+	const float end = c->v->viewDistance * (1.0f - 0.30f * c->v->rain), start = end * 0.30f;
 	for (int m = 0; m < F3DS_MAT_COUNT; ++m) {
 		F3DSMaterialLight *l = &s->light[m];
 		memset(l, 0, sizeof(*l));
@@ -156,6 +157,19 @@ static void lighting(Ctx *c)
 	for (int i = 0; i < 3; ++i) {
 		s->fogColor[i] = d->horizon[i];
 		s->envTint[i] = garage ? garageEnv[i] : d->env[i];
+	}
+	/* Wet ground is darker. */
+	if (!garage && c->v->wet > 0.01f) {
+		static const struct { F3DSMaterial m; float k; } wetter[] = {
+			{ F3DS_MAT_ROAD, 0.30f }, { F3DS_MAT_TERRAIN, 0.16f }, { F3DS_MAT_SOLID, 0.20f } };
+		for (unsigned i = 0; i < sizeof(wetter) / sizeof(wetter[0]); ++i) {
+			F3DSMaterialLight *l = &s->light[wetter[i].m];
+			const float f = 1.0f - wetter[i].k * c->v->wet;
+			for (int k = 0; k < 3; ++k) {
+				l->sun[k] *= f;
+				l->ambient[k] *= f;
+			}
+		}
 	}
 	/* Under a vault the car is lit by the lamps, not by the sky. */
 	if (c->inTunnel) {
@@ -411,19 +425,19 @@ static void add_sky(Ctx *c)
 		dome->sunDir[2] = 0.0f;
 	}
 	if (d->night > 0.05f) {
-		const float stars[4] = { 1.0f, 1.0f, 1.0f, d->night };
+		const float stars[4] = { 1.0f, 1.0f, 1.0f, d->night * (1.0f - c->v->cloud) };
 		add_static(c, F3DS_MAT_STARS, c->m->stars, &model, stars, 0);
 	}
 	if (d->sun.y > -0.08f) {
 		const float halo[4] = { clampf(d->sunColor[0] + 0.2f, 0, 1), clampf(d->sunColor[1] + 0.1f, 0, 1),
-			clampf(d->sunColor[2], 0, 1), 0.40f };
+			clampf(d->sunColor[2], 0, 1), 0.40f * (1.0f - c->v->cloud) };
 		const float disc[4] = { 1.0f, clampf(d->sunColor[1] + 0.3f, 0, 1), clampf(d->sunColor[2] + 0.2f, 0, 1),
-			1.0f };
+			1.0f - 0.95f * c->v->cloud };
 		celestial(c, d->sun, c->skyRadius * 0.22f, c->m->glow, halo);
 		celestial(c, d->sun, c->skyRadius * 0.065f, c->m->sunDisc, disc);
 	}
 	if (d->night > 0.05f && d->moon.y > -0.05f) {
-		const float moon[4] = { 0.78f, 0.84f, 0.98f, d->night * 0.9f };
+		const float moon[4] = { 0.78f, 0.84f, 0.98f, d->night * 0.9f * (1.0f - c->v->cloud) };
 		celestial(c, d->moon, c->skyRadius * 0.038f, c->m->sunDisc, moon);
 	}
 
@@ -637,8 +651,13 @@ static void add_effects(Ctx *c, F3DSMaterial material)
 	F3DSBuilder b;
 	mb_init(&b, s->fx, s->fxCapacity);
 	b.count = s->fxCount;
-	const F3DSRange r = material == F3DS_MAT_MARK ? effects_mesh_marks(fx, &b, c->v->eye) :
+	F3DSRange r = material == F3DS_MAT_MARK ? effects_mesh_marks(fx, &b, c->v->eye) :
 		effects_mesh_particles(fx, &b, c->v->eye, c->right, c->up);
+	/* Rain falls in the open only, and is drawn with the particles. */
+	if (material == F3DS_MAT_PARTICLE && c->v->rain > 0.03f && !c->inTunnel && !c->v->garageScene) {
+		const F3DSRange rain = effects_mesh_rain(&b, c->v->eye, c->right, c->v->time, c->v->rain);
+		r.count += rain.count;
+	}
 	s->fxCount = b.count;
 	/* Both take the colour of the light of the hour. */
 	float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -723,6 +742,8 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	s->vertices = 0;
 	s->fxCount = 0;
 	daylight_compute(v->hour, &c.day);
+	if (!v->garageScene)
+		daylight_weather(&c.day, v->cloud, v->rain);
 	c.light = v->garageScene ? fvec3_normalize(fvec3(0.35f, 0.82f, 0.45f)) : c.day.light;
 
 	c.forward = fvec3_normalize(fvec3_sub(v->target, v->eye));

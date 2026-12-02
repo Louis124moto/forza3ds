@@ -19,4 +19,8 @@ typedef struct {
  * towards the south (-Z) and sets in the west. */
 void daylight_compute(float hour, F3DSDaylight *out);
 
+/* Overcast sky: greyer and darker sky, weaker sun and shadows. cloud and rain
+ * are 0..1; both 0 leaves the clear sky untouched. */
+void daylight_weather(F3DSDaylight *d, float cloud, float rain);
+
 #endif

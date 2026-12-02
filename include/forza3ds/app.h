@@ -9,6 +9,8 @@
 #include "garage.h"
 #include "mapimage.h"
 #include "settings.h"
+#include "weather.h"
+#include "ambience.h"
 #include "synth.h"
 #include "physics.h"
 #include "props.h"
@@ -73,6 +75,9 @@ typedef struct {
 	int sizeChoice;            /* its width in km, edited there too */
 	bool sizeReduced;          /* the last load had to make a smaller island */
 	float hour;                /* time of day, 0..24 */
+	F3DSWeather weather;
+	F3DSAmbienceParams around; /* the surroundings, surveyed now and then */
+	int aroundTicks;
 	float time;                /* seconds since start, for animations */
 	F3DSVehicleState car;
 	FVec3 prevPos;
@@ -105,6 +110,7 @@ typedef struct {
 	int shadows;
 	float lodNear, lodMid, viewDistance; /* m */
 	float hour, time;
+	float rain, cloud, wet;    /* weather: 0..1 each */
 	bool braking;
 	const F3DSWorld *world;    /* NULL until an island is loaded */
 	uint32_t worldRevision;
@@ -132,5 +138,7 @@ void app_shutdown(F3DSApp *app);
 void app_view(const F3DSApp *app, F3DSView *view);
 bool app_audio_paused(const F3DSApp *app);
 void app_audio_params(F3DSApp *app, F3DSSynthParams *p);
+/* What is heard around the car; call after app_audio_params(). */
+void app_audio_ambience(F3DSApp *app, const F3DSSynthParams *car, F3DSAmbienceParams *out);
 
 #endif

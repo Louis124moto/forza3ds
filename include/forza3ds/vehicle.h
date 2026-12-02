@@ -107,6 +107,7 @@ typedef struct {
 	float wheelAir[4];         /* s each wheel has been off the ground */
 	float flipTimer;           /* s spent on the side or roof, nearly still */
 	float submerged;           /* s spent too deep in water */
+	float wet;                 /* 0..1 wetness of the ground it drives on */
 	bool absActive, tcsActive, escActive, wheelsLocked, revLimited;
 	F3DSSurface surface;
 } F3DSVehicleState;
@@ -139,6 +140,8 @@ float vehicle_engine_torque(const F3DSVehicleDef *d, float rpm);
 float vehicle_peak_power_kw(const F3DSVehicleDef *d);
 
 float tire_surface_grip(F3DSTireType tire, F3DSSurface surface);
+/* Share of the grip kept on a surface that is wet (0 dry .. 1 soaked). */
+float surface_wet_grip(F3DSSurface surface, float wet);
 const char *surface_name(F3DSSurface surface);
 float tire_peak_slip(F3DSTireType tire);
 const char *tire_name(F3DSTireType tire);

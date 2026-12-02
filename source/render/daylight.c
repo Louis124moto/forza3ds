@@ -62,3 +62,26 @@ void daylight_compute(float hour, F3DSDaylight *o)
 	for (int i = 0; i < 3; ++i)
 		o->env[i] = clampf(lerpf(o->horizon[i], o->zenith[i], 0.35f) * 1.25f + 0.06f, 0.0f, 1.0f);
 }
+
+static void grey_toward(float c[3], float k, float darken)
+{
+	const float grey = (0.30f * c[0] + 0.59f * c[1] + 0.11f * c[2]) * darken;
+	for (int i = 0; i < 3; ++i)
+		c[i] = lerpf(c[i], grey, k);
+}
+
+void daylight_weather(F3DSDaylight *d, float cloud, float rain)
+{
+	const float k = clampf(cloud, 0.0f, 1.0f);
+	if (k <= 0.001f)
+		return;
+	const float r = clampf(rain, 0.0f, 1.0f);
+	grey_toward(d->zenith, 0.80f * k, 1.0f - 0.34f * k - 0.10f * r);
+	grey_toward(d->horizon, 0.78f * k, 1.0f - 0.18f * k - 0.08f * r);
+	grey_toward(d->ambient, 0.55f * k, 1.0f + 0.10f * k);
+	for (int i = 0; i < 3; ++i)
+		d->sunColor[i] *= 1.0f - 0.78f * k;
+	d->shadow *= 1.0f - 0.92f * k;
+	for (int i = 0; i < 3; ++i)
+		d->env[i] = clampf(lerpf(d->horizon[i], d->zenith[i], 0.35f) * 1.25f + 0.06f, 0.0f, 1.0f);
+}

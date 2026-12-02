@@ -1,0 +1,173 @@
+#include "test.h"
+#include <math.h>
+#include <string.h>
+#include "catalog.h"
+#include "daylight.h"
+#include "effects.h"
+#include "physics.h"
+#include "settings.h"
+#include "weather.h"
+
+#define DT (1.0f / 60.0f)
+
+static void run_weather(F3DSWeather *w, int mode, uint32_t seed, float seconds)
+{
+	for (int i = 0; i < (int)(seconds / 0.1f); ++i)
+		weather_update(w, mode, seed, 0.1f);
+}
+
+static void schedule(void)
+{
+	for (uint32_t seed = 1; seed < 40; ++seed) {
+		float rain, cloud;
+		weather_schedule(seed, 5.0f, &rain, &cloud);
+		CHECK(rain == 0.0f); /* a drive starts dry */
+		weather_schedule(seed, F3DS_WEATHER_SLOT - 1.0f, &rain, &cloud);
+		CHECK(rain == 0.0f);
+	}
+	int wet = 0, total = 0;
+	for (uint32_t seed = 1; seed < 20; ++seed)
+		for (float t = 0.0f; t < 200.0f * F3DS_WEATHER_SLOT; t += 7.0f) {
+			float rain, cloud;
+			weather_schedule(seed, t, &rain, &cloud);
+			CHECK(rain >= 0.0f && rain <= 1.0f && cloud >= 0.0f && cloud <= 1.0f);
+			CHECK(rain == 0.0f || cloud >= 0.5f);
+			wet += rain > 0.0f;
+			++total;
+		}
+	const float share = (float)wet / (float)total;
+	CHECKF(share > 0.08f && share < 0.30f, "showers fall %.2f of the time", share);
+}
+
+static void modes(void)
+{
+	F3DSWeather sun, rain, a, b;
+	weather_reset(&sun);
+	weather_reset(&rain);
+	weather_reset(&a);
+	weather_reset(&b);
+	run_weather(&sun, F3DS_WEATHER_SUN, 7u, 3000.0f);
+	CHECK(sun.rain == 0.0f && sun.wet == 0.0f && sun.cloud == 0.0f);
+	run_weather(&rain, F3DS_WEATHER_RAIN, 7u, 120.0f);
+	CHECK(rain.rain > 0.7f && rain.wet > 0.95f && rain.cloud > 0.9f);
+	/* The ground dries slowly once the sky clears. */
+	run_weather(&rain, F3DS_WEATHER_SUN, 7u, 30.0f);
+	CHECK(rain.rain < 0.05f && rain.wet > 0.6f);
+	run_weather(&rain, F3DS_WEATHER_SUN, 7u, 400.0f);
+	CHECK(rain.wet < 0.02f);
+	/* Automatic: the same seed gives the same weather, and it does rain. */
+	float top = 0.0f, topWet = 0.0f;
+	for (int i = 0; i < 20000; ++i) {
+		weather_update(&a, F3DS_WEATHER_AUTO, 5u, 0.1f);
+		weather_update(&b, F3DS_WEATHER_AUTO, 5u, 0.1f);
+		CHECK(a.rain == b.rain && a.wet == b.wet);
+		top = fmaxf(top, a.rain);
+		topWet = fmaxf(topWet, a.wet);
+	}
+	CHECK(top > 0.3f && topWet > 0.3f);
+	/* Rubbish in, nothing out of range. */
+	weather_update(&a, 99, 1u, NAN);
+	weather_update(&a, F3DS_WEATHER_AUTO, 1u, -4.0f);
+	CHECK(isfinite(a.rain) && isfinite(a.wet) && isfinite(a.clock));
+}
+
+static float flat(const void *ctx, float x, float z) { (void)ctx; (void)x; (void)z; return 0.0f; }
+static F3DSSurface surf(const void *ctx, float x, float z)
+{
+	(void)x; (void)z;
+	return *(const F3DSSurface *)ctx;
+}
+
+static float stop_distance(F3DSSurface surface, float wet)
+{
+	F3DSVehicleDef def;
+	F3DSVehicleState car;
+	catalog_def(0, &def);
+	memset(&car, 0, sizeof(car));
+	car.visualModelId = 0;
+	vehicle_state_reset(&car, &def, fvec3(0, 0, 0), 0.0f);
+	F3DSGround g = { .ctx = &surface, .height = flat, .surface = surf, .wet = wet };
+	physics_place(&def, &car, &g, fvec3(0, 0, 0), 0.0f);
+	physics_set_speed(&def, &car, 30.0f);
+	F3DSInputState in;
+	memset(&in, 0, sizeof(in));
+	in.absEnabled = in.tcsEnabled = 1;
+	in.brake = 1.0f;
+	def.manualTransmission = 1;
+	for (int i = 0; i < 60 * 40 && car.speed > 0.3f; ++i) {
+		physics_step(&def, &car, &in, &g, DT);
+		in.gearUp = in.gearDown = 0;
+	}
+	return car.pos.z;
+}
+
+static void grip(void)
+{
+	for (int s = 0; s < F3DS_SURFACE_COUNT; ++s) {
+		CHECK(surface_wet_grip((F3DSSurface)s, 0.0f) == 1.0f);
+		CHECK(surface_wet_grip((F3DSSurface)s, 1.0f) <= 1.0f);
+		CHECK(surface_wet_grip((F3DSSurface)s, 1.0f) >= 0.5f);
+		CHECK(surface_wet_grip((F3DSSurface)s, 0.5f) >= surface_wet_grip((F3DSSurface)s, 1.0f));
+	}
+	CHECK(surface_wet_grip(F3DS_SURFACE_ASPHALT, 1.0f) < 0.7f);
+	const float dry = stop_distance(F3DS_SURFACE_ASPHALT, 0.0f);
+	const float soaked = stop_distance(F3DS_SURFACE_ASPHALT, 1.0f);
+	printf("  108-0 km/h: dry %.1f m, soaked %.1f m\n", dry, soaked);
+	CHECKF(soaked > dry * 1.25f && soaked < dry * 2.2f, "dry %f wet %f", dry, soaked);
+	/* Gravel drains: it loses little. */
+	const float g0 = stop_distance(F3DS_SURFACE_GRAVEL, 0.0f);
+	const float g1 = stop_distance(F3DS_SURFACE_GRAVEL, 1.0f);
+	CHECKF(g1 >= g0 && g1 < g0 * 1.25f, "gravel %f %f", g0, g1);
+}
+
+static void sky(void)
+{
+	F3DSDaylight clear, grey;
+	for (float hour = 0.0f; hour < 24.0f; hour += 1.5f) {
+		daylight_compute(hour, &clear);
+		grey = clear;
+		daylight_weather(&grey, 0.0f, 0.0f);
+		CHECK(!memcmp(&clear, &grey, sizeof(clear)));
+		daylight_weather(&grey, 1.0f, 1.0f);
+		CHECK(grey.sunColor[0] < clear.sunColor[0] * 0.5f + 1e-6f);
+		CHECK(grey.shadow <= clear.shadow * 0.2f + 1e-6f);
+		for (int i = 0; i < 3; ++i)
+			CHECK(grey.zenith[i] >= 0.0f && grey.zenith[i] <= 1.0f && grey.horizon[i] >= 0.0f &&
+				grey.horizon[i] <= 1.0f && grey.env[i] >= 0.0f && grey.env[i] <= 1.0f);
+		/* Greyer: the colours come closer together. */
+		const float spread0 = fabsf(clear.zenith[2] - clear.zenith[0]);
+		const float spread1 = fabsf(grey.zenith[2] - grey.zenith[0]);
+		CHECK(spread1 <= spread0 + 1e-6f);
+	}
+}
+
+static void streaks(void)
+{
+	static F3DSVertex room[F3DS_RAIN_DROPS * 6 + 6];
+	F3DSBuilder b;
+	uint32_t prev = 0;
+	for (int step = 0; step <= 4; ++step) {
+		mb_init(&b, room, sizeof(room) / sizeof(room[0]));
+		const F3DSRange r = effects_mesh_rain(&b, fvec3(12.5f, 3.0f, -480.0f), fvec3(1, 0, 0), 4.2f,
+			step / 4.0f);
+		CHECK(r.count % 6 == 0 && r.count >= prev && r.count <= F3DS_RAIN_DROPS * 6);
+		for (uint32_t i = 0; i < r.count; ++i) {
+			const F3DSVertex *v = &room[r.start + i];
+			/* Every drop stays inside the box around the eye. */
+			CHECK(fabsf(v->x) < 11.0f && fabsf(v->z) < 11.0f && v->y > -4.0f && v->y < 6.0f);
+		}
+		prev = r.count;
+	}
+	CHECK(prev == F3DS_RAIN_DROPS * 6);
+	mb_init(&b, room, 5); /* too small for one quad: nothing, no overrun */
+	CHECK(effects_mesh_rain(&b, fvec3(0, 0, 0), fvec3(1, 0, 0), 0.0f, 1.0f).count == 0);
+}
+
+void test_weather(void)
+{
+	schedule();
+	modes();
+	grip();
+	sky();
+	streaks();
+}

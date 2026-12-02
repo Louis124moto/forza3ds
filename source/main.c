@@ -172,7 +172,9 @@ int main(void)
 
 		F3DSSynthParams sound;
 		app_audio_params(&s_app, &sound);
-		engine_audio_set(&sound);
+		F3DSAmbienceParams around;
+		app_audio_ambience(&s_app, &sound, &around);
+		engine_audio_set(&sound, &around);
 		engine_audio_pause(app_audio_paused(&s_app));
 		const float updateMs = ms_since(now);
 

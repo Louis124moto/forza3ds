@@ -56,6 +56,7 @@ void synth_params_from_car(F3DSSynthParams *p, const F3DSVehicleDef *d, const F3
 	p->impact = car->impact;
 	p->surface = car->surface;
 	p->grounded = !car->airborne;
+	p->wet = car->wet;
 }
 
 float synth_firing_hz(const F3DSSynthParams *p, float rpm)
@@ -103,16 +104,24 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	static const float rollCuts[F3DS_SURFACE_COUNT] = { 240.0f, 2600.0f, 700.0f, 1500.0f, 900.0f, 3800.0f };
 	static const float rollGains[F3DS_SURFACE_COUNT] = { 0.35f, 0.65f, 0.45f, 0.55f, 0.55f, 0.75f };
 	const int surface = (unsigned)p->surface < F3DS_SURFACE_COUNT ? (int)p->surface : 0;
-	const float rollCut = rollCuts[surface];
+	/* A wet road hisses: brighter and louder, most on asphalt. */
+	const float wet = clampf(p->wet, 0.0f, 1.0f) * (surface == F3DS_SURFACE_WATER ? 0.0f : 1.0f);
+	const float wetK = surface == F3DS_SURFACE_ASPHALT ? 1.0f : 0.4f;
+	const float rollCut = rollCuts[surface] * (1.0f + 1.4f * wet * wetK);
 	const float aRoll = pole(p->cockpit ? rollCut * 0.5f : rollCut, rate);
 	const float aOut = pole(p->cockpit ? 1600.0f : 9000.0f, rate);
 
 	const float speedN = clampf(p->speed / 60.0f, 0.0f, 1.3f);
 	const float windTarget = speedN * speedN * (p->cockpit ? 0.22f : 0.45f);
-	const float rollGain = rollGains[surface];
+	const float rollGain = rollGains[surface] * (1.0f + 0.55f * wet * wetK);
 	const float rollTarget = p->grounded ? clampf(p->speed / 35.0f, 0.0f, 1.0f) * rollGain : 0.0f;
 	const float squealTarget = (p->grounded && p->speed > 3.0f) ?
-		clampf(p->slip, 0.0f, 1.0f) * (p->surface == F3DS_SURFACE_ASPHALT ? 0.30f : 0.06f) : 0.0f;
+		clampf(p->slip, 0.0f, 1.0f) * (p->surface == F3DS_SURFACE_ASPHALT ? 0.30f : 0.06f) *
+		(1.0f - 0.5f * wet) : 0.0f;
+	/* Spray thrown by the tires, and the hiss of a skid on a wet road. */
+	const float speedK = clampf(p->speed / 30.0f, 0.0f, 1.3f);
+	const float splashTarget = p->grounded ? wet * (speedK * sqrtf(speedK) * 0.26f +
+		clampf(p->slip, 0.0f, 1.0f) * (p->speed > 3.0f ? 0.35f : 0.0f) * wetK) : 0.0f;
 	/* Sliding on loose ground scrubs and throws stones instead of squealing. */
 	const bool loose = surface != F3DS_SURFACE_ASPHALT;
 	const float scrubTarget = (p->grounded && loose) ? clampf(p->slip, 0.0f, 1.0f) *
@@ -177,6 +186,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->roll += (rollTarget - s->roll) * 0.002f;
 		s->squeal += (squealTarget - s->squeal) * 0.003f;
 		s->scrub += (scrubTarget - s->scrub) * 0.002f;
+		s->splash += (splashTarget - s->splash) * 0.002f;
 		s->lpWind += aWind * (noise(s) - s->lpWind);
 		float rollNoise = noise(s);
 		if ((p->surface == F3DS_SURFACE_GRAVEL || p->surface == F3DS_SURFACE_DIRT) &&
@@ -184,6 +194,11 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			rollNoise *= 4.0f; /* stones */
 		s->lpRoll += aRoll * (rollNoise - s->lpRoll);
 		float amb = s->lpWind * s->wind + s->lpRoll * (s->roll + s->scrub);
+		if (s->splash > 0.001f) {
+			const float spray = noise(s);
+			s->lpSplash += 0.35f * (spray - s->lpSplash);
+			amb += (spray - s->lpSplash) * s->splash * (p->cockpit ? 0.4f : 1.0f);
+		}
 		if ((surface == F3DS_SURFACE_GRAVEL || surface == F3DS_SURFACE_DIRT) &&
 		    (s->rng & 127u) == 1u)
 			amb += rollNoise * s->scrub * 0.8f; /* stones hitting the arches */

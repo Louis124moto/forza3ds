@@ -62,6 +62,15 @@ float vehicle_peak_power_kw(const F3DSVehicleDef *d)
 	return best;
 }
 
+float surface_wet_grip(F3DSSurface surface, float wet)
+{
+	/* Rain hurts asphalt most (a film of water) and mud next; gravel drains. */
+	static const float loss[F3DS_SURFACE_COUNT] = { 0.38f, 0.08f, 0.28f, 0.34f, 0.10f, 0.0f };
+	if ((unsigned)surface >= F3DS_SURFACE_COUNT)
+		surface = F3DS_SURFACE_ASPHALT;
+	return 1.0f - loss[surface] * clampf(wet, 0.0f, 1.0f);
+}
+
 float tire_surface_grip(F3DSTireType tire, F3DSSurface surface)
 {
 	static const float grip[F3DS_TIRE_COUNT][F3DS_SURFACE_COUNT] = {

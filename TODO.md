@@ -51,16 +51,18 @@ Demande du porteur du projet, précisée le soir même (cel shading « BD marqu�
 Décisions du porteur du projet : sons et ambiances avant l'import OBJ et les courses ; pluie ajoutée ; vrais tunnels percés sous la montagne ; sons de roulement et de pluie créés par le code, enregistrements libres de droit pour la nature.
 
 ### Tunnels
-- [ ] Vrais tunnels sous la montagne générés avec le réseau routier : portails, voûte, parois, éclairage, collisions, caméra qui reste à l'intérieur, visibles sur la carte.
+- [x] Vrais tunnels sous la montagne générés avec le réseau routier : portails, voûte, parois, éclairage, collisions, caméra qui reste à l'intérieur, visibles sur la carte.
 
 ### Météo
-- [ ] Réglage « Météo » : Auto (défaut, averses de temps en temps), Soleil ou Pluie.
-- [ ] Pluie visible (ciel couvert, gouttes, route mouillée) ; il ne pleut pas sous les tunnels.
-- [ ] Sol mouillé réellement plus glissant.
+- [x] Réglage « Météo » : Auto (défaut, averses de temps en temps), Soleil ou Pluie.
+- [x] Pluie visible (ciel couvert, gouttes, route mouillée) ; il ne pleut pas sous les tunnels.
+- [x] Sol mouillé réellement plus glissant.
 
 ### Sons
-- [ ] Ambiances nature à partir d'enregistrements libres de droit (licences notées dans le dépôt).
+- [x] Ambiances nature à partir d'enregistrements libres de droit (licences notées dans le dépôt).
 - [ ] Voir aussi « Interface, audio et sauvegarde » : surfaces, sol mouillé, son 3D, réverbération.
+
+Vérifié le 02/12 : tests PC (2 222 312 vérifications, 0 échec), build 3DS, émulateur (traversée d'un tunnel, pluie). Les sons n'ont pu être vérifiés qu'en tests (niveaux, panoramique, réverbération) : à écouter sur console. Mode Progression : les dégâts restent jusqu'à réparation payante, à faire avec ce mode.
 
 ## Points à clarifier avec le porteur du projet
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.
@@ -264,16 +266,16 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - [ ] Écran supérieur : conduite ; écran inférieur : vitesse, compte-tours, rapport et informations.
 - [x] Carte consultable à tout moment.
 - [ ] Caméra extérieure libre et caméra cockpit interchangeables, avec positions personnalisées globales sauvegardées ; voir les règles détaillées dans la section Première démo jouable.
-- [ ] Audio moteur prioritaire, vent et ambiance environnementale.
-- [ ] Adapter dynamiquement les ambiances sonores naturelles (vent, forêt, mer, oiseaux, etc.) au biome et à l'environnement traversés.
+- [x] Audio moteur prioritaire, vent et ambiance environnementale.
+- [x] Adapter dynamiquement les ambiances sonores naturelles (vent, forêt, mer, oiseaux, etc.) au biome et à l'environnement traversés.
 - [x] Faire varier dynamiquement le volume des sons environnementaux, notamment le vent, en fonction de la vitesse du véhicule.
 - [x] Faire évoluer le son du moteur de manière réaliste selon le régime moteur (RPM) et la charge.
 - [x] Donner à chaque moteur une signature sonore propre selon ses caractéristiques (cylindrée, nombre de cylindres, aspiration et autres paramètres).
 - [x] Adapter le son du moteur à la vue cockpit avec une atténuation et un filtrage réalistes depuis l'habitacle.
-- [ ] Adapter les sons à la pluie et aux surfaces mouillées : roulement, projections d'eau et bruits d'adhérence des pneus.
-- [ ] Produire des sons de roulement et d'adhérence distincts et réalistes selon le matériau de surface (asphalte, gravier, terre, herbe).
-- [ ] Spatialiser les sons en 3D selon leur direction et leur distance dans le monde.
-- [ ] Adapter la réverbération sonore à l'environnement (tunnels, garages et espaces ouverts).
+- [x] Adapter les sons à la pluie et aux surfaces mouillées : roulement, projections d'eau et bruits d'adhérence des pneus.
+- [x] Produire des sons de roulement et d'adhérence distincts et réalistes selon le matériau de surface (asphalte, gravier, terre, herbe).
+- [x] Spatialiser les sons en 3D selon leur direction et leur distance dans le monde.
+- [x] Adapter la réverbération sonore à l'environnement (tunnels, garages et espaces ouverts).
 - [x] Proposer des réglages de volume indépendants pour le moteur et l'ambiance environnementale.
 - [x] Cycle jour/nuit rapide avec éclairage adapté.
 - [ ] Sauvegarder manuellement la progression (graine, version du générateur, position, garage, assignations, réglages, argent, records et découvertes), avec sauvegarde rapide accessible depuis le menu pause ; une seule sauvegarde de progression. Ne pas sauvegarder automatiquement la progression à la fermeture.

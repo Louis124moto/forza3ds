@@ -29,7 +29,7 @@
 
 typedef struct {
 	float x, z, h, gx, gz;    /* plane through the ground under a wheel */
-	float water, patch;
+	float water, patch, wet;
 	F3DSSurface surface;
 } Plane;
 
@@ -157,11 +157,13 @@ static void sample_plane(Plane *p, const F3DSGround *g, float x, float z)
 		p->h = p->gx = p->gz = 0.0f;
 		p->water = -1000.0f;
 		p->patch = 0.0f;
+		p->wet = 0.0f;
 		p->surface = F3DS_SURFACE_ASPHALT;
 		return;
 	}
 	const float e = 0.25f;
 	p->surface = g->surface(g->ctx, x, z);
+	p->wet = g->wet;
 	if ((unsigned)p->surface >= F3DS_SURFACE_COUNT)
 		p->surface = F3DS_SURFACE_ASPHALT;
 	const float h = g->height(g->ctx, x, z);
@@ -427,7 +429,8 @@ static void stability(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSIn
 		touching += s->wheelContact[i] ? 1 : 0;
 	if (u > 6.0f && s->gear > 0 && touching >= 3) {
 		const F3DSSurface surface = (F3DSSurface)s->wheelSurface[2];
-		const float grip = tire_surface_grip(d->tireType, surface) * fmaxf(d->tireGrip, 0.05f);
+		const float grip = tire_surface_grip(d->tireType, surface) * fmaxf(d->tireGrip, 0.05f) *
+			surface_wet_grip(surface, s->wet);
 		const float most = grip * F3DS_GRAVITY / u;
 		const float k = u / 24.0f;
 		const float ref = clampf(u * tanf(s->steerAngle) / (d->wheelBase * (1.0f + k * k)),
@@ -484,7 +487,8 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		limit[i] = 120.0f;
 		if (!w->contact)
 			continue;
-		float mu = tire_surface_grip(d->tireType, plane[i].surface) * fmaxf(d->tireGrip, 0.05f);
+		float mu = tire_surface_grip(d->tireType, plane[i].surface) * fmaxf(d->tireGrip, 0.05f) *
+			surface_wet_grip(plane[i].surface, plane[i].wet);
 		/* Slightly wider rear tires: mild understeer at the limit. */
 		if (a == F3DS_REAR)
 			mu *= 1.08f;
@@ -951,6 +955,7 @@ void physics_step(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputS
 	Context ctx;
 	model_init(&ctx.model, d, s, h);
 	s->impact = 0.0f;
+	s->wet = g ? clampf(g->wet, 0.0f, 1.0f) : 0.0f;
 	s->absActive = s->tcsActive = s->escActive = s->wheelsLocked = false;
 	s->wheelSpin = 0.0f;
 	F3DSInputState sub = *in;

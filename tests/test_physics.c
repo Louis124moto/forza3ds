@@ -542,7 +542,7 @@ static Field field(F3DSSurface surface)
 
 static void run_on(Rig *r, const Field *f, float seconds)
 {
-	const F3DSGround g = { f, field_height, field_surface, field_water };
+	const F3DSGround g = { f, field_height, field_surface, field_water, 0.0f };
 	for (int i = 0; i < (int)(seconds / DT + 0.5f); ++i) {
 		physics_step(&r->def, &r->car, &r->in, &g, DT);
 		r->in.gearUp = r->in.gearDown = 0;
@@ -552,7 +552,7 @@ static void run_on(Rig *r, const Field *f, float seconds)
 static Rig on_field(int id, const Field *f, float speed, int gear)
 {
 	Rig r = rig(id);
-	const F3DSGround g = { f, field_height, field_surface, field_water };
+	const F3DSGround g = { f, field_height, field_surface, field_water, 0.0f };
 	physics_place(&r.def, &r.car, &g, fvec3(0.0f, 0.0f, 0.0f), 0.0f);
 	physics_set_speed(&r.def, &r.car, speed);
 	r.car.gear = gear;

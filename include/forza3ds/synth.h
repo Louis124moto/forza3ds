@@ -21,12 +21,14 @@ typedef struct {
 	float impact;            /* collision strength, m/s */
 	int surface;             /* F3DSSurface */
 	int grounded;
+	float wet;               /* 0..1 how wet the ground is */
 	float engineVolume, ambienceVolume; /* 0..1 */
 } F3DSSynthParams;
 
 typedef struct {
 	float phase, subPhase, lopePhase, turboPhase, squealPhase;
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
+	float splash, lpSplash;  /* spray and the hiss of a wet skid */
 	float lpEngine, lpEngine2, lpWind, lpRoll, hpPrev, lpOut;
 	uint32_t rng;
 	bool primed;

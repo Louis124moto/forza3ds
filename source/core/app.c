@@ -1,6 +1,8 @@
 #include "app.h"
 #include "physics.h"
+#include "daylight.h"
 #include "rng.h"
+#include "surroundings.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -60,6 +62,7 @@ void app_ground(const F3DSApp *app, F3DSGround *out)
 	out->height = ground_height;
 	out->surface = ground_surface;
 	out->water = ground_water;
+	out->wet = app->weather.wet;
 }
 
 /* "level" is the height the car is dropped from: it picks the floor of a
@@ -210,6 +213,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	scenery_reset(&app->scenery, &app->world, false);
 	app->worldReady = true;
 	app->worldRevision++;
+	weather_reset(&app->weather);
 	place_car_at_start(app);
 	touch(app);
 	return true;
@@ -576,6 +580,8 @@ static void update_drive(F3DSApp *app, int steps)
 	app->hour = app->settings.timeMode == F3DS_TIME_CYCLE ?
 		fmodf(app->hour + steps * app->loop.dt * 24.0f / F3DS_DAY_SECONDS, 24.0f) :
 		settings_hour(app->settings.timeMode);
+	weather_update(&app->weather, app->settings.weather, (uint32_t)app->world.seed,
+		steps * app->loop.dt);
 }
 
 /* Stationary engine preview in the garage; holding R revs it. */
@@ -738,6 +744,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->lodMid = (float)app->settings.lodMid;
 	v->viewDistance = (float)app->settings.viewDistance;
 	v->hour = app->hour;
+	v->rain = app->weather.rain;
+	v->cloud = app->weather.cloud;
+	v->wet = app->weather.wet;
 	v->time = app->time;
 	v->world = app->worldReady ? &app->world : NULL;
 	v->worldRevision = app->worldRevision;
@@ -815,4 +824,27 @@ void app_audio_params(F3DSApp *app, F3DSSynthParams *p)
 		app->screen != F3DS_SCREEN_PROGRESSION && app->screen != F3DS_SCREEN_CONFIRM_QUIT &&
 		!((app->screen == F3DS_SCREEN_SETTINGS || app->screen == F3DS_SCREEN_AIDS) &&
 		  app->settingsReturn == F3DS_SCREEN_MAIN);
+}
+
+void app_audio_ambience(F3DSApp *app, const F3DSSynthParams *car, F3DSAmbienceParams *out)
+{
+	F3DSAmbienceParams *a = &app->around;
+	if (in_garage(app)) {
+		a->forest = a->city = a->sea = a->stream = 0.0f;
+		a->reverb = F3DS_REVERB_GARAGE;
+	} else if (app->worldReady && (app->aroundTicks++ % 8) == 0) {
+		surroundings_sample(&app->world, app->car.pos.x, app->car.pos.z, app->car.yaw,
+			app->car.pos.y + BODY_HEIGHT, a);
+	}
+	F3DSDaylight day;
+	daylight_compute(app->hour, &day);
+	a->active = car->active;
+	a->night = in_garage(app) ? 0.0f : day.night;
+	a->rain = in_garage(app) ? 0.0f : app->weather.rain;
+	a->speed = car->speed;
+	const float range = fmaxf(car->maxRpm - car->idleRpm, 1.0f);
+	a->engine = clampf(0.6f * car->load + 0.5f * (car->rpm - car->idleRpm) / range, 0.0f, 1.0f);
+	a->cockpit = car->cockpit;
+	a->volume = app->settings.ambienceVolume;
+	*out = *a;
 }

@@ -12,6 +12,9 @@ enum { F3DS_DRAW_NEAR = 0, F3DS_DRAW_MEDIUM, F3DS_DRAW_FAR, F3DS_DRAW_COUNT };
 enum { F3DS_TIME_CYCLE = 0, F3DS_TIME_MORNING, F3DS_TIME_NOON, F3DS_TIME_EVENING, F3DS_TIME_NIGHT,
 	F3DS_TIME_COUNT };
 
+/* Weather: showers now and then, or always the same. */
+enum { F3DS_WEATHER_AUTO = 0, F3DS_WEATHER_SUN, F3DS_WEATHER_RAIN, F3DS_WEATHER_COUNT };
+
 #define F3DS_SEED_MAX 9999
 #define F3DS_DAY_SECONDS 720.0f  /* length of a full day in the cycle */
 
@@ -39,6 +42,8 @@ typedef struct {
 	int32_t style;         /* F3DS_STYLE_* */
 	int32_t outlines;      /* black outlines of the cel style */
 	int32_t antiAlias;     /* F3DS_AA_* */
+	/* Added in version 7. */
+	int32_t weather;       /* F3DS_WEATHER_* */
 } F3DSSettings;
 
 enum { F3DS_STYLE_CEL = 0, F3DS_STYLE_REAL, F3DS_STYLE_COUNT };
@@ -61,7 +66,7 @@ enum { F3DS_AID_ABS = 0, F3DS_AID_TCS, F3DS_AID_ESC, F3DS_AID_COUNT };
 
 void settings_defaults(F3DSSettings *s);
 bool settings_valid(const F3DSSettings *s);
-/* Loads the current format, or migrates a version 5, 4, 3 or 2 file. */
+/* Loads the current format, or migrates a version 6, 5, 4, 3 or 2 file. */
 bool settings_load(F3DSSettings *s, const char *path);
 bool settings_save(const F3DSSettings *s, const char *path);
 float settings_sim_dt(const F3DSSettings *s);

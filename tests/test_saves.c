@@ -147,6 +147,18 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 6 files gain the automatic weather. */
+	snprintf(path, sizeof(path), "%s/v6.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 91;
+	a.weather = F3DS_WEATHER_RAIN; /* not part of the old record */
+	CHECK(save_write(path, 0x46334453u, 6u, &a, offsetof(F3DSSettings, weather), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 91 && b.weather == F3DS_WEATHER_AUTO);
+	b.weather = F3DS_WEATHER_COUNT;
+	CHECK(!settings_valid(&b));
+	b.weather = F3DS_WEATHER_SUN;
+
 	/* The new settings are saved and bounded. */
 	b.lodNear = 200;
 	b.lodMid = 700;

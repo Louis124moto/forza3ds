@@ -338,3 +338,49 @@ F3DSRange effects_mesh_particles(const F3DSEffects *fx, F3DSBuilder *b, FVec3 ey
 	b->factor = 1.0f;
 	return mb_since(b, start);
 }
+
+static uint32_t drop_hash(uint32_t i, uint32_t k)
+{
+	uint32_t h = (i + 1u) * 0x9e3779b1u ^ (k + 0x7f4a7c15u) * 0x85ebca6bu;
+	h ^= h >> 15;
+	h *= 0xc2b2ae35u;
+	h ^= h >> 13;
+	return h;
+}
+
+/* Position of x relative to the eye, wrapped into a box of 2*half around it. */
+static float wrap(float world, float eye, float half)
+{
+	const float size = 2.0f * half;
+	const float d = world - eye + half;
+	return d - floorf(d / size) * size - half;
+}
+
+F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity)
+{
+	const uint32_t start = b->count;
+	const float box = 9.0f, fall = 6.5f, speed = 11.0f;
+	const int shown = (int)(clampf(intensity, 0.0f, 1.0f) * F3DS_RAIN_DROPS);
+	const F3DSColor colour = { 0.80f, 0.86f, 0.94f };
+	for (int i = 0; i < shown && b->count + 6 <= b->capacity; ++i) {
+		const float ux = (float)(drop_hash(i, 1u) & 0xffffu) / 65535.0f;
+		const float uz = (float)(drop_hash(i, 2u) & 0xffffu) / 65535.0f;
+		const float uy = (float)(drop_hash(i, 3u) & 0xffffu) / 65535.0f;
+		const float x = wrap(ux * 2.0f * box * 7.0f, eye.x, box);
+		const float z = wrap(uz * 2.0f * box * 7.0f, eye.z, box);
+		const float d = uy * fall + time * speed;
+		const float y = 4.5f - (d - floorf(d / fall) * fall);
+		const FVec3 c = fvec3(x, y, z);
+		const float distance = fvec3_len(c);
+		if (distance < 1.0f)
+			continue;
+		const FVec3 side = fvec3_scale(right, 0.020f + 0.0030f * distance);
+		const FVec3 along = fvec3(0.0f, 0.30f + 0.02f * distance, 0.0f);
+		b->factor = clampf(0.8f - distance / 20.0f, 0.25f, 0.8f);
+		mb_quad_uv(b, fvec3_sub(fvec3_sub(c, side), along), fvec3_sub(fvec3_add(c, side), along),
+			fvec3_add(fvec3_add(c, side), along), fvec3_add(fvec3_sub(c, side), along),
+			0.25f, 0.5f, 0.25f, 0.5f, fvec3_scale(c, -1.0f), colour);
+	}
+	b->factor = 1.0f;
+	return mb_since(b, start);
+}
