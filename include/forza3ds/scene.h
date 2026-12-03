@@ -82,7 +82,7 @@ typedef struct {
 	uint32_t vertices;
 	uint32_t clearColor;  /* RGBA8 */
 	F3DSMaterialLight light[F3DS_MAT_COUNT];
-	float fogColor[3], envTint[3], windowGlow[3];
+	float fogColor[3], envTint[3], windowGlow[3], sheen[3];
 	float shadowOff[2];
 	/* Room for the effect geometry, supplied by the owner (may be NULL). */
 	F3DSVertex *fx;

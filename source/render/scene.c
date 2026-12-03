@@ -171,6 +171,9 @@ static void lighting(Ctx *c)
 			}
 		}
 	}
+	/* A wet road mirrors the sky. */
+	for (int i = 0; i < 3; ++i)
+		s->sheen[i] = garage || c->inTunnel ? 0.0f : s->envTint[i] * 0.26f * clampf(c->v->wet, 0.0f, 1.0f);
 	/* Under a vault the car is lit by the lamps, not by the sky. */
 	if (c->inTunnel) {
 		static const float lamps[3] = { 0.34f, 0.28f, 0.18f }, bounce[3] = { 0.50f, 0.43f, 0.32f };

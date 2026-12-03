@@ -68,6 +68,12 @@ Vérifié le 02/12 : tests PC (2 222 312 vérifications, 0 échec), build 3DS, �
 - [x] Débattement de la direction limité par l'adhérence jusqu'à ~60 km/h (retour progressif à l'ancien débattement vers 90 km/h) : à fond de volant à 30–60 km/h, avant près de la limite (≈ le pic) au lieu de ~19° de dérive ; le contre-braquage en glissade reste possible. Test `full_lock`.
 - [x] Routes élargies de 30 % (principale 13 m, secondaires 11 m, chemins 6,4 m, sentiers 6,2 m).
 
+### Cahier « amélioration New 3DS » — 03/12/2026 (main uniquement)
+- [x] Caméra : FOV qui s'élargit avec la vitesse, secousses de sol, réception de saut, chocs, inertie de la tête en cockpit (réglage « Effets de caméra »).
+- [x] Profils graphiques Qualité / Performance / Perso (distance d'affichage, LOD, végétation, ombres, anti-crénelage).
+- [x] Reflet du ciel sur la route mouillée (étage de combinaison supplémentaire, route seulement, désactivé en tunnel et au garage) ; à juger à l'œil sur console.
+- [ ] Reste : végétation par altitude, rochers/falaises, détails de sol, roues/intérieurs, déformation en collision, brouillard d'atmosphère.
+
 ## Points à clarifier avec le porteur du projet
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.
 - Garage Libre : sauvegarde manuelle depuis l'atelier.

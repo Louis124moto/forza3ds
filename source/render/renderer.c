@@ -303,6 +303,14 @@ static void fog_stage(int i, const float fog[3])
 	C3D_TexEnvColor(env, colour(fog, 1.0f));
 }
 
+/* The sky seen in wet asphalt. */
+static void sheen_stage(int i)
+{
+	C3D_TexEnv *env = stage(i);
+	combine(env, C3D_RGB, GPU_ADD, GPU_PREVIOUS, GPU_CONSTANT, 0);
+	C3D_TexEnvColor(env, colour(s_scene.sheen, 1.0f));
+}
+
 /* Materials the sun lights: in cel shading their light comes in bands. */
 static bool lit_material(int material)
 {
@@ -397,7 +405,9 @@ static int cel_environment(int material)
 		break;
 	case F3DS_MAT_ROAD:
 		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
-		break;
+		band_stage(1);
+		sheen_stage(2);
+		return 3;
 	case F3DS_MAT_SOLID:
 		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		C3D_TexEnvScale(env, C3D_RGB, GPU_TEVSCALE_2);
@@ -483,6 +493,10 @@ static void texture_environment(int material)
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
 		break;
 	case F3DS_MAT_ROAD:
+		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		sheen_stage(1);
+		used = 2;
+		break;
 	case F3DS_MAT_TUNNEL:
 		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		break;
