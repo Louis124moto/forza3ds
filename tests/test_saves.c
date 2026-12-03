@@ -147,6 +147,23 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 8 files gain haze and reflections. */
+	snprintf(path, sizeof(path), "%s/v8.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 55;
+	a.haze = 0;
+	CHECK(save_write(path, 0x46334453u, 8u, &a, offsetof(F3DSSettings, haze), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 55 && b.haze == 2 && b.reflections == 1);
+	b.haze = F3DS_HAZE_COUNT;
+	CHECK(!settings_valid(&b));
+	b.haze = 3;
+	b.reflections = 2;
+	CHECK(!settings_valid(&b));
+	b.reflections = 0;
+	CHECK(settings_valid(&b));
+	CHECK(settings_haze_start(&b) < 0.2f && settings_haze_reach(&b) < 1.0f);
+
 	/* Version 7 files gain the camera effects. */
 	snprintf(path, sizeof(path), "%s/v7.bin", dir);
 	settings_defaults(&a);

@@ -6,13 +6,14 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 8u
+#define SETTINGS_VERSION 9u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
 #define SETTINGS_V5_SIZE offsetof(F3DSSettings, lodNear)
 #define SETTINGS_V6_SIZE offsetof(F3DSSettings, weather)
 #define SETTINGS_V7_SIZE offsetof(F3DSSettings, cameraEffects)
+#define SETTINGS_V8_SIZE offsetof(F3DSSettings, haze)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -56,6 +57,8 @@ void settings_defaults(F3DSSettings *s)
 	s->antiAlias = F3DS_AA_OFF;
 	s->weather = F3DS_WEATHER_AUTO;
 	s->cameraEffects = 1;
+	s->haze = 2;
+	s->reflections = 1;
 }
 
 static bool in_range(float v, float lo, float hi) { return isfinite(v) && v >= lo && v <= hi; }
@@ -81,7 +84,8 @@ bool settings_valid(const F3DSSettings *s)
 		s->islandKm >= WORLD_KM_MIN && s->islandKm <= WORLD_KM_MAX &&
 		s->style >= 0 && s->style < F3DS_STYLE_COUNT && flag(s->outlines) &&
 		s->antiAlias >= 0 && s->antiAlias < F3DS_AA_COUNT &&
-		s->weather >= 0 && s->weather < F3DS_WEATHER_COUNT && s->cameraEffects >= 0 && s->cameraEffects <= 2;
+		s->weather >= 0 && s->weather < F3DS_WEATHER_COUNT && s->cameraEffects >= 0 && s->cameraEffects <= 2 &&
+		s->haze >= 0 && s->haze < F3DS_HAZE_COUNT && (s->reflections == 0 || s->reflections == 1);
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -124,6 +128,22 @@ static bool valid_v5(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V5_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v8(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V8_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v8(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V8_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 8u, old, sizeof(old), valid_v8))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool valid_v7(const void *payload)
@@ -219,7 +239,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -242,7 +262,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -295,6 +315,12 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_VIEW_DISTANCE: snprintf(out, size, "Distance de vue : %d m", (int)s->viewDistance); break;
 	case ITEM_VEGETATION: snprintf(out, size, "Végétation : %d %%", (int)s->vegetation); break;
 	case ITEM_SHADOWS: snprintf(out, size, "Ombres : %s", yes_no(s->shadows)); break;
+	case ITEM_HAZE: {
+		static const char *const names[F3DS_HAZE_COUNT] = { "aucune", "légère", "normale", "épaisse" };
+		snprintf(out, size, "Brume atmosphérique : %s", names[(unsigned)s->haze < F3DS_HAZE_COUNT ? s->haze : 2]);
+		break;
+	}
+	case ITEM_REFLECTIONS: snprintf(out, size, "Reflets (route mouillée) : %s", yes_no(s->reflections)); break;
 	case ITEM_TIME: {
 		static const char *time[F3DS_TIME_COUNT] = { "cycle jour/nuit", "matin", "midi", "soir", "nuit" };
 		snprintf(out, size, "Heure : %s", time[(unsigned)s->timeMode % F3DS_TIME_COUNT]);
@@ -381,6 +407,8 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 		s->vegetation = whole(s->vegetation, dir, F3DS_VEGETATION_STEP, F3DS_VEGETATION_MIN, 100);
 		break;
 	case ITEM_SHADOWS: s->shadows = !s->shadows; break;
+	case ITEM_HAZE: s->haze = (s->haze + dir + F3DS_HAZE_COUNT) % F3DS_HAZE_COUNT; break;
+	case ITEM_REFLECTIONS: s->reflections = !s->reflections; break;
 	case ITEM_WEATHER: s->weather = (s->weather + dir + F3DS_WEATHER_COUNT) % F3DS_WEATHER_COUNT; break;
 	case ITEM_TIME: s->timeMode = (s->timeMode + dir + F3DS_TIME_COUNT) % F3DS_TIME_COUNT; break;
 	case ITEM_ENGINE_VOLUME: s->engineVolume = step(s->engineVolume, dir, 0.1f, 0.0f, 1.0f); break;
@@ -459,4 +487,16 @@ float settings_camera_strength(const F3DSSettings *s)
 {
 	static const float strength[3] = { 0.0f, 0.7f, 1.0f };
 	return strength[(unsigned)s->cameraEffects <= 2 ? s->cameraEffects : 1];
+}
+
+float settings_haze_start(const F3DSSettings *s)
+{
+	static const float start[F3DS_HAZE_COUNT] = { 0.55f, 0.42f, 0.30f, 0.12f };
+	return start[(unsigned)s->haze < F3DS_HAZE_COUNT ? s->haze : 2];
+}
+
+float settings_haze_reach(const F3DSSettings *s)
+{
+	static const float reach[F3DS_HAZE_COUNT] = { 1.0f, 1.0f, 1.0f, 0.78f };
+	return reach[(unsigned)s->haze < F3DS_HAZE_COUNT ? s->haze : 2];
 }

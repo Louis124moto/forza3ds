@@ -747,6 +747,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->viewDistance = (float)app->settings.viewDistance;
 	v->hour = app->hour;
 	v->fov = F3DS_FOV_BASE;
+	v->hazeStart = settings_haze_start(&app->settings);
+	v->hazeReach = settings_haze_reach(&app->settings);
+	v->reflections = app->settings.reflections != 0;
 	v->rain = app->weather.rain;
 	v->cloud = app->weather.cloud;
 	v->wet = app->weather.wet;

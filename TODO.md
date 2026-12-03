@@ -72,7 +72,9 @@ Vérifié le 02/12 : tests PC (2 222 312 vérifications, 0 échec), build 3DS, �
 - [x] Caméra : FOV qui s'élargit avec la vitesse, secousses de sol, réception de saut, chocs, inertie de la tête en cockpit (réglage « Effets de caméra »).
 - [x] Profils graphiques Qualité / Performance / Perso (distance d'affichage, LOD, végétation, ombres, anti-crénelage).
 - [x] Reflet du ciel sur la route mouillée (étage de combinaison supplémentaire, route seulement, désactivé en tunnel et au garage) ; à juger à l'œil sur console.
-- [ ] Reste : végétation par altitude, rochers/falaises, détails de sol, roues/intérieurs, déformation en collision, brouillard d'atmosphère.
+- [x] Végétation par altitude (arbres plus rares et plus petits vers la limite des arbres) et blocs rocheux au pied des falaises.
+- [x] Réglages séparés « Brume atmosphérique » (aucune/légère/normale/épaisse) et « Reflets (route mouillée) » (fichier de réglages v9, migration v8).
+- [ ] Reste : détails de sol supplémentaires, roues/intérieurs plus détaillés, déformation en collision, ciel/nuages.
 
 ## Points à clarifier avec le porteur du projet
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.

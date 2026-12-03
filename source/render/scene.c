@@ -125,7 +125,9 @@ static void lighting(Ctx *c)
 		sky[i] = d->zenith[i] - d->horizon[i];
 
 	/* Rain closes the horizon in. */
-	const float end = c->v->viewDistance * (1.0f - 0.30f * c->v->rain), start = end * 0.30f;
+	const float reach = c->v->hazeReach > 0.1f ? c->v->hazeReach : 1.0f;
+	const float end = c->v->viewDistance * reach * (1.0f - 0.30f * c->v->rain),
+		start = end * (c->v->hazeStart > 0.01f ? c->v->hazeStart : 0.30f);
 	for (int m = 0; m < F3DS_MAT_COUNT; ++m) {
 		F3DSMaterialLight *l = &s->light[m];
 		memset(l, 0, sizeof(*l));
@@ -173,7 +175,7 @@ static void lighting(Ctx *c)
 	}
 	/* A wet road mirrors the sky. */
 	for (int i = 0; i < 3; ++i)
-		s->sheen[i] = garage || c->inTunnel ? 0.0f : s->envTint[i] * 0.26f * clampf(c->v->wet, 0.0f, 1.0f);
+		s->sheen[i] = garage || c->inTunnel || !c->v->reflections ? 0.0f : s->envTint[i] * 0.26f * clampf(c->v->wet, 0.0f, 1.0f);
 	/* Under a vault the car is lit by the lamps, not by the sky. */
 	if (c->inTunnel) {
 		static const float lamps[3] = { 0.34f, 0.28f, 0.18f }, bounce[3] = { 0.50f, 0.43f, 0.32f };

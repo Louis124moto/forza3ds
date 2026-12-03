@@ -272,9 +272,22 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 	const float water = world_water_level(w, x, z);
 	if (water != WORLD_DRY && water > y - 0.1f)
 		return false;
-	if (!rock && fabsf(world_terrain_height(w, x + 3.0f, z) - y) +
-	    fabsf(world_terrain_height(w, x, z + 3.0f) - y) > 4.2f)
-		return false;
+	const float slope = fabsf(world_terrain_height(w, x + 3.0f, z) - y) + fabsf(world_terrain_height(w, x, z + 3.0f) - y);
+	if (!rock && slope > 4.2f) {
+		/* Nothing roots on a cliff, but boulders pile up at its foot. */
+		if (slope < 6.0f || other * 7.0f - floorf(other * 7.0f) > 0.45f)
+			return false;
+		kind = F3DS_PROP_ROCK;
+		scale *= 1.3f + 0.9f * other;
+	}
+	/* Towards the tree line the trees thin out and stay small. */
+	const float altitude = w->peakHeight > 1.0f ? y / w->peakHeight : 0.0f;
+	if (kind != F3DS_PROP_ROCK && kind != F3DS_PROP_BUSH && altitude > 0.5f) {
+		const float climb = clampf((altitude - 0.5f) / 0.35f, 0.0f, 1.0f);
+		if (pick * 13.0f - floorf(pick * 13.0f) < climb * 0.7f)
+			return false;
+		scale *= 1.0f - 0.38f * climb;
+	}
 	const bool small = kind == F3DS_PROP_BUSH;
 	if (road_clearance(w, x, z, 14.0f) < (small ? 2.5f : 4.5f) ||
 	    near_building(w, x, z, settled(biome) || small ? 2.5f : 4.0f, NULL))

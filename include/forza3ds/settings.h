@@ -47,7 +47,16 @@ typedef struct {
 	int32_t weather;       /* F3DS_WEATHER_* */
 	/* Added in version 8. */
 	int32_t cameraEffects; /* 0 off, 1 normal, 2 strong: speed, bumps, weight shifts */
+	/* Added in version 9. */
+	int32_t haze;          /* 0 none, 1 light, 2 normal, 3 thick: atmosphere in the distance */
+	int32_t reflections;   /* sky in wet roads and paint */
 } F3DSSettings;
+
+enum { F3DS_HAZE_COUNT = 4 };
+
+/* Share of the view distance where the haze starts, and how far it closes in. */
+float settings_haze_start(const F3DSSettings *s);
+float settings_haze_reach(const F3DSSettings *s);
 
 enum { F3DS_STYLE_CEL = 0, F3DS_STYLE_REAL, F3DS_STYLE_COUNT };
 enum { F3DS_AA_OFF = 0, F3DS_AA_X2, F3DS_AA_X4, F3DS_AA_COUNT };
