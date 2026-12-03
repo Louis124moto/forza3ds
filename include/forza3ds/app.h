@@ -112,6 +112,8 @@ typedef struct {
 	float fov;                        /* vertical field of view, rad */
 	float hazeStart, hazeReach;       /* share of the view distance */
 	bool reflections;
+	bool showDamage;                  /* crumpled bodywork */
+	int clouds;                       /* 0..2 layers */
 	float hour, time;
 	float rain, cloud, wet;    /* weather: 0..1 each */
 	bool braking;

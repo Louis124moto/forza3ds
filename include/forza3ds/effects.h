@@ -12,7 +12,9 @@
 #define F3DS_FX_MARKS 256
 /* Vertices needed to draw everything at once. */
 #define F3DS_RAIN_DROPS 110
-#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS) * 6)
+/* Room for the crumpled copy of the player's bodywork. */
+#define F3DS_BODY_VERTICES 6000
+#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS) * 6 + F3DS_BODY_VERTICES)
 #define F3DS_FX_PARTICLE_RANGE 90.0f
 #define F3DS_FX_MARK_RANGE 130.0f
 

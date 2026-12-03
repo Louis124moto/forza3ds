@@ -1001,8 +1001,13 @@ void physics_step(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputS
 		s->flipTimer = fmaxf(0.0f, s->flipTimer - dt);
 	if (s->flipTimer > 2.0f) {
 		float damage[4];
+		F3DSDent dent[F3DS_DENTS];
+		const int dents = s->dentCount;
 		memcpy(damage, s->damage, sizeof(damage));
+		memcpy(dent, s->dent, sizeof(dent));
 		physics_place(d, s, g, s->pos, s->yaw);
 		memcpy(s->damage, damage, sizeof(damage)); /* standing it up repairs nothing */
+		memcpy(s->dent, dent, sizeof(dent));
+		s->dentCount = dents;
 	}
 }

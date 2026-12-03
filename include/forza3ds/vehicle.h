@@ -69,6 +69,11 @@ typedef struct {
 /* Runtime state. The rigid body is described by pos (ground-level point under
  * the middle of the wheelbase), the velocity of the centre of gravity, the
  * orientation and the angular velocity; the remaining fields derive from it. */
+/* A crumpled patch of bodywork, in the body frame (+X left, +Z forward). The
+ * metal moves along (nx, nz), the way the obstacle pushed it. */
+#define F3DS_DENTS 6
+typedef struct { float x, z, nx, nz, depth, radius; } F3DSDent;
+
 typedef struct {
 	int visualModelId;
 	FVec3 pos;
@@ -108,6 +113,8 @@ typedef struct {
 	float flipTimer;           /* s spent on the side or roof, nearly still */
 	float submerged;           /* s spent too deep in water */
 	float wet;                 /* 0..1 wetness of the ground it drives on */
+	F3DSDent dent[F3DS_DENTS]; /* bodywork damage, until repaired */
+	int dentCount;
 	bool absActive, tcsActive, escActive, wheelsLocked, revLimited;
 	F3DSSurface surface;
 } F3DSVehicleState;

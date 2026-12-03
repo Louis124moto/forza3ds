@@ -750,6 +750,8 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->hazeStart = settings_haze_start(&app->settings);
 	v->hazeReach = settings_haze_reach(&app->settings);
 	v->reflections = app->settings.reflections != 0;
+	v->showDamage = app->settings.bodyDamage != 0;
+	v->clouds = app->settings.clouds;
 	v->rain = app->weather.rain;
 	v->cloud = app->weather.cloud;
 	v->wet = app->weather.wet;

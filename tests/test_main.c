@@ -22,6 +22,7 @@ int main(void)
 	test_weather();
 	test_ambience();
 	test_camera_feel();
+	test_bodydent();
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }

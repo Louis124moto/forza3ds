@@ -147,6 +147,22 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 9 files gain body damage and clouds. */
+	snprintf(path, sizeof(path), "%s/v9.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 66;
+	a.clouds = 0;
+	CHECK(save_write(path, 0x46334453u, 9u, &a, offsetof(F3DSSettings, bodyDamage), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 66 && b.clouds == 2 && b.bodyDamage == 1);
+	b.clouds = 3;
+	CHECK(!settings_valid(&b));
+	b.clouds = 1;
+	b.bodyDamage = 2;
+	CHECK(!settings_valid(&b));
+	b.bodyDamage = 0;
+	CHECK(settings_valid(&b));
+
 	/* Version 8 files gain haze and reflections. */
 	snprintf(path, sizeof(path), "%s/v8.bin", dir);
 	settings_defaults(&a);

@@ -28,5 +28,6 @@ void test_render(void);
 void test_weather(void);
 void test_ambience(void);
 void test_camera_feel(void);
+void test_bodydent(void);
 
 #endif

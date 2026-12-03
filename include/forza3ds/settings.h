@@ -50,6 +50,9 @@ typedef struct {
 	/* Added in version 9. */
 	int32_t haze;          /* 0 none, 1 light, 2 normal, 3 thick: atmosphere in the distance */
 	int32_t reflections;   /* sky in wet roads and paint */
+	/* Added in version 10. */
+	int32_t bodyDamage;    /* crumpled bodywork after collisions */
+	int32_t clouds;        /* 0 none, 1 one layer, 2 two layers */
 } F3DSSettings;
 
 enum { F3DS_HAZE_COUNT = 4 };

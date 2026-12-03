@@ -1,3 +1,4 @@
+#include "bodydent.h"
 #include "scene.h"
 #include <string.h>
 #include "textures.h"
@@ -265,6 +266,21 @@ static void add_body_outline(Ctx *c, const F3DSCarMesh *cm, const C3D_Mtx *body,
 	add_static(c, F3DS_MAT_OUTLINE, cm->glass, &model, INK_BLACK, flags);
 }
 
+/* A part of the body, crumpled around the dents when there are any. */
+static void add_bodywork(Ctx *c, F3DSMaterial material, F3DSRange range, const C3D_Mtx *body,
+	const float tint[4], int flags, int dents)
+{
+	F3DSScene *s = c->s;
+	if (dents > 0 && s->fx && range.count > 0 && s->fxCount + range.count <= s->fxCapacity) {
+		const F3DSRange copy = { s->fxCount, range.count };
+		dent_apply(s->fx + copy.start, c->m->data + range.start, range.count, c->v->state->dent, dents);
+		s->fxCount += range.count;
+		add(c, material, F3DS_BUF_FX, copy, body, tint, flags);
+		return;
+	}
+	add_static(c, material, range, body, tint, flags);
+}
+
 /* "flags" mirrors the whole car for the workshop floor. */
 static void add_car(Ctx *c, int flags)
 {
@@ -327,11 +343,12 @@ static void add_car(Ctx *c, int flags)
 
 	C3D_Mtx body;
 	body_matrix(c, &base, &body);
-	add_static(c, F3DS_MAT_PAINT, cm->paint, &body, paint, flags);
-	add_static(c, F3DS_MAT_TRIM, cm->trim, &body, WHITE, flags);
-	add_static(c, F3DS_MAT_GLASS, cm->glass, &body, WHITE, flags);
-	add_static(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags);
-	add_static(c, F3DS_MAT_EMISSIVE, cm->tails, &body, tails, flags);
+	const int dents = v->showDamage && v->state && !v->garageScene ? v->state->dentCount : 0;
+	add_bodywork(c, F3DS_MAT_PAINT, cm->paint, &body, paint, flags, dents);
+	add_bodywork(c, F3DS_MAT_TRIM, cm->trim, &body, WHITE, flags, dents);
+	add_bodywork(c, F3DS_MAT_GLASS, cm->glass, &body, WHITE, flags, dents);
+	add_bodywork(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags, dents);
+	add_bodywork(c, F3DS_MAT_EMISSIVE, cm->tails, &body, tails, flags, dents);
 
 	const float width = v->outlines ? ink_width(c, v->pos) : 0.0f;
 	for (int axle = 0; axle < 2; ++axle)
@@ -446,19 +463,29 @@ static void add_sky(Ctx *c)
 		celestial(c, d->moon, c->skyRadius * 0.038f, c->m->sunDisc, moon);
 	}
 
-	place(&model, c, c->v->eye.x, c->v->eye.y + CLOUD_HEIGHT, c->v->eye.z);
-	Mtx_Scale(&model, CLOUD_RADIUS, 1.0f, CLOUD_RADIUS);
-	const float cloud[4] = {
-		clampf(d->horizon[0] * 0.45f + d->sunColor[0] * 0.55f + d->ambient[0] * 0.2f, 0, 1),
-		clampf(d->horizon[1] * 0.45f + d->sunColor[1] * 0.55f + d->ambient[1] * 0.2f, 0, 1),
-		clampf(d->horizon[2] * 0.45f + d->sunColor[2] * 0.55f + d->ambient[2] * 0.2f, 0, 1),
-		0.90f - 0.50f * d->night };
-	F3DSDraw *clouds = add(c, F3DS_MAT_CLOUDS, F3DS_BUF_STATIC, c->m->clouds, &model, cloud, 0);
-	if (clouds) {
-		/* The layer drifts and stays fixed over the ground. */
-		const float perMetre = 2.4f / CLOUD_RADIUS;
-		clouds->uv[2] = fmodf(c->v->eye.x * perMetre + c->v->time * 0.004f, 1.0f);
-		clouds->uv[3] = fmodf(c->v->eye.z * perMetre + c->v->time * 0.0015f, 1.0f);
+	/* Low clouds, and a thinner, higher sheet moving the other way. */
+	const int layers = c->v->clouds < 0 ? 0 : c->v->clouds > 2 ? 2 : c->v->clouds;
+	for (int layer = 0; layer < layers; ++layer) {
+		const float high = layer == 1 ? 1.9f : 1.0f;
+		place(&model, c, c->v->eye.x, c->v->eye.y + CLOUD_HEIGHT * high, c->v->eye.z);
+		Mtx_Scale(&model, CLOUD_RADIUS * high, 1.0f, CLOUD_RADIUS * high);
+		const float cloud[4] = {
+			clampf(d->horizon[0] * 0.45f + d->sunColor[0] * 0.55f + d->ambient[0] * 0.2f, 0, 1),
+			clampf(d->horizon[1] * 0.45f + d->sunColor[1] * 0.55f + d->ambient[1] * 0.2f, 0, 1),
+			clampf(d->horizon[2] * 0.45f + d->sunColor[2] * 0.55f + d->ambient[2] * 0.2f, 0, 1),
+			(0.90f - 0.50f * d->night) * (layer == 1 ? 0.55f : 1.0f) };
+		F3DSDraw *clouds = add(c, F3DS_MAT_CLOUDS, F3DS_BUF_STATIC, c->m->clouds, &model, cloud, 0);
+		if (clouds) {
+			/* The layer drifts and stays fixed over the ground. */
+			const float perMetre = (layer == 1 ? 1.5f : 2.4f) / (CLOUD_RADIUS * high);
+			const float way = layer == 1 ? -1.0f : 1.0f;
+			if (layer == 1) {
+				clouds->uv[0] *= 0.62f;
+				clouds->uv[1] *= 0.62f;
+			}
+			clouds->uv[2] = fmodf(c->v->eye.x * perMetre + way * c->v->time * 0.004f, 1.0f);
+			clouds->uv[3] = fmodf(c->v->eye.z * perMetre + way * c->v->time * 0.0015f, 1.0f);
+		}
 	}
 }
 

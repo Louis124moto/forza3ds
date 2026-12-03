@@ -1,5 +1,6 @@
 /* Car footprint = three circles along the chassis, tested against upright
  * circles and boxes, with an impulse response that includes yaw. */
+#include "bodydent.h"
 #include "physics.h"
 
 #define RESTITUTION 0.18f
@@ -46,6 +47,12 @@ static void respond(Body *b, float cx, float cz, float radius, float nx, float n
 	car->omega = fvec3_add(car->omega, basis_to_body(&b->basis, fvec3(0.0f, turn, 0.0f)));
 	car->yawRate += turn;
 	car->impact = fmaxf(car->impact, -vn);
+
+	/* The bodywork crumples where the obstacle was met. */
+	const FVec3 at = basis_to_body(&b->basis, fvec3(cx + nx * (depth - radius) - car->pos.x, 0.0f,
+		cz + nz * (depth - radius) - car->pos.z));
+	const FVec3 push = basis_to_body(&b->basis, fvec3(nx, 0.0f, nz));
+	dent_add(car, at.x, at.z, push.x, push.z, -vn);
 }
 
 static bool against(Body *b, float cx, float cz, float radius, const F3DSCollider *o)
