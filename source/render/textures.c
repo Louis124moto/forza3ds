@@ -100,6 +100,13 @@ static void paint_ground(Image *im)
 			for (int k = 0; k < 5; ++k)
 				grey(im, (x + k / 3) % im->width, (y + k) % im->height, 0.57f);
 		}
+		for (int i = 0; i < 14; ++i) {
+			const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
+			grey(im, x, y, 0.56f);
+			grey(im, (x + 1) % im->width, y, 0.56f);
+			grey(im, x, (y + 1) % im->height, 0.41f);
+			grey(im, (x + 1) % im->width, (y + 1) % im->height, 0.41f);
+		}
 		return;
 	}
 	for (int y = 0; y < im->height; ++y)
@@ -109,14 +116,38 @@ static void paint_ground(Image *im)
 				(random01(12, x, y) - 0.5f) * 0.16f;
 			put(im, x, y, s * 0.99f, s * 1.02f, s * 0.97f, 1.0f);
 		}
-	/* Short blades. */
+	/* Bare soil showing through in wide, darker patches. */
+	for (int y = 0; y < im->height; ++y)
+		for (int x = 0; x < im->width; ++x) {
+			const float n = tile_fbm(19, (float)x / im->width, (float)y / im->height, 3, 3);
+			const float soil = smoothstepf((n - 0.60f) / 0.12f);
+			if (soil > 0.0f) {
+				const float s = 0.40f + (random01(20, x, y) - 0.5f) * 0.14f;
+				put(im, x, y, s * 1.06f, s * 0.97f, s * 0.86f, soil * 0.85f);
+			}
+		}
+	/* Blades of grass, leaning a little, darker at the root. */
 	F3DSRng r = rng_make(13);
-	for (int i = 0; i < 900; ++i) {
+	for (int i = 0; i < 1100; ++i) {
 		const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
-		const float s = rng_range(&r, 0.34f, 0.70f);
-		for (int k = 0; k < 3; ++k)
-			grey(im, x, (y + k) % im->height, s + k * 0.02f);
+		const float s = rng_range(&r, 0.36f, 0.74f);
+		const int lean = rng_int(&r, 3) - 1, len = 3 + rng_int(&r, 3);
+		for (int k = 0; k < len; ++k)
+			grey(im, (x + (lean * k) / 3 + im->width) % im->width, (y + k) % im->height,
+				s * (0.78f + 0.22f * (float)k / (float)len));
 	}
+	/* Pebbles: a pale top and a shadow underneath. */
+	for (int i = 0; i < 26; ++i) {
+		const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
+		const float s = rng_range(&r, 0.58f, 0.82f);
+		grey(im, x, y, s);
+		grey(im, (x + 1) % im->width, y, s * 0.95f);
+		grey(im, x, (y + 1) % im->height, s * 0.62f);
+		grey(im, (x + 1) % im->width, (y + 1) % im->height, s * 0.55f);
+	}
+	/* Clover and small flowers' leaves: lighter flecks. */
+	for (int i = 0; i < 60; ++i)
+		grey(im, rng_int(&r, im->width), rng_int(&r, im->height), rng_range(&r, 0.74f, 0.9f));
 }
 
 static void paint_rock(Image *im)

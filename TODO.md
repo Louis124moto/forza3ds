@@ -74,7 +74,12 @@ Vérifié le 02/12 : tests PC (2 222 312 vérifications, 0 échec), build 3DS, �
 - [x] Reflet du ciel sur la route mouillée (étage de combinaison supplémentaire, route seulement, désactivé en tunnel et au garage) ; à juger à l'œil sur console.
 - [x] Végétation par altitude (arbres plus rares et plus petits vers la limite des arbres) et blocs rocheux au pied des falaises.
 - [x] Réglages séparés « Brume atmosphérique » (aucune/légère/normale/épaisse) et « Reflets (route mouillée) » (fichier de réglages v9, migration v8).
-- [ ] Reste : détails de sol supplémentaires, roues/intérieurs plus détaillés, déformation en collision, ciel/nuages.
+- [x] Déformation en collision : bosses par point d'impact (profondeur selon la vitesse, fusion des chocs voisins, assombrissement), copie froissée de la carrosserie calculée à l'affichage ; réglage « Carrosserie abîmée » ; la bosse reste jusqu'à réparation (retournement compris). Testé sur PC (dent_add/dent_apply, place dans le tampon).
+- [x] Ciel : deuxième couche de nuages plus haute et plus fine, dérivant en sens inverse ; réglage « Nuages » (aucun / une couche / deux couches).
+- [x] Détails de sol : terre nue, brins d'herbe inclinés, cailloux ombrés, taches de trèfle (texture réaliste), cailloux (cel shading).
+- [x] Roues : disques de frein rainurés visibles entre les branches, liseré poli de la jante, écrous de roue, lettrage sur le flanc du pneu.
+- [x] Intérieur : siège passager et appuie-tête, banquette, console centrale avec levier, aérations à lamelles.
+- [ ] À juger à l'œil sur console : reflets de route mouillée, bosses de carrosserie, nuages, intérieur (vu seulement sans crash sur émulateur).
 
 ## Points à clarifier avec le porteur du projet
 - Caméra : à l'arrêt l'angle choisi est conservé ; recentrage après relâchement en roulant et au redémarrage. Seules distance et hauteur sont sauvegardées (pas l'angle d'orbite). Le C-stick vertical ne fait rien.

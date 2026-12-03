@@ -368,6 +368,24 @@ static void car_cockpit(F3DSBuilder *b, F3DSCarMesh *m, int car)
 	const float iz = ez + F3DS_DIAL_Z + 0.012f;
 	mb_box(b, ex - 0.165f, ey - 0.40f, iz + 0.001f, ex + 0.165f, ey - 0.215f, dashNear, dash, MB_ALL);
 	panel(b, ex - 0.155f, ey - 0.39f, ex + 0.155f, ey - 0.225f, iz, dark);
+	/* Seats beside and behind the driver, the centre console and its lever. */
+	const F3DSColor seat = RGBF(0.13f, 0.13f, 0.15f), fabric = RGBF(0.22f, 0.22f, 0.25f);
+	if (v->roofFront > v->cabinRear + 0.3f) {
+		const float px = -ex, sz = ez - 0.30f;
+		mb_box(b, px - 0.23f, ey - 0.66f, sz - 0.07f, px + 0.23f, ey - 0.08f, sz + 0.07f, seat, MB_ALL);
+		mb_box(b, px - 0.10f, ey - 0.08f, sz - 0.04f, px + 0.10f, ey + 0.12f, sz + 0.04f, fabric, MB_ALL);
+		mb_box(b, px - 0.23f, ey - 0.66f, sz + 0.07f, px + 0.23f, ey - 0.50f, sz + 0.52f, fabric, MB_ALL);
+	}
+	mb_box(b, -0.085f, v->floorY, ez - 0.30f, 0.085f, ey - 0.54f, dashNear - 0.06f, dash, MB_ALL);
+	mb_box(b, -0.09f, ey - 0.545f, ez + 0.05f, 0.09f, ey - 0.53f, ez + 0.28f, dark, MB_ALL);
+	mb_beam(b, V3(0.0f, ey - 0.53f, ez + 0.14f), V3(0.0f, ey - 0.43f, ez + 0.17f), 0.014f, RGBF(0.55f, 0.56f, 0.60f));
+	mb_box(b, -0.022f, ey - 0.445f, ez + 0.15f, 0.022f, ey - 0.405f, ez + 0.19f, RGBF(0.05f, 0.05f, 0.06f), MB_ALL);
+	/* Air vents with slats. */
+	for (int side = -1; side <= 1; side += 2)
+		for (int k = 0; k < 4; ++k) {
+			const float x0 = side * 0.30f, x1 = side * 0.44f, y = ey - 0.355f + 0.012f * (float)k;
+			panel(b, fminf(x0, x1), y, fmaxf(x0, x1), y + 0.007f, dashNear - 0.018f, RGBF(0.04f, 0.04f, 0.05f));
+		}
 	b->sun = 1.0f;
 	m->cockpitTrim = mb_since(b, start);
 
@@ -419,6 +437,10 @@ static void tyre_shape(F3DSBuilder *b, float cx, float cy, float cz, float halfW
 			i & 1 ? rubber : RGBF(0.12f, 0.12f, 0.13f));
 		for (int s = -1; s <= 1; s += 2) {
 			mb_quad(b, AT(s, o0, 0.68f), AT(s, o0, 1), AT(s, o1, 1), AT(s, o1, 0.68f), V3((float)s, 0, 0), wall);
+			/* Raised lettering and the rim protector on the sidewall. */
+			if (segments >= 10 && i % 3 == 0)
+				mb_quad(b, AT(s * 1.003f, o0, 0.80f), AT(s * 1.003f, o0, 0.84f), AT(s * 1.003f, o1, 0.84f),
+					AT(s * 1.003f, o1, 0.80f), V3((float)s, 0, 0), RGBF(0.20f, 0.20f, 0.22f));
 			if (hub) {
 				const FVec3 cap[3] = { V3(cx + s * halfWidth, cy, cz), AT(s, o0, 0.68f), AT(s, o1, 0.68f) };
 				mb_tri(b, cap, NULL, V3((float)s, 0, 0), i & 1 ? RGBF(0.62f, 0.64f, 0.68f) : RGBF(0.45f, 0.46f, 0.50f));
@@ -453,6 +475,23 @@ static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
 				V3(x * 0.99f, cosf(a - 0.13f) * 0.58f, sinf(a - 0.13f) * 0.58f),
 				V3(x * 0.99f, cosf(a + 0.13f) * 0.58f, sinf(a + 0.13f) * 0.58f),
 				V3(x * 0.99f, cosf(a + 0.34f) * 0.14f, sinf(a + 0.34f) * 0.14f), V3(x, 0, 0), WHITE);
+		}
+		/* Brake disc with slots, seen between the spokes, and the polished lip. */
+		for (int i = 0; i < 14; ++i) {
+			const float a0 = i / 14.0f * 2.0f * F3DS_PI, a1 = (i + 1) / 14.0f * 2.0f * F3DS_PI;
+			mb_quad(b, V3(x * 0.84f, cosf(a0) * 0.34f, sinf(a0) * 0.34f), V3(x * 0.84f, cosf(a0) * 0.58f, sinf(a0) * 0.58f),
+				V3(x * 0.84f, cosf(a1) * 0.58f, sinf(a1) * 0.58f), V3(x * 0.84f, cosf(a1) * 0.34f, sinf(a1) * 0.34f),
+				V3(x, 0, 0), i & 1 ? RGBF(0.40f, 0.40f, 0.43f) : RGBF(0.24f, 0.24f, 0.27f));
+			mb_quad(b, V3(x * 1.02f, cosf(a0) * 0.685f, sinf(a0) * 0.685f), V3(x * 1.02f, cosf(a0) * 0.72f, sinf(a0) * 0.72f),
+				V3(x * 1.02f, cosf(a1) * 0.72f, sinf(a1) * 0.72f), V3(x * 1.02f, cosf(a1) * 0.685f, sinf(a1) * 0.685f),
+				V3(x, 0, 0), RGBF(0.92f, 0.93f, 0.95f));
+		}
+		/* Five lug nuts on the hub. */
+		for (int k = 0; k < 5; ++k) {
+			const float a = (k + 0.5f) / 5.0f * 2.0f * F3DS_PI, cx = cosf(a) * 0.105f, cz = sinf(a) * 0.105f;
+			const FVec3 nut[3] = { V3(x * 1.06f, cx, cz), V3(x * 1.05f, cx + 0.032f, cz - 0.018f),
+				V3(x * 1.05f, cx - 0.01f, cz + 0.034f) };
+			mb_tri(b, nut, NULL, V3(x, 0, 0), RGBF(0.28f, 0.28f, 0.30f));
 		}
 		for (int i = 0; i < 6; ++i) {
 			const float a0 = i / 6.0f * 2.0f * F3DS_PI, a1 = (i + 1) / 6.0f * 2.0f * F3DS_PI;
