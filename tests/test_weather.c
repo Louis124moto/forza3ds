@@ -171,3 +171,88 @@ void test_weather(void)
 	sky();
 	streaks();
 }
+
+/* ------------------------------------------------------------ camera -- */
+#include "camera.h"
+
+static void feel(void)
+{
+	F3DSVehicleDef def;
+	F3DSVehicleState car;
+	catalog_def(0, &def);
+	memset(&car, 0, sizeof(car));
+	vehicle_state_reset(&car, &def, fvec3(0, 0, 0), 0.0f);
+	F3DSCamera cam;
+	camera_init(&cam);
+	const F3DSCarVisual *vis = catalog_visual(0);
+	F3DSInputState in;
+	memset(&in, 0, sizeof(in));
+	float fovStill = 0.0f, fovFast = 0.0f, still = 0.0f, shaken = 0.0f, landing = 0.0f;
+	for (int mode = 0; mode < 2; ++mode) {
+		cam.mode = (F3DSCameraMode)mode;
+		for (int k = 0; k < 3; ++k) {
+			car.speed = k == 0 ? 0.0f : 55.0f;
+			car.airborne = false;
+			for (int i = 0; i < 90; ++i) {
+				car.pos = fvec3(0, 0, i * car.speed / 60.0f);
+				camera_update(&cam, vis, car.pos, car.orient, car.speed, &in, DT);
+				const FVec3 before = cam.eye;
+				camera_feel(&cam, &car, 1.0f, DT);
+				const float moved = fvec3_len(fvec3_sub(cam.eye, before));
+				CHECK(isfinite(moved) && isfinite(cam.fov) && isfinite(cam.up.y));
+				if (i > 60) {
+					if (k == 0) { still = fmaxf(still, moved); fovStill = cam.fov; }
+					else { shaken = fmaxf(shaken, moved); fovFast = cam.fov; }
+				}
+			}
+			/* A landing kicks the view. */
+			if (k == 2) {
+				car.airborne = true;
+				car.airTime = 1.0f;
+				camera_update(&cam, vis, car.pos, car.orient, car.speed, &in, DT);
+				camera_feel(&cam, &car, 1.0f, DT);
+				car.airborne = false;
+				camera_update(&cam, vis, car.pos, car.orient, car.speed, &in, DT);
+				camera_feel(&cam, &car, 1.0f, DT);
+				landing = cam.kick;
+			}
+		}
+	}
+	CHECKF(fovFast > fovStill + 0.1f && fovFast < 1.6f && fovStill < F3DS_FOV_BASE + 0.01f,
+		"fov %f -> %f", fovStill, fovFast);
+	CHECKF(shaken >= still, "rolling %f still %f", shaken, still);
+	CHECKF(landing > 0.1f, "landing kick %f", landing);
+	/* Strength 0 leaves the view as it is. */
+	camera_update(&cam, vis, car.pos, car.orient, car.speed, &in, DT);
+	const FVec3 base = cam.eye;
+	for (int i = 0; i < 30; ++i)
+		camera_feel(&cam, &car, 0.0f, DT);
+	CHECK(fvec3_len(fvec3_sub(cam.eye, base)) < 1e-4f);
+	camera_feel(&cam, NULL, 1.0f, DT);
+	CHECK(cam.fov == F3DS_FOV_BASE);
+}
+
+static void profiles(void)
+{
+	F3DSSettings s;
+	settings_defaults(&s);
+	settings_apply_profile(&s, F3DS_PROFILE_QUALITY);
+	CHECK(settings_valid(&s) && settings_profile(&s) == F3DS_PROFILE_QUALITY);
+	const int qView = s.viewDistance;
+	settings_apply_profile(&s, F3DS_PROFILE_PERFORMANCE);
+	CHECK(settings_valid(&s) && settings_profile(&s) == F3DS_PROFILE_PERFORMANCE);
+	CHECK(s.viewDistance < qView && !s.shadows);
+	s.lodNear += 10;
+	CHECK(settings_profile(&s) == F3DS_PROFILE_CUSTOM);
+	settings_apply_profile(&s, 7); /* unknown: nothing changes */
+	CHECK(settings_profile(&s) == F3DS_PROFILE_CUSTOM);
+	CHECK(settings_camera_strength(&s) > 0.0f);
+	s.cameraEffects = 0;
+	CHECK(settings_camera_strength(&s) == 0.0f);
+}
+
+void test_camera_feel(void)
+{
+	feel();
+	profiles();
+}

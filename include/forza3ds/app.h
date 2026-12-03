@@ -109,6 +109,7 @@ typedef struct {
 	const F3DSVehicleState *state;
 	int shadows;
 	float lodNear, lodMid, viewDistance; /* m */
+	float fov;                 /* vertical field of view, rad */
 	float hour, time;
 	float rain, cloud, wet;    /* weather: 0..1 each */
 	bool braking;

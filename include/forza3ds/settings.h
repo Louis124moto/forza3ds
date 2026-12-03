@@ -12,6 +12,7 @@ enum { F3DS_DRAW_NEAR = 0, F3DS_DRAW_MEDIUM, F3DS_DRAW_FAR, F3DS_DRAW_COUNT };
 enum { F3DS_TIME_CYCLE = 0, F3DS_TIME_MORNING, F3DS_TIME_NOON, F3DS_TIME_EVENING, F3DS_TIME_NIGHT,
 	F3DS_TIME_COUNT };
 
+/* Graphics profiles. */
 /* Weather: showers now and then, or always the same. */
 enum { F3DS_WEATHER_AUTO = 0, F3DS_WEATHER_SUN, F3DS_WEATHER_RAIN, F3DS_WEATHER_COUNT };
 
@@ -44,6 +45,8 @@ typedef struct {
 	int32_t antiAlias;     /* F3DS_AA_* */
 	/* Added in version 7. */
 	int32_t weather;       /* F3DS_WEATHER_* */
+	/* Added in version 8. */
+	int32_t cameraEffects; /* 0 off, 1 normal, 2 strong: speed, bumps, weight shifts */
 } F3DSSettings;
 
 enum { F3DS_STYLE_CEL = 0, F3DS_STYLE_REAL, F3DS_STYLE_COUNT };
@@ -64,9 +67,17 @@ enum { F3DS_AA_OFF = 0, F3DS_AA_X2, F3DS_AA_X4, F3DS_AA_COUNT };
 /* The driving aids, each switched on its own. */
 enum { F3DS_AID_ABS = 0, F3DS_AID_TCS, F3DS_AID_ESC, F3DS_AID_COUNT };
 
+enum { F3DS_PROFILE_QUALITY = 0, F3DS_PROFILE_PERFORMANCE, F3DS_PROFILE_CUSTOM, F3DS_PROFILE_COUNT };
+
+/* Graphics profiles: a preset of the display settings; "custom" is any other mix. */
+int settings_profile(const F3DSSettings *s);
+void settings_apply_profile(F3DSSettings *s, int profile);
+/* Strength of the camera effects, 0..1. */
+float settings_camera_strength(const F3DSSettings *s);
+
 void settings_defaults(F3DSSettings *s);
 bool settings_valid(const F3DSSettings *s);
-/* Loads the current format, or migrates a version 6, 5, 4, 3 or 2 file. */
+/* Loads the current format, or migrates a version 7, 6, 5, 4, 3 or 2 file. */
 bool settings_load(F3DSSettings *s, const char *path);
 bool settings_save(const F3DSSettings *s, const char *path);
 float settings_sim_dt(const F3DSSettings *s);

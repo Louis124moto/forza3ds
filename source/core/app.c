@@ -694,6 +694,7 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		app_view(app, &v);
 		camera_update(&app->camera, catalog_visual(v.carId), v.pos, v.orient, app->car.speed,
 			&app->input, dt);
+		camera_feel(&app->camera, &app->car, settings_camera_strength(&app->settings), dt);
 		/* The chase view stays above the ground behind the car. */
 		if (app->camera.mode == F3DS_CAM_CHASE && app->worldReady) {
 			const float x = app->camera.eye.x, z = app->camera.eye.z;
@@ -710,6 +711,7 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		F3DSCamera *cam = &app->camera;
 		camera_update(cam, catalog_visual(app->garage.selected), app->car.pos, app->car.orient,
 			0.0f, &still, 0.0f);
+		cam->fov = F3DS_FOV_BASE;
 	}
 }
 
@@ -744,6 +746,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->lodMid = (float)app->settings.lodMid;
 	v->viewDistance = (float)app->settings.viewDistance;
 	v->hour = app->hour;
+	v->fov = F3DS_FOV_BASE;
 	v->rain = app->weather.rain;
 	v->cloud = app->weather.cloud;
 	v->wet = app->weather.wet;
@@ -767,6 +770,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->pos = fvec3_add(app->prevPos, fvec3_scale(fvec3_sub(app->car.pos, app->prevPos), a));
 	v->yaw = wrap_angle(app->prevYaw + wrap_angle(app->car.yaw - app->prevYaw) * a);
 	v->cockpit = app->camera.mode == F3DS_CAM_COCKPIT;
+	v->fov = app->camera.fov;
 	v->eye = app->camera.eye;
 	v->target = app->camera.target;
 	v->up = app->camera.up;

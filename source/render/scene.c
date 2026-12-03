@@ -749,7 +749,8 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	c.forward = fvec3_normalize(fvec3_sub(v->target, v->eye));
 	c.right = fvec3_normalize(fvec3_cross(c.forward, v->up));
 	c.up = fvec3_cross(c.right, c.forward);
-	c.tanV = tanf(F3DS_FOV_Y * 0.5f);
+	const float fov = v->fov > 0.2f && v->fov < 2.0f ? v->fov : F3DS_FOV_Y;
+	c.tanV = tanf(fov * 0.5f);
 	c.tanH = c.tanV * 400.0f / 240.0f;
 	c.secV = sqrtf(1.0f + c.tanV * c.tanV);
 	c.secH = sqrtf(1.0f + c.tanH * c.tanH);
@@ -757,7 +758,7 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	c.skyRadius = fmaxf(SKY_RADIUS_MIN, v->viewDistance + 300.0f);
 
 	C3D_Mtx projection, view;
-	Mtx_PerspTilt(&projection, F3DS_FOV_Y, 400.0f / 240.0f,
+	Mtx_PerspTilt(&projection, fov, 400.0f / 240.0f,
 		v->cockpit ? F3DS_NEAR_COCKPIT : F3DS_NEAR_CHASE, c.skyRadius + 300.0f, false);
 	const FVec3 look = fvec3_sub(v->target, v->eye);
 	Mtx_LookAt(&view, FVec3_New(0.0f, 0.0f, 0.0f), FVec3_New(look.x, look.y, look.z),

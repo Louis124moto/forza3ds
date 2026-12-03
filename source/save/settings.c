@@ -6,12 +6,13 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 7u
+#define SETTINGS_VERSION 8u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
 #define SETTINGS_V5_SIZE offsetof(F3DSSettings, lodNear)
 #define SETTINGS_V6_SIZE offsetof(F3DSSettings, weather)
+#define SETTINGS_V7_SIZE offsetof(F3DSSettings, cameraEffects)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -54,6 +55,7 @@ void settings_defaults(F3DSSettings *s)
 	s->outlines = 1;
 	s->antiAlias = F3DS_AA_OFF;
 	s->weather = F3DS_WEATHER_AUTO;
+	s->cameraEffects = 1;
 }
 
 static bool in_range(float v, float lo, float hi) { return isfinite(v) && v >= lo && v <= hi; }
@@ -79,7 +81,7 @@ bool settings_valid(const F3DSSettings *s)
 		s->islandKm >= WORLD_KM_MIN && s->islandKm <= WORLD_KM_MAX &&
 		s->style >= 0 && s->style < F3DS_STYLE_COUNT && flag(s->outlines) &&
 		s->antiAlias >= 0 && s->antiAlias < F3DS_AA_COUNT &&
-		s->weather >= 0 && s->weather < F3DS_WEATHER_COUNT;
+		s->weather >= 0 && s->weather < F3DS_WEATHER_COUNT && s->cameraEffects >= 0 && s->cameraEffects <= 2;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -122,6 +124,22 @@ static bool valid_v5(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V5_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v7(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V7_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v7(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V7_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 7u, old, sizeof(old), valid_v7))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool valid_v6(const void *payload)
@@ -201,7 +219,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -221,10 +239,10 @@ float settings_hour(int timeMode)
 }
 
 enum {
-	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE,
+	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -250,6 +268,16 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_FPSLIMIT: snprintf(out, size, "Limiteur : %d FPS", (int)s->fpsLimit); break;
 	case ITEM_FPS: snprintf(out, size, "Compteur FPS : %s", yes_no(s->showFps)); break;
 	case ITEM_HUD: snprintf(out, size, "HUD : %s", s->showHud ? "visible" : "masqué"); break;
+	case ITEM_PROFILE: {
+		static const char *const names[F3DS_PROFILE_COUNT] = { "qualité", "performances", "personnalisé" };
+		snprintf(out, size, "Profil graphique : %s", names[settings_profile(s)]);
+		break;
+	}
+	case ITEM_CAMFX: {
+		static const char *const fx[3] = { "aucun", "normal", "fort" };
+		snprintf(out, size, "Effets de caméra : %s", fx[(unsigned)s->cameraEffects <= 2 ? s->cameraEffects : 1]);
+		break;
+	}
 	case ITEM_STYLE: snprintf(out, size, "Style : %s", s->style == F3DS_STYLE_CEL ? "cel shading (BD)" : "réaliste"); break;
 	case ITEM_OUTLINES:
 		if (s->style == F3DS_STYLE_CEL)
@@ -319,6 +347,14 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_FPSLIMIT: s->fpsLimit = s->fpsLimit == 30 ? 60 : 30; break;
 	case ITEM_FPS: s->showFps = !s->showFps; break;
 	case ITEM_HUD: s->showHud = !s->showHud; break;
+	case ITEM_PROFILE: {
+		const int now = settings_profile(s);
+		/* From a custom mix, either way starts from a clean preset. */
+		settings_apply_profile(s, now == F3DS_PROFILE_CUSTOM ? (dir > 0 ? F3DS_PROFILE_QUALITY : F3DS_PROFILE_PERFORMANCE) :
+			(now == F3DS_PROFILE_QUALITY ? F3DS_PROFILE_PERFORMANCE : F3DS_PROFILE_QUALITY));
+		break;
+	}
+	case ITEM_CAMFX: s->cameraEffects = (s->cameraEffects + dir + 3) % 3; break;
 	case ITEM_STYLE: s->style = (s->style + dir + F3DS_STYLE_COUNT) % F3DS_STYLE_COUNT; break;
 	case ITEM_OUTLINES:
 		if (s->style != F3DS_STYLE_CEL)
@@ -385,4 +421,42 @@ bool settings_aid_toggle(F3DSSettings *s, int aid)
 	default: return false;
 	}
 	return true;
+}
+
+/* The display settings of each profile; the rest is the player's. */
+static const struct {
+	int lodNear, lodMid, view, vegetation, shadows, antiAlias, outlines;
+} PRESET[2] = {
+	{ 250, 800, 3500, 100, 1, F3DS_AA_X2, 1 },  /* quality */
+	{ 120, 350, 1600, 50, 0, F3DS_AA_OFF, 1 },  /* performance */
+};
+
+int settings_profile(const F3DSSettings *s)
+{
+	for (int p = 0; p < 2; ++p)
+		if (s->lodNear == PRESET[p].lodNear && s->lodMid == PRESET[p].lodMid &&
+			s->viewDistance == PRESET[p].view && s->vegetation == PRESET[p].vegetation &&
+			s->shadows == PRESET[p].shadows && s->antiAlias == PRESET[p].antiAlias &&
+			s->outlines == PRESET[p].outlines)
+			return p;
+	return F3DS_PROFILE_CUSTOM;
+}
+
+void settings_apply_profile(F3DSSettings *s, int profile)
+{
+	if (profile < 0 || profile > 1)
+		return;
+	s->lodNear = PRESET[profile].lodNear;
+	s->lodMid = PRESET[profile].lodMid;
+	s->viewDistance = PRESET[profile].view;
+	s->vegetation = PRESET[profile].vegetation;
+	s->shadows = PRESET[profile].shadows;
+	s->antiAlias = PRESET[profile].antiAlias;
+	s->outlines = PRESET[profile].outlines;
+}
+
+float settings_camera_strength(const F3DSSettings *s)
+{
+	static const float strength[3] = { 0.0f, 0.7f, 1.0f };
+	return strength[(unsigned)s->cameraEffects <= 2 ? s->cameraEffects : 1];
 }

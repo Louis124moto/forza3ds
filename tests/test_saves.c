@@ -147,6 +147,18 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 7 files gain the camera effects. */
+	snprintf(path, sizeof(path), "%s/v7.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 77;
+	CHECK(save_write(path, 0x46334453u, 7u, &a, offsetof(F3DSSettings, cameraEffects), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 77 && b.cameraEffects == 1);
+	b.cameraEffects = 3;
+	CHECK(!settings_valid(&b));
+	b.cameraEffects = 2;
+	CHECK(settings_valid(&b));
+
 	/* Version 6 files gain the automatic weather. */
 	snprintf(path, sizeof(path), "%s/v6.bin", dir);
 	settings_defaults(&a);
