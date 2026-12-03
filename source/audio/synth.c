@@ -1,4 +1,5 @@
 #include "synth.h"
+#include "engines.h"
 #include <string.h>
 
 #define LUT_SIZE 1024
@@ -45,6 +46,7 @@ void synth_params_from_car(F3DSSynthParams *p, const F3DSVehicleDef *d, const F3
 	p->boost = car->boost;
 	p->turbo = d->turboInstalled;
 	p->cylinders = d->cylinders;
+	p->engineType = d->engineType;
 	p->displacementLitres = d->displacementLitres;
 	p->intake = d->intakeLevel;
 	p->exhaust = d->exhaustLevel;
@@ -61,8 +63,12 @@ void synth_params_from_car(F3DSSynthParams *p, const F3DSVehicleDef *d, const F3
 
 float synth_firing_hz(const F3DSSynthParams *p, float rpm)
 {
+	const F3DSEngineKind *k = engine_kind(p->engineType);
+	/* A motor hums at six poles per turn. */
+	if (engine_is_electric(p->engineType))
+		return rpm * 6.0f / 60.0f;
 	/* Four stroke: each cylinder fires once every two revolutions. */
-	return rpm * (float)(p->cylinders > 0 ? p->cylinders : 4) / 120.0f;
+	return rpm * (float)(p->cylinders > 0 ? p->cylinders : 4) * k->pitch / 120.0f;
 }
 
 /* Part levels are unbounded; their effect on the tone saturates smoothly. */
@@ -95,9 +101,10 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float intake = soft(p->intake), exhaust = soft(p->exhaust), cam = soft(p->camshaft);
 	const float injectors = soft(p->injectors), pistons = soft(p->pistons);
 	const float size = clampf(p->displacementLitres / 5.0f, 0.1f, 1.6f);
-	const bool uneven = p->cylinders >= 8; /* cross-plane burble */
+	const F3DSEngineKind *kind = engine_kind(p->engineType);
+	const bool electric = engine_is_electric(p->engineType);
 
-	const float cutoff = p->cockpit ? 700.0f : 3200.0f + exhaust * 3500.0f + intake * 1200.0f;
+	const float cutoff = p->cockpit ? 700.0f : (3200.0f + exhaust * 3500.0f + intake * 1200.0f) * kind->cut;
 	const float aEngine = pole(cutoff, rate);
 	const float aWind = pole(p->cockpit ? 450.0f : 900.0f + p->speed * 12.0f, rate);
 	/* Tyre noise colour and level per surface. */
@@ -140,25 +147,45 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		const float revN = clampf((s->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.2f);
 		const float firing = synth_firing_hz(p, s->rpm);
 
-		/* Exhaust note: harmonic series of the firing frequency. */
-		float e = osc(s->phase) * (0.50f + 0.14f * size);
-		e += osc(s->phase * 2.0f) * (0.20f + 0.22f * exhaust);
-		e += osc(s->phase * 3.0f) * (0.08f + 0.16f * exhaust + 0.06f * load);
-		e += osc(s->phase * 4.0f) * (0.03f + 0.14f * pistons);
-		e += osc(s->phase * 5.0f) * (0.02f + 0.12f * pistons + 0.05f * revN);
-		/* Crankshaft half orders give large engines their weight. */
-		e += osc(s->subPhase) * (0.10f + 0.30f * size);
-		if (uneven)
-			e += osc(s->subPhase * 3.0f) * 0.18f;
-		/* Combustion roughness and intake roar. */
+		float e;
 		const float n = noise(s);
-		const float pulse = 0.5f + 0.5f * osc(s->phase);
-		e += n * pulse * pulse * (0.06f + load * (0.07f + 0.50f * intake));
-		/* Induction honk of a freer intake. */
-		e += osc(s->phase * 1.5f) * 0.24f * intake * load;
-		/* Injector tick. */
-		if (injectors > 0.0f && s->phase - (float)(int)s->phase < 0.10f)
-			e += n * 0.90f * injectors;
+		if (electric) {
+			/* Inverter whine rising with the speed, nearly silent at a standstill. */
+			const float drive = 0.04f + 0.60f * revN + 0.30f * load * revN;
+			e = osc(s->phase) * 0.34f + osc(s->phase * 2.0f) * (0.12f + 0.10f * revN) +
+				osc(s->phase * 3.0f) * 0.07f * (0.3f + load) + osc(s->phase * 0.25f) * 0.05f;
+			e = e * drive + n * 0.012f * drive;
+		} else {
+			/* Exhaust note: harmonic series of the firing frequency. */
+			e = osc(s->phase) * (0.50f + 0.14f * size) * kind->harm[0];
+			e += osc(s->phase * 2.0f) * (0.20f + 0.22f * exhaust) * kind->harm[1];
+			e += osc(s->phase * 3.0f) * (0.08f + 0.16f * exhaust + 0.06f * load) * kind->harm[2];
+			e += osc(s->phase * 4.0f) * (0.03f + 0.14f * pistons) * kind->harm[3];
+			e += osc(s->phase * 5.0f) * (0.02f + 0.12f * pistons + 0.05f * revN) * kind->harm[4];
+			/* Crankshaft half orders give large engines their weight. */
+			e += osc(s->subPhase) * (0.10f + 0.30f * size) * kind->sub;
+			e += osc(s->subPhase * 3.0f) * 0.18f * kind->uneven;
+			/* Two banks slightly out of tune beat against each other. */
+			e += osc(s->beatPhase) * 0.34f * kind->beat * (0.4f + 0.6f * load);
+			/* Combustion roughness and intake roar. */
+			const float pulse = 0.5f + 0.5f * osc(s->phase);
+			e += n * pulse * pulse * (0.06f + load * (0.07f + 0.50f * intake));
+			e += n * kind->rasp * revN * revN * (0.12f + 0.25f * load);
+			/* Induction honk of a freer intake. */
+			e += osc(s->phase * 1.5f) * 0.24f * intake * load;
+			/* Injector tick, and the diesel's knock at every stroke. */
+			if (injectors > 0.0f && s->phase - (float)(int)s->phase < 0.10f)
+				e += n * 0.90f * injectors;
+			if (kind->clatter > 0.0f && s->phase - (float)(int)s->phase < 0.03f)
+				e += n * 3.2f * kind->clatter * (0.45f + 0.55f * load);
+			/* Lifting off at speed: unburnt fuel crackles in the exhaust. */
+			if (kind->pop > 0.0f && load < 0.10f && revN > 0.30f && (s->rng & 2047u) == 0u)
+				s->crackle = 1.0f;
+			if (s->crackle > 0.001f) {
+				e += n * s->crackle * kind->pop * 1.6f;
+				s->crackle *= 1.0f - 70.0f / rate;
+			}
+		}
 		/* A wild camshaft makes the idle lope. */
 		const float lope = 1.0f - (0.08f + 0.55f * cam) * clampf(1.0f - revN * 3.0f, 0.0f, 1.0f) *
 			(0.5f + 0.5f * osc(s->lopePhase));
@@ -215,11 +242,13 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 
 		s->phase += firing / rate;
 		s->subPhase += firing * 0.5f / rate;
+		s->beatPhase += firing * 1.04f / rate;
 		s->lopePhase += (s->rpm / 480.0f) / rate;
 		s->squealPhase += (780.0f + 120.0f * s->squeal) / rate;
 		/* Keep phases small; multiples used above stay continuous. */
 		if (s->phase >= 64.0f) s->phase -= 64.0f;
 		if (s->subPhase >= 64.0f) s->subPhase -= 64.0f;
+		if (s->beatPhase >= 64.0f) s->beatPhase -= 64.0f;
 		if (s->lopePhase >= 64.0f) s->lopePhase -= 64.0f;
 		if (s->turboPhase >= 64.0f) s->turboPhase -= 64.0f;
 		if (s->squealPhase >= 50.0f) s->squealPhase -= 50.0f;

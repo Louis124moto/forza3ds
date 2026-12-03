@@ -347,6 +347,43 @@ static void garage_v1(const char *dir)
 	CHECK(garage_load(&a, path) && a.def[9].maxRpm == 9000.0f && a.paint[3] == 7);
 }
 
+/* A version 2 garage held a petrol engine for the car that is electric now. */
+static void garage_v2(const char *dir)
+{
+	char path[160];
+	snprintf(path, sizeof(path), "%s/mig/v2old.bin", dir);
+	F3DSGarage a, b;
+	garage_defaults(&a);
+	a.selected = 10;
+	a.paint[10] = 4;
+	a.def[10].maxRpm = 6500.0f; /* the old petrol engine */
+	a.def[10].gearCount = 6;
+	a.def[3].maxRpm = 7300.0f;
+	CHECK(garage_save(&a, path));
+	static uint8_t file[64 * 1024];
+	FILE *f = fopen(path, "rb");
+	CHECK(f != NULL);
+	if (!f) return;
+	const size_t n = fread(file, 1, sizeof(file), f);
+	fclose(f);
+	uint32_t head[4];
+	memcpy(head, file, sizeof(head));
+	head[1] = 2u;
+	memcpy(file, head, sizeof(head));
+	f = fopen(path, "wb");
+	CHECK(f != NULL);
+	if (!f) return;
+	CHECK(fwrite(file, 1, n, f) == n);
+	fclose(f);
+	garage_defaults(&b);
+	CHECK(garage_load(&b, path));
+	F3DSVehicleDef stock;
+	catalog_def(10, &stock);
+	CHECK(b.selected == 10 && b.paint[10] == 4);
+	CHECK(memcmp(&b.def[10], &stock, sizeof(stock)) == 0 && b.def[10].gearCount == 1);
+	CHECK(b.def[3].maxRpm == 7300.0f); /* other cars keep their tuning */
+}
+
 static void garage_files(const char *dir)
 {
 	char path[160];
@@ -387,4 +424,5 @@ void test_saves(const char *dir)
 	settings_files(dir);
 	garage_files(dir);
 	garage_v1(dir);
+	garage_v2(dir);
 }

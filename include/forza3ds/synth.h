@@ -13,6 +13,7 @@ typedef struct {
 	float boost;             /* bar */
 	int turbo;
 	int cylinders;
+	int engineType;          /* F3DSEngineType */
 	float displacementLitres;
 	int intake, exhaust, camshaft, injectors, pistons;
 	int cockpit;             /* muffled, heard from inside */
@@ -26,7 +27,7 @@ typedef struct {
 } F3DSSynthParams;
 
 typedef struct {
-	float phase, subPhase, lopePhase, turboPhase, squealPhase;
+	float phase, subPhase, lopePhase, turboPhase, squealPhase, beatPhase, crackle;
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float splash, lpSplash;  /* spray and the hiss of a wet skid */
 	float lpEngine, lpEngine2, lpWind, lpRoll, hpPrev, lpOut;

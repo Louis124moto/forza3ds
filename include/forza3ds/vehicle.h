@@ -61,6 +61,7 @@ typedef struct {
 	int intakeLevel, exhaustLevel, camshaftLevel, injectorLevel, pistonLevel;
 	int cylinders;
 	float displacementLitres;
+	int engineType;           /* F3DSEngineType */
 } F3DSVehicleDef;
 
 /* Wheel order everywhere: front left, front right, rear left, rear right. */

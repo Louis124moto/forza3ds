@@ -1,4 +1,5 @@
 #include "catalog.h"
+#include "engines.h"
 #include <string.h>
 
 static const F3DSCarInfo s_info[F3DS_CAR_COUNT] = {
@@ -8,11 +9,11 @@ static const F3DSCarInfo s_info[F3DS_CAR_COUNT] = {
 	{ "Raijin V8",     "Grosse propulsion, très coupleuse" },
 	{ "Mame K",        "Kei car turbo, minuscule et vive" },
 	{ "Hayabusa GT",   "Supercar V10 à moteur central" },
-	{ "Shika Roadster", "Cabriolet léger et joueur" },
+	{ "Shika Roadster", "Cabriolet rotatif léger et criard" },
 	{ "Kuma 4x4",      "Gros tout-terrain, passe partout" },
 	{ "Yagi Pick-up",  "Pick-up diesel, benne et couple" },
 	{ "Tsubame R",     "Berline turbo 4 roues motrices" },
-	{ "Shiba Break",   "Break familial turbo et stable" },
+	{ "Shiba Break",   "Break électrique, couple immédiat" },
 	{ "Ryu V12",       "Grand tourisme V12, longues courbes" },
 	{ "Inago Buggy",   "Buggy léger, longs débattements" },
 	{ "Koi Van",       "Fourgon haut, lourd et pataud" },
@@ -93,73 +94,74 @@ typedef struct {
 	float idle, max, torque, peak, boost; /* boost 0 = no turbo */
 	int cylinders;
 	float litres;
+	int engine; /* F3DSEngineType */
 } Spec;
 
 static const Spec s_spec[F3DS_CAR_COUNT] = {
 	/* 0 Kitsune S */
 	{ 1280, 0.52f, 0.315f, 2.62f, 1.55f, 0.50f, 0.58f, 0.42f, 14500, 6500,
 	  { 0.14f, 0.14f }, { 32000, 32000 }, { 2800, 2800 }, { 3900, 3900 },
-	  F3DS_TIRE_ROAD, 1.0f, 0.0f, 0.0f, 0.0f, 0.28f, 3.73f, 0.18f, 6, 850, 7200, 245, 4600, 0, 4, 2.0f },
+	  F3DS_TIRE_ROAD, 1.0f, 0.0f, 0.0f, 0.0f, 0.28f, 3.73f, 0.18f, 6, 850, 7200, 245, 4600, 0, 4, 2.0f, F3DS_ENGINE_I4 },
 	/* 1 Tanuki 4x4 */
 	{ 1390, 0.57f, 0.325f, 2.54f, 1.55f, 0.55f, 0.58f, 0.42f, 14500, 6500,
 	  { 0.19f, 0.19f }, { 29000, 29000 }, { 3200, 3200 }, { 4300, 4300 },
-	  F3DS_TIRE_RALLY, 1.0f, 0.45f, 0.20f, 0.45f, 0.35f, 4.10f, 0.18f, 6, 850, 7000, 215, 3800, 0.7f, 4, 2.0f },
+	  F3DS_TIRE_RALLY, 1.0f, 0.45f, 0.20f, 0.45f, 0.35f, 4.10f, 0.18f, 6, 850, 7000, 215, 3800, 0.7f, 4, 2.0f, F3DS_ENGINE_BOXER4 },
 	/* 2 Suzume */
 	{ 920, 0.62f, 0.290f, 2.38f, 1.42f, 0.52f, 0.58f, 0.42f, 10200, 4800,
 	  { 0.14f, 0.14f }, { 23000, 23000 }, { 2000, 2000 }, { 2800, 2800 },
-	  F3DS_TIRE_ROAD, 1.0f, 1.0f, 0.10f, 0.0f, 0.0f, 4.06f, 0.18f, 5, 900, 6800, 128, 4400, 0, 4, 1.3f },
+	  F3DS_TIRE_ROAD, 1.0f, 1.0f, 0.10f, 0.0f, 0.0f, 4.06f, 0.18f, 5, 900, 6800, 128, 4400, 0, 4, 1.3f, F3DS_ENGINE_I4 },
 	/* 3 Raijin V8 */
 	{ 1640, 0.54f, 0.340f, 2.80f, 1.64f, 0.50f, 0.55f, 0.46f, 18500, 8000,
 	  { 0.14f, 0.14f }, { 40000, 40000 }, { 3800, 3800 }, { 5200, 5200 },
-	  F3DS_TIRE_SPORT, 1.0f, 0.0f, 0.0f, 0.0f, 0.35f, 3.15f, 0.22f, 6, 700, 6500, 475, 3900, 0, 8, 5.0f },
+	  F3DS_TIRE_SPORT, 1.0f, 0.0f, 0.0f, 0.0f, 0.35f, 3.15f, 0.22f, 6, 700, 6500, 475, 3900, 0, 8, 5.0f, F3DS_ENGINE_V8 },
 	/* 4 Mame K */
 	{ 760, 0.60f, 0.270f, 2.30f, 1.28f, 0.58f, 0.62f, 0.50f, 8400, 3900,
 	  { 0.14f, 0.14f }, { 21000, 19000 }, { 1700, 1600 }, { 2400, 2300 },
-	  F3DS_TIRE_ROAD, 0.96f, 1.0f, 0.12f, 0.0f, 0.0f, 4.75f, 0.20f, 5, 950, 7400, 74, 3600, 0.6f, 3, 0.66f },
+	  F3DS_TIRE_ROAD, 0.96f, 1.0f, 0.12f, 0.0f, 0.0f, 4.75f, 0.20f, 5, 950, 7400, 74, 3600, 0.6f, 3, 0.66f, F3DS_ENGINE_I3 },
 	/* 5 Hayabusa GT */
 	{ 1390, 0.42f, 0.345f, 2.66f, 1.70f, 0.40f, 0.52f, 0.36f, 22000, 8000,
 	  { 0.10f, 0.11f }, { 62000, 70000 }, { 5200, 5600 }, { 7200, 7800 },
-	  F3DS_TIRE_SEMISLICK, 1.02f, 0.0f, 0.0f, 0.0f, 0.45f, 3.55f, 0.09f, 7, 950, 8600, 540, 6200, 0, 10, 5.2f },
+	  F3DS_TIRE_SEMISLICK, 1.02f, 0.0f, 0.0f, 0.0f, 0.45f, 3.55f, 0.09f, 7, 950, 8600, 540, 6200, 0, 10, 5.2f, F3DS_ENGINE_V10 },
 	/* 6 Shika Roadster */
 	{ 980, 0.50f, 0.300f, 2.33f, 1.47f, 0.45f, 0.62f, 0.44f, 11500, 5600,
 	  { 0.13f, 0.13f }, { 27000, 25000 }, { 2400, 2300 }, { 3400, 3200 },
-	  F3DS_TIRE_SPORT, 0.98f, 0.0f, 0.0f, 0.0f, 0.30f, 4.10f, 0.17f, 6, 900, 7600, 150, 5200, 0, 4, 1.6f },
+	  F3DS_TIRE_SPORT, 0.98f, 0.0f, 0.0f, 0.0f, 0.30f, 4.10f, 0.17f, 6, 900, 9000, 165, 6400, 0, 2, 1.3f, F3DS_ENGINE_ROTARY },
 	/* 7 Kuma 4x4 */
 	{ 2150, 0.53f, 0.400f, 2.85f, 1.68f, 0.82f, 0.60f, 0.72f, 21000, 8500,
 	  { 0.27f, 0.27f }, { 42000, 44000 }, { 4600, 4800 }, { 6200, 6500 },
-	  F3DS_TIRE_OFFROAD, 1.0f, 0.45f, 0.35f, 0.70f, 0.55f, 4.30f, 0.30f, 6, 750, 5200, 430, 2600, 0.5f, 6, 3.0f },
+	  F3DS_TIRE_OFFROAD, 1.0f, 0.45f, 0.35f, 0.70f, 0.55f, 4.30f, 0.30f, 6, 750, 4800, 430, 2600, 0.5f, 6, 3.0f, F3DS_ENGINE_DIESEL },
 	/* 8 Yagi Pick-up */
 	{ 1890, 0.58f, 0.385f, 3.15f, 1.62f, 0.76f, 0.57f, 0.70f, 18500, 8000,
 	  { 0.24f, 0.26f }, { 34000, 48000 }, { 3800, 4800 }, { 5200, 6200 },
-	  F3DS_TIRE_OFFROAD, 0.98f, 0.0f, 0.0f, 0.0f, 0.60f, 3.90f, 0.32f, 6, 750, 4600, 300, 2200, 0.8f, 4, 2.8f },
+	  F3DS_TIRE_OFFROAD, 0.98f, 0.0f, 0.0f, 0.0f, 0.60f, 3.90f, 0.32f, 6, 750, 4600, 300, 2200, 0.8f, 4, 2.8f, F3DS_ENGINE_DIESEL },
 	/* 9 Tsubame R */
 	{ 1480, 0.58f, 0.325f, 2.68f, 1.58f, 0.49f, 0.58f, 0.40f, 17500, 7000,
 	  { 0.13f, 0.13f }, { 42000, 39000 }, { 3700, 3500 }, { 5100, 4900 },
-	  F3DS_TIRE_SPORT, 1.02f, 0.40f, 0.20f, 0.35f, 0.40f, 3.90f, 0.14f, 6, 850, 7200, 270, 3600, 0.9f, 4, 2.0f },
+	  F3DS_TIRE_SPORT, 1.02f, 0.40f, 0.20f, 0.35f, 0.40f, 3.90f, 0.14f, 6, 850, 7200, 270, 3600, 0.9f, 6, 3.0f, F3DS_ENGINE_V6 },
 	/* 10 Shiba Break */
 	{ 1560, 0.55f, 0.320f, 2.74f, 1.55f, 0.55f, 0.57f, 0.45f, 15500, 6800,
 	  { 0.15f, 0.15f }, { 30000, 34000 }, { 2900, 3200 }, { 4000, 4400 },
-	  F3DS_TIRE_ROAD, 1.0f, 0.40f, 0.10f, 0.25f, 0.20f, 3.75f, 0.24f, 6, 800, 6500, 210, 3000, 0.6f, 4, 2.0f },
+	  F3DS_TIRE_ROAD, 1.0f, 0.40f, 0.10f, 0.25f, 0.20f, 8.40f, 0.05f, 1, 600, 13000, 330, 4400, 0, 0, 0.0f, F3DS_ENGINE_ELECTRIC },
 	/* 11 Ryu V12 */
 	{ 1790, 0.52f, 0.350f, 2.90f, 1.66f, 0.46f, 0.54f, 0.38f, 22500, 8500,
 	  { 0.12f, 0.12f }, { 48000, 50000 }, { 4400, 4600 }, { 6000, 6300 },
-	  F3DS_TIRE_SPORT, 1.04f, 0.0f, 0.0f, 0.0f, 0.38f, 3.30f, 0.12f, 7, 750, 7800, 620, 5000, 0, 12, 6.0f },
+	  F3DS_TIRE_SPORT, 1.04f, 0.0f, 0.0f, 0.0f, 0.38f, 3.30f, 0.12f, 7, 750, 7800, 620, 5000, 0, 12, 6.0f, F3DS_ENGINE_V12 },
 	/* 12 Inago Buggy */
 	{ 660, 0.40f, 0.360f, 2.25f, 1.52f, 0.62f, 0.66f, 0.78f, 9000, 5200,
 	  { 0.30f, 0.32f }, { 15000, 19000 }, { 1900, 2300 }, { 2700, 3200 },
-	  F3DS_TIRE_OFFROAD, 1.02f, 0.0f, 0.0f, 0.0f, 0.50f, 4.90f, 0.16f, 5, 1100, 8200, 112, 5600, 0, 4, 1.0f },
+	  F3DS_TIRE_OFFROAD, 1.02f, 0.0f, 0.0f, 0.0f, 0.50f, 4.90f, 0.16f, 5, 1100, 8200, 112, 5600, 0, 4, 1.0f, F3DS_ENGINE_BOXER4 },
 	/* 13 Koi Van */
 	{ 1960, 0.55f, 0.330f, 3.20f, 1.65f, 0.86f, 0.60f, 0.80f, 16000, 6500,
 	  { 0.18f, 0.19f }, { 33000, 42000 }, { 3200, 4000 }, { 4400, 5400 },
-	  F3DS_TIRE_ROAD, 0.92f, 1.0f, 0.10f, 0.0f, 0.0f, 4.20f, 0.35f, 6, 750, 4800, 250, 2300, 0.4f, 4, 2.4f },
+	  F3DS_TIRE_ROAD, 0.92f, 1.0f, 0.10f, 0.0f, 0.0f, 4.20f, 0.35f, 6, 750, 4800, 280, 2300, 0.4f, 4, 2.4f, F3DS_ENGINE_DIESEL },
 	/* 14 Kame 1200 */
 	{ 830, 0.53f, 0.285f, 2.30f, 1.34f, 0.54f, 0.60f, 0.52f, 7200, 3600,
 	  { 0.16f, 0.16f }, { 18000, 20000 }, { 1400, 1500 }, { 1900, 2100 },
-	  F3DS_TIRE_ROAD, 0.86f, 0.0f, 0.0f, 0.0f, 0.05f, 4.30f, 0.30f, 4, 850, 6200, 94, 3400, 0, 4, 1.2f },
+	  F3DS_TIRE_ROAD, 0.86f, 0.0f, 0.0f, 0.0f, 0.05f, 4.30f, 0.30f, 4, 850, 6200, 94, 3400, 0, 4, 1.2f, F3DS_ENGINE_I4 },
 	/* 15 Ookami Drift */
 	{ 1270, 0.53f, 0.318f, 2.57f, 1.56f, 0.46f, 0.74f, 0.45f, 15000, 11000,
 	  { 0.11f, 0.11f }, { 46000, 40000 }, { 3900, 3500 }, { 5300, 4800 },
-	  F3DS_TIRE_SPORT, 0.98f, 0.0f, 0.0f, 0.0f, 0.90f, 4.08f, 0.13f, 6, 900, 7600, 262, 4200, 0.6f, 6, 2.5f },
+	  F3DS_TIRE_SPORT, 0.98f, 0.0f, 0.0f, 0.0f, 0.90f, 4.08f, 0.13f, 6, 900, 7600, 262, 4200, 0.6f, 6, 2.5f, F3DS_ENGINE_I6 },
 };
 
 void catalog_def(int car, F3DSVehicleDef *d)
@@ -199,6 +201,12 @@ void catalog_def(int car, F3DSVehicleDef *d)
 	d->torqueBase = s->torque; d->torquePeakRpm = s->peak;
 	d->turboInstalled = s->boost > 0.0f; d->turboBoostBar = s->boost;
 	d->cylinders = s->cylinders; d->displacementLitres = s->litres;
+	d->engineType = s->engine;
+	if (s->engine == F3DS_ENGINE_ELECTRIC) {
+		/* One fixed ratio, and a gentler reverse to match. */
+		d->gearRatios[0] = 1.0f;
+		d->gearRatioR = -1.0f;
+	}
 }
 
 static const char *s_paintNames[F3DS_PAINT_COUNT] = {

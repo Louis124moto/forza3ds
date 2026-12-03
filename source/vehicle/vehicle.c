@@ -1,4 +1,5 @@
 #include "vehicle.h"
+#include "engines.h"
 #include <string.h>
 
 void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos, float yaw)
@@ -24,14 +25,19 @@ void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos
  * high revs. No ceiling is applied to any part level or to the rev limit. */
 float vehicle_torque_boosted(const F3DSVehicleDef *d, float rpm, float boostBar)
 {
+	const F3DSEngineKind *kind = engine_kind(d->engineType);
 	const float peak = fmaxf(d->torquePeakRpm + d->camshaftLevel * 350.0f, d->idleRpm + 100.0f);
 	float curve;
-	if (rpm <= peak) {
+	if (kind->plateau > 0.0f) {
+		/* A motor pulls the same from standstill, then power is constant. */
+		const float knee = fmaxf(d->maxRpm * kind->plateau, d->idleRpm + 100.0f);
+		curve = rpm <= knee ? 1.0f : knee / rpm;
+	} else if (rpm <= peak) {
 		const float t = (rpm - d->idleRpm) / (peak - d->idleRpm);
-		const float low = fmaxf(0.35f, 0.72f - d->camshaftLevel * 0.025f);
+		const float low = fmaxf(0.35f, kind->idleTorque - d->camshaftLevel * 0.025f);
 		curve = low + (1.0f - low) * smoothstepf(t);
 	} else {
-		const float span = peak * (0.75f + 0.04f * (d->intakeLevel + d->exhaustLevel));
+		const float span = peak * kind->spread * (0.75f + 0.04f * (d->intakeLevel + d->exhaustLevel));
 		const float over = (rpm - peak) / fmaxf(span, 100.0f);
 		curve = 1.0f / (1.0f + 0.55f * over * over);
 	}
@@ -173,5 +179,6 @@ bool vehicle_def_valid(const F3DSVehicleDef *d)
 		(d->turboInstalled == 0 || d->turboInstalled == 1) &&
 		d->intakeLevel >= 0 && d->exhaustLevel >= 0 && d->camshaftLevel >= 0 &&
 		d->injectorLevel >= 0 && d->pistonLevel >= 0 &&
-		d->cylinders > 0 && positive(d->displacementLitres);
+		(unsigned)d->engineType < F3DS_ENGINE_COUNT &&
+		(engine_is_electric(d->engineType) || (d->cylinders > 0 && positive(d->displacementLitres)));
 }

@@ -1,3 +1,4 @@
+#include "engines.h"
 #include "screens.h"
 #include <stdio.h>
 #include <string.h>
@@ -96,7 +97,10 @@ static void draw_cars(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 18, 142, 1, C_TEXT, buf);
 	const char *drive = d->frontTorqueShare <= 0.001f ? "propulsion" :
 		d->frontTorqueShare >= 0.999f ? "traction" : "4 roues motrices";
-	snprintf(buf, sizeof(buf), "%s, %d cylindres, %.1f L", drive, d->cylinders, d->displacementLitres);
+	if (engine_is_electric(d->engineType))
+		snprintf(buf, sizeof(buf), "%s, %s", drive, engine_name(d->engineType));
+	else
+		snprintf(buf, sizeof(buf), "%s, %s, %.1f L", drive, engine_name(d->engineType), d->displacementLitres);
 	canvas_text(c, 18, 156, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "Pneus %s%s", tire_name(d->tireType), d->turboInstalled ? ", turbo" : "");
 	canvas_text(c, 18, 170, 1, C_TEXT, buf);

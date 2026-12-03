@@ -1,9 +1,12 @@
 #include "garage.h"
 #include "save_io.h"
+#include "engines.h"
 #include <string.h>
 
 #define GARAGE_MAGIC 0x46334752u /* "F3GR" */
-#define GARAGE_VERSION 2u
+#define GARAGE_VERSION 3u
+/* Version 2 has the same layout; its record of an electric car is a petrol
+ * engine's and is dropped. */
 /* Version 1 held the first four cars of the catalogue. */
 #define GARAGE_V1_CARS 4
 
@@ -65,7 +68,7 @@ void garage_defaults(F3DSGarage *g)
 }
 
 /* Applies "count" stored records on top of the catalogue defaults. */
-static bool unpack(const Record *records, int count, int32_t selected, F3DSGarage *g)
+static bool unpack(const Record *records, int count, int32_t selected, F3DSGarage *g, bool legacy)
 {
 	if (selected < 0 || selected >= count)
 		return false;
@@ -74,6 +77,13 @@ static bool unpack(const Record *records, int count, int32_t selected, F3DSGarag
 	for (int i = 0; i < count; ++i) {
 		const Record *r = &records[i];
 		F3DSVehicleDef *d = &g->def[i];
+		if (legacy && engine_is_electric(d->engineType)) {
+			if (r->paint < 0 || r->paint >= F3DS_PAINT_COUNT || r->rim < 0 || r->rim >= F3DS_RIM_COUNT)
+				return false;
+			g->paint[i] = r->paint;
+			g->rim[i] = r->rim;
+			continue;
+		}
 		COPY_FIELDS(d, r);
 		d->tireType = (F3DSTireType)r->tireType;
 		d->intakeLevel = r->intake; d->exhaustLevel = r->exhaust; d->camshaftLevel = r->camshaft;
@@ -91,14 +101,21 @@ static bool valid_payload(const void *p)
 {
 	const File *f = p;
 	F3DSGarage tmp;
-	return unpack(f->car, F3DS_CAR_COUNT, f->selected, &tmp);
+	return unpack(f->car, F3DS_CAR_COUNT, f->selected, &tmp, false);
+}
+
+static bool valid_v2(const void *p)
+{
+	const File *f = p;
+	F3DSGarage tmp;
+	return unpack(f->car, F3DS_CAR_COUNT, f->selected, &tmp, true);
 }
 
 static bool valid_v1(const void *p)
 {
 	const FileV1 *f = p;
 	F3DSGarage tmp;
-	return unpack(f->car, GARAGE_V1_CARS, f->selected, &tmp);
+	return unpack(f->car, GARAGE_V1_CARS, f->selected, &tmp, true);
 }
 
 bool garage_load(F3DSGarage *g, const char *path)
@@ -106,10 +123,12 @@ bool garage_load(F3DSGarage *g, const char *path)
 	/* The records are too large for the 3DS main thread stack. */
 	static File f;
 	if (save_read(path, GARAGE_MAGIC, GARAGE_VERSION, &f, sizeof(f), valid_payload))
-		return unpack(f.car, F3DS_CAR_COUNT, f.selected, g);
+		return unpack(f.car, F3DS_CAR_COUNT, f.selected, g, false);
+	if (save_read(path, GARAGE_MAGIC, 2u, &f, sizeof(f), valid_v2))
+		return unpack(f.car, F3DS_CAR_COUNT, f.selected, g, true);
 	FileV1 old;
 	return save_read(path, GARAGE_MAGIC, 1u, &old, sizeof(old), valid_v1) &&
-		unpack(old.car, GARAGE_V1_CARS, old.selected, g);
+		unpack(old.car, GARAGE_V1_CARS, old.selected, g, true);
 }
 
 bool garage_save(const F3DSGarage *g, const char *path)

@@ -14,6 +14,7 @@
  * interventions are the driving aids the driver switches on: ABS (brake
  * pressure), traction control and stability control (engine torque). */
 #include "physics.h"
+#include "engines.h"
 #include "catalog.h"
 #include "noise.h"
 #include <string.h>
@@ -322,7 +323,8 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 	float target = fmaxf(connected, launch);
 	if (shifting)
 		target = fmaxf(wheel_rpm(d, u, s->gear), d->idleRpm);
-	const float response = (target > s->rpm ? 9500.0f : 7500.0f) * (1.0f + d->pistonLevel * 0.08f);
+	const float response = (target > s->rpm ? 9500.0f : 7500.0f) * (1.0f + d->pistonLevel * 0.08f) *
+		engine_kind(d->engineType)->response;
 	s->rpm = approachf(s->rpm, clampf(target, d->idleRpm, d->maxRpm), response * dt);
 	/* Soft rev limiter over the last percent. */
 	const float limiter = clampf((d->maxRpm - connected) / fmaxf(0.012f * d->maxRpm, 1.0f), 0.0f, 1.0f);

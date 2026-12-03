@@ -23,6 +23,7 @@ int main(void)
 	test_ambience();
 	test_camera_feel();
 	test_bodydent();
+	test_engines();
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }
