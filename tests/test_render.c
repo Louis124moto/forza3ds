@@ -582,6 +582,8 @@ static void scenes(void)
 	CHECK(find(F3DS_MAT_GLOW) && find(F3DS_MAT_STARS) && contains(s_meshes.beam) &&
 		s_scene.windowGlow[0] > 0.5f);
 
+	const int lightLevel = v.lightLevel;
+	v.lightLevel = 0; /* the flat beam keeps the count below simple */
 	/* Tracks and clouds are drawn from the room the renderer supplies. */
 	static F3DSEffects fx;
 	static F3DSVertex room[F3DS_FX_VERTICES];
@@ -602,7 +604,33 @@ static void scenes(void)
 	scene_build(&s_scene, &s_meshes, &s_stream, &v);
 	check_scene();
 	const F3DSDraw *mark = find(F3DS_MAT_MARK), *cloud = find(F3DS_MAT_PARTICLE);
-	CHECK(mark && cloud && s_scene.fxCount == 12);
+	CHECKF(mark && cloud && s_scene.fxCount == 12, "fx %u", (unsigned)s_scene.fxCount);
+	{
+		/* The full dynamic light drapes the headlights over the ground. */
+		const uint32_t flat = s_scene.fxCount;
+		(void)flat;
+		v.lightLevel = lightLevel;
+		v.state = &s_app.car;
+		v.braking = true;
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+		int glows = 0;
+		for (int i = 0; i < s_scene.count; ++i)
+			if (s_scene.draws[i].material == F3DS_MAT_GLOW && s_scene.draws[i].buffer == F3DS_BUF_FX) {
+				++glows;
+				CHECK(s_scene.draws[i].range.count % 6 == 0 && s_scene.draws[i].tint[3] > 0.0f);
+			}
+		CHECK(glows == 2 && s_scene.fxCount <= F3DS_FX_VERTICES);
+		v.lightLevel = 1;
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+		glows = 0;
+		for (int i = 0; i < s_scene.count; ++i)
+			if (s_scene.draws[i].material == F3DS_MAT_GLOW && s_scene.draws[i].buffer == F3DS_BUF_FX)
+				++glows;
+		CHECK(glows == 1);
+		v.lightLevel = 0;
+		v.braking = false;
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+	}
 	if (mark && cloud) {
 		CHECK(mark < cloud && mark->range.count == 6 && cloud->range.start == 6);
 		/* Night darkens them. */

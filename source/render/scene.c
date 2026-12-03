@@ -190,9 +190,102 @@ static void lighting(Ctx *c)
 	s->windowGlow[0] = garage ? 0.0f : 0.95f * d->night;
 	s->windowGlow[1] = garage ? 0.0f : 0.74f * d->night;
 	s->windowGlow[2] = garage ? 0.0f : 0.38f * d->night;
-	const float low = fmaxf(c->light.y, 0.45f);
+	/* Long shadows at sunrise and sunset. */
+	const float low = fmaxf(c->light.y, c->v->lightLevel >= 2 ? 0.28f : 0.45f);
 	s->shadowOff[0] = -c->light.x / low;
 	s->shadowOff[1] = -c->light.z / low;
+}
+
+/* ------------------------------------------------------------- lights -- */
+
+/* Ground height under a lit patch, following hills and vault floors. */
+static float lit_height(const Ctx *c, float x, float z)
+{
+	if (!c->v->world)
+		return c->v->groundY + 0.12f;
+	return world_height_at(c->v->world, x, z, c->v->groundY) + 0.12f;
+}
+
+/* A strip of light draped over the ground between two distances, "rows"
+ * slices of three points. The edges taper through the texture. */
+static F3DSRange light_strip(Ctx *c, F3DSBuilder *b, FVec3 origin, FVec3 dir, const float *reach,
+	const float *half, int rows, float shift)
+{
+	const uint32_t start = b->count;
+	const FVec3 side = fvec3(-dir.z, 0.0f, dir.x);
+	FVec3 row[16][2];
+	for (int r = 0; r < rows; ++r) {
+		const float d = reach[r];
+		const float bend = shift * d * d * 0.01f;
+		for (int e = 0; e < 2; ++e) {
+			const float lateral = (e ? 1.0f : -1.0f) * half[r] + bend;
+			const float x = origin.x + dir.x * d + side.x * lateral, z = origin.z + dir.z * d + side.z * lateral;
+			row[r][e] = fvec3(x - c->v->eye.x, lit_height(c, x, z) - c->v->eye.y, z - c->v->eye.z);
+		}
+	}
+	for (int r = 0; r + 1 < rows; ++r) {
+		const float v0 = 0.22f + 0.76f * (float)r / (float)(rows - 1), v1 = 0.22f + 0.76f * (float)(r + 1) / (float)(rows - 1);
+		mb_quad_uv(b, row[r][0], row[r][1], row[r + 1][1], row[r + 1][0], 0.02f, v0, 0.48f, v1, fvec3(0.0f, 1.0f, 0.0f), (F3DSColor){ 1.0f, 1.0f, 1.0f });
+	}
+	return (F3DSRange){ start, b->count - start };
+}
+
+/* Headlights draped over the road, turning with the wheels, and the red glow
+ * of the tail lights on the road behind. */
+static void add_vehicle_lights(Ctx *c)
+{
+	const float dark = c->inTunnel ? fmaxf(c->day.night, 0.55f) : c->day.night;
+	if (dark < 0.25f)
+		return;
+	const float wet = clampf(c->v->wet, 0.0f, 1.0f);
+	const float lamp = 0.70f * dark * (1.0f + 0.45f * wet);
+	if (c->v->lightLevel <= 0 || !c->v->state || c->v->garageScene || !c->s->fx ||
+	    c->s->fxCount + F3DS_LIGHT_VERTICES > c->s->fxCapacity) {
+		/* Flat patch of light in front of the car. */
+		const float beam[4] = { 1.0f, 0.94f, 0.76f, lamp };
+		C3D_Mtx model;
+		pose(&model, c, fvec3(c->v->pos.x, c->v->groundY + 0.14f, c->v->pos.z),
+			basis_from_up(c->v->yaw, c->v->groundNormal));
+		add_static(c, F3DS_MAT_GLOW, c->m->beam, &model, beam, 0);
+		return;
+	}
+	F3DSScene *s = c->s;
+	F3DSBuilder b;
+	mb_init(&b, s->fx, s->fxCapacity);
+	b.count = s->fxCount;
+	const F3DSVehicleState *st = c->v->state;
+	const bool full = c->v->lightLevel >= 2;
+	const float heading = c->v->yaw + clampf(st->steerAngle, -0.6f, 0.6f) * 0.45f;
+	const FVec3 dir = yaw_forward(heading), back = yaw_forward(c->v->yaw + F3DS_PI);
+	const float nose = c->v->def ? c->v->def->wheelBase * 0.5f + 0.8f : 2.4f;
+	const FVec3 front = fvec3(c->v->pos.x + yaw_forward(c->v->yaw).x * nose, 0.0f,
+		c->v->pos.z + yaw_forward(c->v->yaw).z * nose);
+	/* The high beam reaches further where nothing is in the way. */
+	const bool high = full && c->day.night > 0.8f && c->v->rain < 0.2f && !c->inTunnel;
+	const float far = high ? 38.0f : 23.0f;
+	const float reach[7] = { 0.5f, far * 0.10f, far * 0.22f, far * 0.38f, far * 0.56f, far * 0.78f, far };
+	float half[7];
+	for (int i = 0; i < 7; ++i)
+		half[i] = 1.2f + 0.19f * reach[i] * (high ? 0.85f : 1.0f);
+	const float beamLean = -st->steerAngle * 0.5f;
+	const F3DSRange head = light_strip(c, &b, front, dir, reach, half, 7, beamLean);
+	/* Tail lights: dim red all night, brighter with the brakes. */
+	const float rearAt = c->v->def ? c->v->def->wheelBase * 0.5f + 0.9f : 2.3f;
+	const FVec3 tail = fvec3(c->v->pos.x - yaw_forward(c->v->yaw).x * rearAt, 0.0f,
+		c->v->pos.z - yaw_forward(c->v->yaw).z * rearAt);
+	const float treach[3] = { 0.2f, 2.0f, 5.0f }, thalf[3] = { 0.9f, 1.4f, 2.0f };
+	const F3DSRange rear = light_strip(c, &b, tail, back, treach, thalf, 3, 0.0f);
+	s->fxCount = b.count;
+
+	C3D_Mtx model;
+	place(&model, c, c->v->eye.x, c->v->eye.y, c->v->eye.z);
+	const float beam[4] = { 1.0f, 0.94f, 0.76f, lamp };
+	if (head.count)
+		add(c, F3DS_MAT_GLOW, F3DS_BUF_FX, head, &model, beam, 0);
+	const float glow = (c->v->braking ? 0.50f : 0.14f) * dark;
+	const float red[4] = { 1.0f, 0.10f, 0.05f, glow };
+	if (rear.count && full)
+		add(c, F3DS_MAT_GLOW, F3DS_BUF_FX, rear, &model, red, 0);
 }
 
 /* ----------------------------------------------------------------- cars -- */
@@ -455,7 +548,9 @@ static void add_sky(Ctx *c)
 			clampf(d->sunColor[2], 0, 1), 0.40f * (1.0f - c->v->cloud) };
 		const float disc[4] = { 1.0f, clampf(d->sunColor[1] + 0.3f, 0, 1), clampf(d->sunColor[2] + 0.2f, 0, 1),
 			1.0f - 0.95f * c->v->cloud };
-		celestial(c, d->sun, c->skyRadius * 0.22f, c->m->glow, halo);
+		/* A low sun blooms wider. */
+		const float bloom = c->v->lightLevel >= 2 ? 1.0f + 0.9f * clampf(1.0f - d->sun.y / 0.35f, 0.0f, 1.0f) : 1.0f;
+		celestial(c, d->sun, c->skyRadius * 0.22f * bloom, c->m->glow, halo);
 		celestial(c, d->sun, c->skyRadius * 0.065f, c->m->sunDisc, disc);
 	}
 	if (d->night > 0.05f && d->moon.y > -0.05f) {
@@ -745,14 +840,7 @@ static void add_island(Ctx *c)
 		const float glow[4] = { 1.0f, 1.0f, 1.0f, 0.75f * c->day.night };
 		add_part(c, shown, count, SPART_GLOW, F3DS_MAT_GLOW, glow);
 	}
-	/* Headlights at night, and under a vault at any hour. */
-	const float dark = c->inTunnel ? fmaxf(c->day.night, 0.55f) : c->day.night;
-	if (dark > 0.25f) {
-		const float beam[4] = { 1.0f, 0.94f, 0.76f, 0.70f * dark };
-		pose(&model, c, fvec3(c->v->pos.x, c->v->groundY + 0.14f, c->v->pos.z),
-			basis_from_up(c->v->yaw, c->v->groundNormal));
-		add_static(c, F3DS_MAT_GLOW, c->m->beam, &model, beam, 0);
-	}
+	add_vehicle_lights(c);
 	add_effects(c, F3DS_MAT_PARTICLE);
 }
 

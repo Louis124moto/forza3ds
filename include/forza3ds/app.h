@@ -114,6 +114,7 @@ typedef struct {
 	bool reflections;
 	bool showDamage;                  /* crumpled bodywork */
 	int clouds;                       /* 0..2 layers */
+	int lightLevel;                   /* dynamic light: 0 off, 1 simple, 2 full */
 	float hour, time;
 	float rain, cloud, wet;    /* weather: 0..1 each */
 	bool braking;

@@ -14,7 +14,9 @@
 #define F3DS_RAIN_DROPS 110
 /* Room for the crumpled copy of the player's bodywork. */
 #define F3DS_BODY_VERTICES 6000
-#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS) * 6 + F3DS_BODY_VERTICES)
+/* Light cast on the ground: headlights and tail lights. */
+#define F3DS_LIGHT_VERTICES 400
+#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES)
 #define F3DS_FX_PARTICLE_RANGE 90.0f
 #define F3DS_FX_MARK_RANGE 130.0f
 

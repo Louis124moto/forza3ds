@@ -79,6 +79,7 @@ Vérifié le 02/12 : tests PC (2 222 312 vérifications, 0 échec), build 3DS, �
 - [x] Détails de sol : terre nue, brins d'herbe inclinés, cailloux ombrés, taches de trèfle (texture réaliste), cailloux (cel shading).
 - [x] Roues : disques de frein rainurés visibles entre les branches, liseré poli de la jante, écrous de roue, lettrage sur le flanc du pneu.
 - [x] Intérieur : siège passager et appuie-tête, banquette, console centrale avec levier, aérations à lamelles.
+- [x] Lumière dynamique (réglage désactivée / simple / complète, v11) : phares drapés sur le relief et orientés avec les roues, portée longue (pleins phares) la nuit hors pluie, lueur rouge des feux arrière et de freinage sur la route, soleil qui s'élargit et ombres plus longues au lever/coucher, lampadaires déjà éclairant le sol. Vu sur émulateur de nuit.
 - [ ] À juger à l'œil sur console : reflets de route mouillée, bosses de carrosserie, nuages, intérieur (vu seulement sans crash sur émulateur).
 
 ## Points à clarifier avec le porteur du projet

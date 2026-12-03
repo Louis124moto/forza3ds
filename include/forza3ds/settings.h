@@ -53,6 +53,8 @@ typedef struct {
 	/* Added in version 10. */
 	int32_t bodyDamage;    /* crumpled bodywork after collisions */
 	int32_t clouds;        /* 0 none, 1 one layer, 2 two layers */
+	/* Added in version 11. */
+	int32_t dynamicLight;  /* 0 off, 1 simple, 2 full: lamps and sun that follow the scene */
 } F3DSSettings;
 
 enum { F3DS_HAZE_COUNT = 4 };

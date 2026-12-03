@@ -147,6 +147,19 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 10 files gain the dynamic light. */
+	snprintf(path, sizeof(path), "%s/v10.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 77;
+	a.dynamicLight = 0;
+	CHECK(save_write(path, 0x46334453u, 10u, &a, offsetof(F3DSSettings, dynamicLight), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 77 && b.dynamicLight == 2);
+	b.dynamicLight = 3;
+	CHECK(!settings_valid(&b));
+	b.dynamicLight = 1;
+	CHECK(settings_valid(&b));
+
 	/* Version 9 files gain body damage and clouds. */
 	snprintf(path, sizeof(path), "%s/v9.bin", dir);
 	settings_defaults(&a);

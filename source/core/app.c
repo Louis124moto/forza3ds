@@ -752,6 +752,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->reflections = app->settings.reflections != 0;
 	v->showDamage = app->settings.bodyDamage != 0;
 	v->clouds = app->settings.clouds;
+	v->lightLevel = app->settings.dynamicLight;
 	v->rain = app->weather.rain;
 	v->cloud = app->weather.cloud;
 	v->wet = app->weather.wet;
