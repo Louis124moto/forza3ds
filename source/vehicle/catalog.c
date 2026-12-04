@@ -211,12 +211,14 @@ void catalog_def(int car, F3DSVehicleDef *d)
 
 static const char *s_paintNames[F3DS_PAINT_COUNT] = {
 	"Rouge", "Bleu", "Blanc", "Jaune", "Vert", "Noir", "Orange", "Violet",
-	"Gris", "Crème", "Turquoise", "Brun"
+	"Gris", "Crème", "Turquoise", "Brun",
+	"Argent métal", "Bleu nuit", "Bordeaux", "Vert anglais"
 };
 static const float s_paints[F3DS_PAINT_COUNT][3] = {
 	{ 0.85f, 0.12f, 0.10f }, { 0.10f, 0.32f, 0.85f }, { 0.90f, 0.91f, 0.93f }, { 0.95f, 0.78f, 0.08f },
 	{ 0.08f, 0.55f, 0.28f }, { 0.12f, 0.12f, 0.14f }, { 0.95f, 0.46f, 0.05f }, { 0.48f, 0.18f, 0.70f },
 	{ 0.46f, 0.49f, 0.53f }, { 0.93f, 0.87f, 0.68f }, { 0.07f, 0.72f, 0.74f }, { 0.42f, 0.26f, 0.15f },
+	{ 0.72f, 0.74f, 0.78f }, { 0.05f, 0.09f, 0.28f }, { 0.45f, 0.06f, 0.12f }, { 0.04f, 0.26f, 0.15f },
 };
 static const char *s_rimNames[F3DS_RIM_COUNT] = { "Argent", "Noir", "Or", "Blanc" };
 static const float s_rims[F3DS_RIM_COUNT][3] = {

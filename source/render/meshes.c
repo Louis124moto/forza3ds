@@ -32,62 +32,78 @@ static void annulus(F3DSBuilder *b, float cx, float cy, float z, float inner, fl
 /* A slice across the body: half widths and heights at one station. */
 typedef struct { float z, yBottom, yWaist, yTop, wBottom, wWaist, wTop; } Slice;
 
-#define SLICES 6
+#define SLICES 8
 
+/* Eight stations along the car; the ends are rounded off with a pair of
+ * extra stations each, so the nose and tail curve instead of ending flat. */
 static void body_slices(const F3DSCarVisual *v, Slice s[SLICES])
 {
 	const float w = v->halfWidth, l = v->halfLength, f = v->floorY, belt = v->beltY;
 	const float rear = fmaxf(v->cabinRear, -l + 0.16f), front = fminf(v->cabinFront, l - 0.24f);
-	const float z[SLICES] = { -l, -l + 0.14f, rear, front, l - 0.20f, l };
-	const float top[SLICES] = { belt - v->tailDrop - 0.09f, belt - v->tailDrop, belt, belt,
-		belt - v->noseDrop, belt - v->noseDrop - 0.12f };
+	const float z[SLICES] = { -l, -l + 0.04f, -l + 0.14f, rear, front, l - 0.20f, l - 0.08f, l };
+	const float top[SLICES] = { belt - v->tailDrop - 0.11f, belt - v->tailDrop - 0.04f, belt - v->tailDrop,
+		belt, belt, belt - v->noseDrop, belt - v->noseDrop - 0.05f, belt - v->noseDrop - 0.13f };
+	const float wide[SLICES] = { 0.90f, 0.95f, 0.99f, 1.0f, 1.0f, 1.0f, 0.97f, 0.92f };
+	const float rise[SLICES] = { 0.10f, 0.06f, 0.02f, 0.0f, 0.0f, 0.01f, 0.05f, 0.09f };
 	for (int i = 0; i < SLICES; ++i) {
-		const bool end = i == 0 || i == SLICES - 1;
 		s[i].z = z[i];
-		s[i].yBottom = f + (end ? 0.07f : 0.0f);
+		s[i].yBottom = f + rise[i];
 		s[i].yTop = fmaxf(top[i], s[i].yBottom + 0.14f);
 		s[i].yWaist = lerpf(s[i].yBottom, s[i].yTop, 0.62f);
-		s[i].wWaist = w * (end ? 0.93f : 1.0f);
+		s[i].wWaist = w * wide[i];
 		s[i].wBottom = s[i].wWaist * 0.95f;
 		s[i].wTop = s[i].wWaist * 0.91f;
 	}
 }
 
-/* The lower body: sides in two bands, top deck, underside and both ends. With
- * "lower" the band below the waist is built, otherwise everything above. */
+/* Cross section of the body at a station: five rings from the sill up to the
+ * edge of the roof deck, shoulders rounded. */
+#define RINGS 5
+static void body_rings(const Slice *s, float y[RINGS], float x[RINGS])
+{
+	y[0] = s->yBottom;                       x[0] = s->wBottom;
+	y[1] = s->yWaist;                        x[1] = s->wWaist;
+	y[2] = lerpf(s->yWaist, s->yTop, 0.50f); x[2] = lerpf(s->wWaist, s->wTop, 0.40f);
+	y[3] = lerpf(s->yWaist, s->yTop, 0.85f); x[3] = lerpf(s->wWaist, s->wTop, 0.80f) * 0.97f;
+	y[4] = s->yTop;                          x[4] = s->wTop * 0.80f;
+}
+
+/* The lower body: sides, underside and both ends. With "lower" the band below
+ * the waist is built, otherwise everything above, deck included. */
 static void body_shell(F3DSBuilder *b, const F3DSCarVisual *v, bool lower, F3DSColor c)
 {
 	Slice s[SLICES];
 	body_slices(v, s);
+	const int from = lower ? 0 : 1, to = lower ? 1 : RINGS - 1;
+	static const float lean[RINGS] = { -0.2f, 0.1f, 0.35f, 0.9f, 1.6f };
 	for (int i = 0; i + 1 < SLICES; ++i) {
 		const Slice *a = &s[i], *e = &s[i + 1];
 		if (e->z - a->z < 0.01f)
 			continue;
+		float ya[RINGS], xa[RINGS], ye[RINGS], xe[RINGS];
+		body_rings(a, ya, xa);
+		body_rings(e, ye, xe);
 		for (int side = -1; side <= 1; side += 2) {
 			const float k = (float)side;
-			if (lower)
-				mb_quad(b, V3(k * a->wBottom, a->yBottom, a->z), V3(k * e->wBottom, e->yBottom, e->z),
-					V3(k * e->wWaist, e->yWaist, e->z), V3(k * a->wWaist, a->yWaist, a->z),
-					V3(k, -0.2f, 0), c);
-			else
-				mb_quad(b, V3(k * a->wWaist, a->yWaist, a->z), V3(k * e->wWaist, e->yWaist, e->z),
-					V3(k * e->wTop, e->yTop, e->z), V3(k * a->wTop, a->yTop, a->z), V3(k, 0.4f, 0), c);
+			for (int r = from; r < to; ++r)
+				mb_quad(b, V3(k * xa[r], ya[r], a->z), V3(k * xe[r], ye[r], e->z),
+					V3(k * xe[r + 1], ye[r + 1], e->z), V3(k * xa[r + 1], ya[r + 1], a->z),
+					V3(k, lean[r + 1], 0), c);
 		}
 		/* A pickup bed is left open; a cabin floor closes everything else. */
-		const bool bed = v->style == F3DS_BODY_PICKUP && i < 2;
+		const bool bed = v->style == F3DS_BODY_PICKUP && i < 3;
 		if (!lower && !bed)
-			mb_quad(b, V3(-a->wTop, a->yTop, a->z), V3(a->wTop, a->yTop, a->z),
-				V3(e->wTop, e->yTop, e->z), V3(-e->wTop, e->yTop, e->z), F3DS_UP, c);
+			mb_quad(b, V3(-xa[RINGS - 1], a->yTop, a->z), V3(xa[RINGS - 1], a->yTop, a->z),
+				V3(xe[RINGS - 1], e->yTop, e->z), V3(-xe[RINGS - 1], e->yTop, e->z), F3DS_UP, c);
 	}
 	for (int end = 0; end < 2; ++end) {
 		const Slice *a = &s[end ? SLICES - 1 : 0];
 		const float out = end ? 1.0f : -1.0f;
-		if (lower)
-			mb_quad(b, V3(-a->wBottom, a->yBottom, a->z), V3(a->wBottom, a->yBottom, a->z),
-				V3(a->wWaist, a->yWaist, a->z), V3(-a->wWaist, a->yWaist, a->z), V3(0, 0, out), c);
-		else
-			mb_quad(b, V3(-a->wWaist, a->yWaist, a->z), V3(a->wWaist, a->yWaist, a->z),
-				V3(a->wTop, a->yTop, a->z), V3(-a->wTop, a->yTop, a->z), V3(0, 0, out), c);
+		float y[RINGS], x[RINGS];
+		body_rings(a, y, x);
+		for (int r = from; r < to; ++r)
+			mb_quad(b, V3(-x[r], y[r], a->z), V3(x[r], y[r], a->z), V3(x[r + 1], y[r + 1], a->z),
+				V3(-x[r + 1], y[r + 1], a->z), V3(0, 0, out), c);
 	}
 }
 
@@ -157,6 +173,8 @@ static void car_exterior(F3DSBuilder *b, F3DSCarMesh *m, int car)
 	const bool open = catalog_open_top(v);
 	const bool twoTone = v->trim & F3DS_TRIM_TWO_TONE;
 	const F3DSColor black = RGBF(0.07f, 0.07f, 0.08f), plastic = RGBF(0.13f, 0.13f, 0.14f);
+	const float noseTop = belt - v->noseDrop - 0.12f;
+	const float lampY = lerpf(f + 0.07f, noseTop, 0.74f);
 
 	/* Paint. */
 	uint32_t start = b->count;
@@ -196,6 +214,15 @@ static void car_exterior(F3DSBuilder *b, F3DSCarMesh *m, int car)
 		flares(b, v, &d, twoTone ? RGBF(0.35f, 0.35f, 0.36f) : WHITE);
 	m->paint = mb_since(b, start);
 	mb_smooth(b, m->paint);
+	/* Clear coat: the paint is deeper low down and lighter towards the roof. */
+	for (uint32_t i = 0; i < m->paint.count; ++i) {
+		F3DSVertex *pv = &b->data[m->paint.start + i];
+		const float t = clampf((pv->y - f) / fmaxf(roof - f, 0.3f), 0.0f, 1.0f);
+		const float shade = 0.78f + 0.22f * sqrtf(t);
+		pv->r = (uint8_t)(pv->r * shade);
+		pv->g = (uint8_t)(pv->g * shade);
+		pv->b = (uint8_t)(pv->b * shade);
+	}
 
 	/* Glass: the whole greenhouse, or only the windscreen of an open car. */
 	start = b->count;
@@ -286,12 +313,62 @@ static void car_exterior(F3DSBuilder *b, F3DSCarMesh *m, int car)
 			V3(w * 0.82f, belt + 0.004f, v->cabinFront - 0.06f), V3(-w * 0.82f, belt + 0.004f, v->cabinFront - 0.06f),
 			F3DS_UP, black);
 	}
+	/* Fine detail: door cuts and handles, grille slats, tailpipes, indicators,
+	 * wipers, mirror glass and an aerial. */
+	{
+		Slice sl[SLICES];
+		body_slices(v, sl);
+		float ry[RINGS], rx[RINGS];
+		body_rings(&sl[3], ry, rx);
+		const F3DSColor cut = RGBF(0.05f, 0.05f, 0.06f), chrome = RGBF(0.72f, 0.73f, 0.76f);
+		const float doorA = v->cabinRear + 0.04f, doorB = lerpf(v->cabinRear, v->cabinFront, 0.50f),
+			doorC = v->cabinFront - 0.04f;
+		const bool wagon = v->style == F3DS_BODY_VAN;
+		for (int side = -1; side <= 1; side += 2) {
+			const float k = (float)side;
+			const float cuts[3] = { doorA, doorB, doorC };
+			for (int c = 0; c < (open ? 2 : 3); ++c) {
+				const float z = open ? (c ? doorC : doorA + 0.4f) : cuts[c];
+				for (int r = 0; r < 2; ++r)
+					mb_quad(b, V3(k * rx[r] * 1.004f, ry[r], z - 0.006f), V3(k * rx[r] * 1.004f, ry[r], z + 0.006f),
+						V3(k * rx[r + 1] * 1.004f, ry[r + 1], z + 0.006f), V3(k * rx[r + 1] * 1.004f, ry[r + 1], z - 0.006f),
+						V3(k, 0.1f, 0), cut);
+			}
+			/* Handles, one per door. */
+			const float hy = lerpf(ry[1], ry[2], 0.55f), hx = lerpf(rx[1], rx[2], 0.55f);
+			const int doors = (open || wagon) ? 1 : 2;
+			for (int dI = 0; dI < doors; ++dI) {
+				const float z = dI ? lerpf(v->cabinRear, v->cabinFront, 0.30f) : lerpf(v->cabinRear, v->cabinFront, 0.80f);
+				mb_box(b, k * hx * 1.005f - 0.012f, hy - 0.012f, z - 0.07f, k * hx * 1.005f + 0.012f, hy + 0.012f,
+					z + 0.07f, chrome, MB_ALL);
+			}
+			/* Tailpipes at both sides, round and polished. */
+			disc_z(b, k * w * 0.55f, f + 0.045f, -l - 0.11f, -l - 0.01f, 0.045f, 8, -1.0f, chrome);
+			/* Indicators at the nose corners, brake light bar across the tail. */
+			panel(b, k * w * 0.86f - (k > 0 ? 0.0f : 0.07f), lampY - 0.03f, k * w * 0.86f + (k > 0 ? 0.07f : 0.0f),
+				lampY + 0.02f, l + 0.0125f, RGBF(1.0f, 0.55f, 0.05f));
+			/* Mirror glass. */
+			panel(b, k * (w + 0.09f) - 0.075f, belt + 0.025f, k * (w + 0.09f) + 0.075f, belt + 0.115f,
+				v->cabinFront - 0.184f, RGBF(0.30f, 0.34f, 0.38f));
+		}
+		/* Grille slats, wipers and the aerial. */
+		for (int i = 0; i < 3; ++i)
+			panel(b, -w * 0.40f, f + 0.115f + 0.035f * (float)i, w * 0.40f, f + 0.125f + 0.035f * (float)i,
+				l + 0.018f, RGBF(0.22f, 0.22f, 0.24f));
+		if (!open) {
+			const float t = 0.13f, wy = belt + (roof - belt) * t, wz = v->cabinFront + (v->roofFront - v->cabinFront) * t + 0.01f;
+			mb_beam(b, V3(-w * 0.55f, wy, wz), V3(-w * 0.02f, wy + 0.05f, wz + 0.01f), 0.008f, black);
+			mb_beam(b, V3(w * 0.04f, wy, wz), V3(w * 0.57f, wy + 0.05f, wz + 0.01f), 0.008f, black);
+			if (!(v->trim & F3DS_TRIM_ROOF_RACK) && !(v->trim & F3DS_TRIM_STRIPES))
+				mb_beam(b, V3(w * 0.62f, roof, v->roofRear + 0.14f), V3(w * 0.60f, roof + 0.30f, v->roofRear + 0.12f),
+					0.006f, black);
+		}
+	}
 	m->trim = mb_since(b, start);
 
 	/* Head lamps on the nose, light pod on the roof. */
 	start = b->count;
-	const float noseTop = belt - v->noseDrop - 0.12f;
-	const float lampY = lerpf(f + 0.07f, noseTop, 0.74f);
+
 	const F3DSColor warm = RGBF(1.0f, 0.97f, 0.80f);
 	for (int s = -1; s <= 1; s += 2) {
 		if (v->trim & F3DS_TRIM_ROUND_LIGHTS) {
@@ -315,6 +392,7 @@ static void car_exterior(F3DSBuilder *b, F3DSCarMesh *m, int car)
 	for (int s = -1; s <= 1; s += 2)
 		panel(b, s * w * 0.50f, tailY - 0.07f, s * w * 0.87f, tailY + 0.06f, -l - 0.012f,
 			RGBF(0.95f, 0.10f, 0.08f));
+	panel(b, -w * 0.46f, tailY - 0.012f, w * 0.46f, tailY + 0.016f, -l - 0.011f, RGBF(0.55f, 0.05f, 0.05f));
 	m->tails = mb_since(b, start);
 }
 

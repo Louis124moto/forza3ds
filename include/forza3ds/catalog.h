@@ -6,7 +6,7 @@
 #include "vehicle.h"
 
 #define F3DS_CAR_COUNT 16
-#define F3DS_PAINT_COUNT 12
+#define F3DS_PAINT_COUNT 16
 #define F3DS_RIM_COUNT 4
 
 typedef enum {

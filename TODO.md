@@ -338,3 +338,7 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - Syntaxe définitive de vehicle.cfg et du cache figée avec l'importateur.
 - Algorithmes détaillés du terrain et des routes choisis lors de leur implémentation.
 - Caractéristiques physiques des voitures affinées avec les prototypes.
+## Modèles de voiture et moteurs — 04/12/2026
+- [x] 11 types de moteur (physique + voix synthétisée distincte), affichés dans le choix de voiture (testé PC).
+- [x] Carrosseries galbées (5 anneaux de section, 8 stations), détails (poignées, joints de portes, échappements, clignotants, calandre, essuie-glaces, antenne), feu arrière en barre, vernis dégradé, 16 peintures. Vérifié dans l'émulateur (garage, 5 voitures).
+- [ ] Rendu en conduite et son moteur à juger sur console réelle (l'émulateur n'a pas d'audio).
