@@ -31,5 +31,6 @@ void test_camera_feel(void);
 void test_bodydent(void);
 void test_engines(void);
 void test_roadnet(void);
+void test_traffic(void);
 
 #endif

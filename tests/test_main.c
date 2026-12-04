@@ -25,6 +25,7 @@ int main(void)
 	test_bodydent();
 	test_engines();
 	test_roadnet();
+	test_traffic();
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }
