@@ -2,10 +2,10 @@
 
 static const F3DSEngineKind s_kind[F3DS_ENGINE_COUNT] = {
 	/* Four in line: willing and a little raspy. */
-	[F3DS_ENGINE_I4] = { "4 cylindres en ligne", 0.72f, 1.0f, 1.0f, 0.0f,
+	[F3DS_ENGINE_I4] = { "4 cyl. en ligne", 0.72f, 1.0f, 1.0f, 0.0f,
 		{ 1.0f, 1.0f, 1.0f, 1.0f, 1.0f }, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f },
 	/* Flat four: uneven exhaust pulses, a deep grumble. */
-	[F3DS_ENGINE_BOXER4] = { "Boxer 4 cylindres", 0.78f, 0.95f, 0.95f, 0.0f,
+	[F3DS_ENGINE_BOXER4] = { "Boxer 4 cyl.", 0.78f, 0.95f, 0.95f, 0.0f,
 		{ 0.9f, 1.15f, 0.8f, 0.9f, 0.7f }, 1.6f, 0.0f, 0.55f, 0.0f, 0.15f, 0.0f, 0.0f, 1.0f, 0.85f },
 	/* Three cylinders: gruff and busy, light flywheel. */
 	[F3DS_ENGINE_I3] = { "3 cylindres", 0.80f, 0.85f, 1.15f, 0.0f,
@@ -14,7 +14,7 @@ static const F3DSEngineKind s_kind[F3DS_ENGINE_COUNT] = {
 	[F3DS_ENGINE_V6] = { "V6", 0.84f, 1.05f, 0.95f, 0.0f,
 		{ 0.9f, 1.0f, 1.2f, 0.9f, 0.9f }, 1.1f, 0.0f, 0.0f, 0.10f, 0.0f, 0.0f, 0.0f, 1.0f, 0.90f },
 	/* Straight six: silky, rising wail. */
-	[F3DS_ENGINE_I6] = { "6 cylindres en ligne", 0.80f, 1.10f, 1.0f, 0.0f,
+	[F3DS_ENGINE_I6] = { "6 cyl. en ligne", 0.80f, 1.10f, 1.0f, 0.0f,
 		{ 0.8f, 1.0f, 1.3f, 0.8f, 1.0f }, 0.7f, 0.0f, 0.0f, 0.20f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f },
 	/* Cross-plane V8: deep, round, burbling. */
 	[F3DS_ENGINE_V8] = { "V8", 0.90f, 0.95f, 0.85f, 0.0f,

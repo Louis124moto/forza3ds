@@ -153,25 +153,50 @@ void mb_cylinder(F3DSBuilder *b, FVec3 base, float r0, float r1, float height, i
 	}
 }
 
-#define SMOOTH_MAX 2048
+#define SMOOTH_MAX 6144
+#define SMOOTH_CELL 0.04f
+#define SMOOTH_BUCKETS 8192u
+
+static uint32_t cell_hash(int x, int y, int z)
+{
+	return ((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ (uint32_t)z * 83492791u) & (SMOOTH_BUCKETS - 1u);
+}
 
 void mb_smooth(F3DSBuilder *b, F3DSRange range)
 {
 	static int8_t normal[SMOOTH_MAX][3];
+	static int16_t head[SMOOTH_BUCKETS], next[SMOOTH_MAX];
+	static int16_t cx[SMOOTH_MAX], cy[SMOOTH_MAX], cz[SMOOTH_MAX];
 	if (range.count > SMOOTH_MAX || range.start + range.count > b->count)
 		return;
 	F3DSVertex *v = &b->data[range.start];
+	/* Vertices are filed by grid cell, so each one only meets its neighbours. */
+	for (uint32_t i = 0; i < SMOOTH_BUCKETS; ++i)
+		head[i] = -1;
+	for (uint32_t i = 0; i < range.count; ++i) {
+		cx[i] = (int16_t)floorf(v[i].x / SMOOTH_CELL);
+		cy[i] = (int16_t)floorf(v[i].y / SMOOTH_CELL);
+		cz[i] = (int16_t)floorf(v[i].z / SMOOTH_CELL);
+		const uint32_t h = cell_hash(cx[i], cy[i], cz[i]);
+		next[i] = head[h];
+		head[h] = (int16_t)i;
+	}
 	for (uint32_t i = 0; i < range.count; ++i) {
 		const FVec3 own = fvec3(v[i].nx, v[i].ny, v[i].nz);
 		FVec3 sum = fvec3(0.0f, 0.0f, 0.0f);
-		for (uint32_t j = 0; j < range.count; ++j) {
-			if (fabsf(v[i].x - v[j].x) > 0.02f || fabsf(v[i].y - v[j].y) > 0.02f ||
-			    fabsf(v[i].z - v[j].z) > 0.02f)
-				continue;
-			const FVec3 n = fvec3(v[j].nx, v[j].ny, v[j].nz);
-			if (fvec3_dot(own, n) > 0.64f * 127.0f * 127.0f)
-				sum = fvec3_add(sum, n);
-		}
+		for (int dx = -1; dx <= 1; ++dx)
+			for (int dy = -1; dy <= 1; ++dy)
+				for (int dz = -1; dz <= 1; ++dz)
+					for (int j = head[cell_hash(cx[i] + dx, cy[i] + dy, cz[i] + dz)]; j >= 0; j = next[j]) {
+						if (cx[j] != cx[i] + dx || cy[j] != cy[i] + dy || cz[j] != cz[i] + dz)
+							continue;
+						if (fabsf(v[i].x - v[j].x) > 0.02f || fabsf(v[i].y - v[j].y) > 0.02f ||
+						    fabsf(v[i].z - v[j].z) > 0.02f)
+							continue;
+						const FVec3 n = fvec3(v[j].nx, v[j].ny, v[j].nz);
+						if (fvec3_dot(own, n) > 0.64f * 127.0f * 127.0f)
+							sum = fvec3_add(sum, n);
+					}
 		sum = fvec3_normalize(sum);
 		normal[i][0] = to_snorm(sum.x);
 		normal[i][1] = to_snorm(sum.y);

@@ -96,7 +96,7 @@ static void draw_cars(F3DSCanvas *c, const F3DSApp *app)
 	snprintf(buf, sizeof(buf), "Puissance %.0f kW   Masse %.0f kg", vehicle_peak_power_kw(d), d->mass);
 	canvas_text(c, 18, 142, 1, C_TEXT, buf);
 	const char *drive = d->frontTorqueShare <= 0.001f ? "propulsion" :
-		d->frontTorqueShare >= 0.999f ? "traction" : "4 roues motrices";
+		d->frontTorqueShare >= 0.999f ? "traction" : "4x4";
 	if (engine_is_electric(d->engineType))
 		snprintf(buf, sizeof(buf), "%s, %s", drive, engine_name(d->engineType));
 	else
