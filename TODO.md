@@ -205,12 +205,14 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
   model.mtl
   textures/
   vehicle.cfg
-- [ ] Définir vehicle.cfg : identifiant, nom, échelle, orientation, origine, points d'attache des roues et boîte de collision.
-- [ ] Séparer carrosserie, roues et éléments optionnels.
+- [ ] Définir vehicle.cfg : identifiant, nom, échelle, orientation, origine, points d'attache des roues (utilisés pour leur placement manuel en jeu) et boîte de collision.
+- [ ] Les paquets importés ne contiennent pas les roues : seule la carrosserie (et les éléments optionnels hors roues) est importée ; les roues sont placées manuellement dans le jeu.
 - [ ] Ne pas déduire masse ou caractéristiques mécaniques depuis le maillage OBJ.
 - [ ] Créer un menu listant les modèles détectés.
 - [ ] Créer un aperçu 3D rotatif avant validation.
 - [ ] Permettre importation, sélection, assignation et remplacement d'un modèle sur un véhicule.
+- [ ] Placer et régler manuellement chaque roue dans l'atelier (position, taille), en suivant les points d'attache du vehicle.cfg.
+- [ ] Plus tard : permettre aussi d'importer des roues en OBJ (jantes et pneus personnalisés).
 - [ ] Conserver les réglages mécaniques lors du remplacement visuel.
 - [ ] Enregistrer les assignations dans la sauvegarde.
 - [ ] Fournir un paquet OBJ de démonstration libre de droits.
