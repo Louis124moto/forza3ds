@@ -101,7 +101,7 @@ Jeu de conduite 3D natif pour New Nintendo 3DS, écrit en C avec devkitARM, libc
 - [ ] Gérer proprement les fichiers externes invalides et les erreurs mémoire.
 
 ## Vision du jeu
-- [ ] Jeu solo avec deux modes distincts : mode Libre (bac à sable sans restrictions) et mode Progression (collection, argent et récompenses de courses), sans circulation routière.
+- [ ] Jeu solo avec deux modes distincts : mode Libre (bac à sable sans restrictions) et mode Progression (collection, argent et récompenses de courses). Décision du 02/12 : une circulation routière réglable (Aucun/Faible/Normal) est ajoutée, jamais pendant une course.
 - [ ] Mélange d'exploration automobile, de conduite simulation et de courses.
 - [ ] Grande île fictive d'inspiration japonaise, montagneuse et découpée en plusieurs péninsules.
 - [ ] Biomes : montagnes, forêts, bambouseraies, campagnes, villages, villes, zones industrielles, côtes, plages, lacs et rivières.
@@ -252,15 +252,21 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - [ ] Mesurer la mémoire utilisée par secteur et catégorie d'objets.
 
 ## Courses et IA
-- [ ] Générer des parcours sur les routes disponibles.
-- [ ] Vérifier continuité, sens, points de contrôle et faisabilité.
-- [ ] Rejeter puis régénérer localement un parcours impossible si la correction échoue.
-- [ ] Placer les événements sur des lieux physiques du monde.
-- [ ] Implémenter progressivement route, drift, montagne, rallye et contre-la-montre.
-- [ ] Ajouter une IA capable de suivre un parcours et de gérer freinage/accélération.
-- [ ] Adapter le nombre d'adversaires au budget CPU.
-- [ ] Calculer les récompenses selon classement et performance.
-- [ ] Enregistrer les records personnels.
+Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autre de l'île sur de vraies routes ; trafic réglable en quantité ; 3 niveaux d'IA ; mode Progression pas encore disponible (donc pas de récompense en argent pour l'instant).
+- [x] Graphe des routes de l'île et itinéraires les plus rapides entre deux lieux (roadnet, testé sur 3 îles).
+- [x] Générer des parcours sur les routes disponibles : 6 par île, d'un lieu nommé à un autre (courses_build).
+- [x] Vérifier continuité, sens, points de contrôle et faisabilité (route_check, tests).
+- [x] Rejeter puis régénérer localement un parcours impossible : un autre couple de lieux est essayé.
+- [x] Placer les événements sur des lieux physiques du monde (départ et arrivée = lieux de l'île).
+- [ ] Implémenter progressivement route, drift, montagne, rallye : seul le « point à point » est fait ; les autres types restent à faire.
+- [x] Contre-la-montre avec fantôme du meilleur temps et records personnels enregistrés (records.bin).
+- [x] IA de course (Facile, Moyen, Difficile) : mêmes voitures et même physique que le joueur, sans triche, freinage selon la courbure.
+- [x] Adapter le nombre d'adversaires : 1 à 5 au choix, tests de coût CPU sur PC ; à mesurer sur console.
+- [x] Trafic routier (Aucun / Faible / Normal) : conduite à gauche, arrêt derrière les obstacles, collisions avec le joueur, aucun pendant les courses.
+- [x] Menus Course, compte à rebours, portique du prochain point de contrôle, classement, résultats (vérifiés dans l'émulateur New 3DS).
+- [ ] Calculer les récompenses selon classement et performance : attend le mode Progression.
+- [x] Enregistrer les records personnels.
+- [ ] Vérifier sur console réelle : fluidité avec 5 adversaires, trafic Normal, lisibilité du compte à rebours.
 
 ## Garage, atelier et véhicules — priorité principale
 - [ ] Créer un garage 3D avec caméra d'inspection, accessible directement depuis les menus et le mode Libre.

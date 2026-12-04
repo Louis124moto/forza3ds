@@ -144,6 +144,10 @@ typedef struct {
 	int raceCountdown;                /* 3, 2, 1, 0 = go, -1 none */
 	float raceTime;
 	int racePlace, raceCars;
+	/* The next checkpoint, drawn as a gate over the road. */
+	bool raceGate, raceGateFinish;
+	FVec3 raceGatePos;
+	float raceGateYaw, raceGateHalf;
 	uint32_t worldRevision;
 	const F3DSEffects *effects;
 	/* Cel shading and its black outlines. */

@@ -920,6 +920,17 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		v->raceTime = r->state == RACE_FINISHED ? r->finishTime : r->time;
 		v->racePlace = r->place;
 		v->raceCars = r->racerCount + 1;
+		if (r->state != RACE_FINISHED && r->cpNext < r->cpCount && r->route.count > 1) {
+			const float d = r->cpDist[r->cpNext];
+			float gx, gz, gyaw;
+			route_at(&r->route, d, &gx, &gz, &gyaw);
+			const F3DSRoutePoint *rp = &r->route.point[route_index_at(&r->route, d)];
+			v->raceGate = true;
+			v->raceGateFinish = r->cpNext == r->cpCount - 1;
+			v->raceGatePos = fvec3(gx, rp->y + road_deck_lift(rp->type), gz);
+			v->raceGateYaw = gyaw;
+			v->raceGateHalf = road_half_width(rp->type) + 1.0f;
+		}
 	} else {
 		v->raceCountdown = -1;
 	}

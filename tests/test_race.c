@@ -79,7 +79,7 @@ static void logic(const F3DSCourse *course)
 	memset(&in, 0, sizeof(in));
 	in.throttle = 1.0f;
 	race_player_input(&s_race, &in);
-	CHECK(in.throttle == 0.0f && in.brake == 1.0f);   /* frozen before the start */
+	CHECK(in.throttle == 0.0f && in.brake == 0.0f && in.handbrake == 1);   /* held before the start */
 
 	/* Countdown then running. */
 	for (int i = 0; i < (int)(COUNTDOWN_SECONDS / DT) + 2; ++i)

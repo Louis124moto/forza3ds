@@ -573,6 +573,46 @@ static void scenes(void)
 				*(pass ? &lit : &dim) = s_scene.draws[i].tint[0];
 	}
 	CHECK(lit > dim && dim > 0.0f);
+
+	/* A checkpoint gate and a few other cars are drawn when asked for. */
+	int emissive = 0, paints = 0;
+	for (int i = 0; i < s_scene.count; ++i) {
+		emissive += s_scene.draws[i].material == F3DS_MAT_EMISSIVE && s_scene.draws[i].buffer == F3DS_BUF_FX;
+		paints += s_scene.draws[i].material == F3DS_MAT_PAINT;
+	}
+	CHECK(emissive == 0);
+	v.raceGate = true;
+	v.raceGateFinish = false;
+	v.raceGatePos = fvec3_add(v.pos, fvec3(0.0f, 0.0f, 25.0f));
+	v.raceGateYaw = 0.0f;
+	v.raceGateHalf = 6.0f;
+	F3DSOtherCar others[2];
+	memset(others, 0, sizeof(others));
+	for (int k = 0; k < 2; ++k) {
+		others[k].pos = fvec3_add(v.pos, fvec3(-3.0f + 6.0f * k, 0.0f, 18.0f + 6.0f * k));
+		others[k].orient = quat_yaw(0.0f);
+		others[k].car = k;
+		others[k].paint = k + 1;
+	}
+	v.others = others;
+	v.otherCount = 2;
+	v.eye = fvec3_add(v.pos, fvec3(0.0f, 3.0f, -7.0f));
+	static F3DSVertex gateRoom[F3DS_FX_VERTICES];
+	s_scene.fx = gateRoom;
+	s_scene.fxCapacity = F3DS_FX_VERTICES;
+	scene_build(&s_scene, &s_meshes, &s_stream, &v);
+	check_scene();
+	int gates = 0, more = 0;
+	for (int i = 0; i < s_scene.count; ++i) {
+		gates += s_scene.draws[i].material == F3DS_MAT_EMISSIVE && s_scene.draws[i].buffer == F3DS_BUF_FX;
+		more += s_scene.draws[i].material == F3DS_MAT_PAINT;
+	}
+	CHECK(gates >= 1);
+	CHECKF(more >= paints + 2, "other cars: %d paint draws, was %d", more, paints);
+	v.raceGate = false;
+	v.otherCount = 0;
+	s_scene.fx = NULL;
+	s_scene.fxCapacity = s_scene.fxCount = 0;
 	v.shadows = 0;
 	scene_build(&s_scene, &s_meshes, &s_stream, &v);
 	CHECK(!find(F3DS_MAT_SHADOW) && !find(F3DS_MAT_CAR_SHADOW));

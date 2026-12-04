@@ -307,7 +307,7 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 	in->absEnabled = in->tcsEnabled = in->escEnabled = 1;
 	const F3DSVehicleState *c = &a->car;
 	if (state == RACE_COUNTDOWN) {
-		in->brake = 1.0f;
+		in->handbrake = 1;
 		return;
 	}
 	const float speed = fmaxf(c->speed, 0.0f);
@@ -521,9 +521,11 @@ void race_player_reset(const F3DSRace *r, float *x, float *z, float *yaw)
 void race_player_input(const F3DSRace *r, F3DSInputState *in)
 {
 	if (r->active && r->state == RACE_COUNTDOWN) {
+		/* Held by the handbrake: the brake pedal of an automatic car at a
+		 * standstill would select reverse. */
 		in->throttle = 0.0f;
-		in->brake = 1.0f;
-		in->handbrake = 0;
+		in->brake = 0.0f;
+		in->handbrake = 1;
 		in->steer = 0.0f;
 	}
 }

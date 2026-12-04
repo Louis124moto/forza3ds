@@ -288,6 +288,51 @@ static void add_vehicle_lights(Ctx *c)
 		add(c, F3DS_MAT_GLOW, F3DS_BUF_FX, rear, &model, red, 0);
 }
 
+
+/* The next checkpoint: two posts and a banner over the road, in cyan, or
+ * black and white for the finish. */
+static void add_race_gate(Ctx *c)
+{
+	const F3DSView *v = c->v;
+	F3DSScene *s = c->s;
+	if (!v->raceGate || !s->fx || s->fxCount + F3DS_GATE_VERTICES > s->fxCapacity)
+		return;
+	const FVec3 rel = fvec3_sub(v->raceGatePos, v->eye);
+	if (fvec3_len(rel) > 520.0f || !visible(c, fvec3(rel.x, rel.y + 3.0f, rel.z), v->raceGateHalf + 4.0f))
+		return;
+	F3DSBuilder b;
+	mb_init(&b, s->fx, s->fxCapacity);
+	b.count = s->fxCount;
+	const FVec3 left = fvec3(cosf(v->raceGateYaw), 0.0f, -sinf(v->raceGateYaw));
+	const FVec3 fwd = yaw_forward(v->raceGateYaw);
+	const float half = v->raceGateHalf, top = 5.2f;
+	const F3DSColor post = v->raceGateFinish ? (F3DSColor){ 1.0f, 1.0f, 1.0f } : (F3DSColor){ 0.10f, 0.85f, 0.95f };
+	for (int side = -1; side <= 1; side += 2) {
+		const FVec3 foot = fvec3_add(rel, fvec3_scale(left, half * (float)side));
+		mb_beam(&b, foot, fvec3(foot.x, foot.y + top + 0.6f, foot.z), 0.22f, post);
+	}
+	const FVec3 a = fvec3_add(rel, fvec3_scale(left, half)), e = fvec3_sub(rel, fvec3_scale(left, half));
+	const int rows = v->raceGateFinish ? 2 : 1;
+	for (int r = 0; r < rows; ++r) {
+		const float y0 = top + (float)r * 0.6f, y1 = y0 + 0.6f;
+		const F3DSColor col = v->raceGateFinish ? (r ? (F3DSColor){ 0.05f, 0.05f, 0.05f } : (F3DSColor){ 1.0f, 1.0f, 1.0f }) : post;
+		for (int face = 0; face < 2; ++face) {
+			const FVec3 n = face ? fvec3_scale(fwd, -1.0f) : fwd;
+			const FVec3 p0 = fvec3(a.x, a.y + y0, a.z), p1 = fvec3(e.x, e.y + y0, e.z);
+			const FVec3 p2 = fvec3(e.x, e.y + y1, e.z), p3 = fvec3(a.x, a.y + y1, a.z);
+			if (face)
+				mb_quad(&b, p0, p1, p2, p3, n, col);
+			else
+				mb_quad(&b, p1, p0, p3, p2, n, col);
+		}
+	}
+	const F3DSRange r = { s->fxCount, b.count - s->fxCount };
+	s->fxCount = b.count;
+	C3D_Mtx model;
+	place(&model, c, v->eye.x, v->eye.y, v->eye.z);
+	add(c, F3DS_MAT_EMISSIVE, F3DS_BUF_FX, r, &model, WHITE, 0);
+}
+
 /* ----------------------------------------------------------------- cars -- */
 
 static void tint3(float out[4], const float rgb[3])
@@ -903,6 +948,7 @@ static void add_island(Ctx *c)
 	}
 	add_effects(c, F3DS_MAT_MARK);
 	add_others(c);
+	add_race_gate(c);
 	add_car_shadows(c);
 	add_part(c, shown, count, SPART_WATER, F3DS_MAT_WATER, WHITE);
 	if (c->day.night > 0.05f) {
