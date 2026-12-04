@@ -4,7 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#define SAVE_MAX_PAYLOAD (64u * 1024u)
+#define SAVE_MAX_PAYLOAD (256u * 1024u)
 
 typedef struct {
 	uint32_t magic, version, size, crc;

@@ -68,7 +68,8 @@ static void names_row(const void *ctx, int row, char *out, int size)
 static void draw_main(F3DSCanvas *c, const F3DSApp *app)
 {
 	static const char *items[MAIN_COUNT] = {
-		"Mode Libre", "Île : carte et graine", "Mode Progression", "Réglages", "Quitter" };
+		"Mode Libre", "Course : d'un point à un autre", "Île : carte et graine", "Mode Progression",
+		"Réglages", "Quitter" };
 	frame(c, "Menu principal", "Croix : choisir   A : valider");
 	list(c, MAIN_COUNT, app->selected, MAIN_COUNT, names_row, items);
 	canvas_text(c, 18, 128, 1, C_TEXT, "Mode Libre : toutes les voitures,");
@@ -406,6 +407,136 @@ static void indicator(F3DSCanvas *c, int x, int y, const char *label, bool on, u
 		on ? C_BG : fitted ? C_DIM : C_LINE, label);
 }
 
+
+static void format_time(char *out, int size, float t)
+{
+	if (!(t >= 0.0f) || t > 5999.0f) {
+		snprintf(out, size, "--:--.-");
+		return;
+	}
+	const int tenths = (int)(t * 10.0f);
+	snprintf(out, size, "%02d:%02d.%d", tenths / 600, (tenths / 10) % 60, tenths % 10);
+}
+
+static void race_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	switch (row) {
+	case RACEMENU_MODE: snprintf(out, size, "Mode : < %s >", race_mode_name(app->raceMode)); break;
+	case RACEMENU_COURSE: snprintf(out, size, "Parcours : < %d / %d >", app->courseChoice + 1, app->courses.count); break;
+	case RACEMENU_OPPONENTS:
+		if (app->raceMode == RACE_MODE_TRIAL) snprintf(out, size, "Adversaires : aucun");
+		else snprintf(out, size, "Adversaires : < %d >", (int)app->settings.raceOpponents);
+		break;
+	case RACEMENU_LEVEL:
+		if (app->raceMode == RACE_MODE_TRIAL) snprintf(out, size, "Niveau de l'IA : -");
+		else snprintf(out, size, "Niveau de l'IA : < %s >", race_level_name(app->settings.raceLevel));
+		break;
+	case RACEMENU_START: snprintf(out, size, "DÉPART"); break;
+	default: snprintf(out, size, "Retour"); break;
+	}
+}
+
+static void draw_race_menu(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Course", "A:valider  B:retour  < >:changer");
+	list(c, RACEMENU_COUNT, app->selected, RACEMENU_COUNT, race_row, app);
+	if (app->courses.count <= 0)
+		return;
+	const F3DSCourse *course = &app->courses.course[app->courseChoice];
+	char buf[64];
+	const F3DSWorld *w = &app->world;
+	snprintf(buf, sizeof(buf), "De : %.30s", w->sites[course->startSite].name);
+	canvas_text(c, 18, 128, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "A  : %.30s", w->sites[course->endSite].name);
+	canvas_text(c, 18, 140, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "Route %.1f km, droit %.1f km", course->length / 1000.0f, course->straight / 1000.0f);
+	canvas_text(c, 18, 154, 1, C_TEXT, buf);
+	const F3DSRecord *best = records_find(&app->records, course->key);
+	char t[16];
+	format_time(t, sizeof(t), best ? best->best : -1.0f);
+	snprintf(buf, sizeof(buf), "Record : %s%s", t, best ? "  (fantôme)" : "");
+	canvas_text(c, 18, 166, 1, C_YELLOW, buf);
+	canvas_text(c, 18, 182, 1, C_DIM, "Pas de trafic pendant une course.");
+	canvas_text(c, 18, 194, 1, C_DIM, "Mêmes voitures et même physique");
+	canvas_text(c, 18, 206, 1, C_DIM, "pour les adversaires.");
+}
+
+static void draw_race_result(F3DSCanvas *c, const F3DSApp *app)
+{
+	const F3DSRace *r = &app->race;
+	frame(c, "Résultats", "A : continuer");
+	char buf[64], t[16];
+	if (r->mode == RACE_MODE_TRIAL) {
+		format_time(t, sizeof(t), r->finishTime);
+		snprintf(buf, sizeof(buf), "Temps : %s", t);
+		canvas_text(c, 18, 50, 2, C_TEXT, buf);
+	} else {
+		snprintf(buf, sizeof(buf), "Vous finissez %d%s sur %d", r->place, race_place_suffix(r->place), r->racerCount + 1);
+		canvas_text(c, 18, 44, 1, C_TEXT, buf);
+		F3DSStanding st[RACE_AI_MAX + 1];
+		const int n = race_standings(r, st);
+		for (int i = 0; i < n; ++i) {
+			format_time(t, sizeof(t), st[i].time);
+			snprintf(buf, sizeof(buf), "%d. %-14.14s %s%s", i + 1, st[i].player ? "VOUS" : catalog_info(st[i].car)->name,
+				t, st[i].finished ? "" : " ~");
+			canvas_fill(c, 10, 60 + i * ROW_H, 300, ROW_H - 1, st[i].player ? C_SELECT : C_ROW);
+			canvas_text(c, 18, 63 + i * ROW_H, 1, st[i].player ? C_TEXT : C_DIM, buf);
+		}
+		format_time(t, sizeof(t), r->finishTime);
+		snprintf(buf, sizeof(buf), "Votre temps : %s", t);
+		canvas_text(c, 18, 60 + n * ROW_H + 8, 1, C_TEXT, buf);
+	}
+	if (r->newRecord)
+		canvas_text(c, 18, 190, 1, C_GREEN, "NOUVEAU RECORD PERSONNEL !");
+	else if (r->bestBefore >= 0.0f) {
+		format_time(t, sizeof(t), r->bestBefore);
+		snprintf(buf, sizeof(buf), "Record à battre : %s", t);
+		canvas_text(c, 18, 190, 1, C_DIM, buf);
+	}
+}
+
+/* Race information on the lower screen: place, time, checkpoints, countdown. */
+static void draw_race_hud(F3DSCanvas *c, const F3DSApp *app)
+{
+	const F3DSRace *r = &app->race;
+	char buf[40], t[16];
+	if (r->state == RACE_COUNTDOWN) {
+		const int n = (int)ceilf(r->countdown - 1.0f);
+		if (n > 0) {
+			snprintf(buf, sizeof(buf), "%d", n);
+			canvas_text(c, 100 - canvas_text_width(buf, 8) / 2, 20, 8, C_YELLOW, buf);
+		}
+	} else if (r->state == RACE_RUNNING && r->time < 1.2f) {
+		canvas_text(c, 100 - canvas_text_width("GO", 8) / 2, 20, 8, C_GREEN, "GO");
+	}
+	if (r->mode == RACE_MODE_RACE) {
+		snprintf(buf, sizeof(buf), "Place %d/%d", r->place, r->racerCount + 1);
+		canvas_text(c, 200, 134, 1, C_YELLOW, buf);
+	} else {
+		canvas_text(c, 200, 134, 1, C_YELLOW, "Chrono");
+	}
+	format_time(t, sizeof(t), r->state == RACE_FINISHED ? r->finishTime : r->time);
+	snprintf(buf, sizeof(buf), "Temps %s", t);
+	canvas_text(c, 200, 148, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "Point %d/%d", r->cpNext < r->cpCount ? r->cpNext + 1 : r->cpCount, r->cpCount);
+	canvas_text(c, 200, 162, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "Reste %.1f km", race_remaining(r) / 1000.0f);
+	canvas_text(c, 200, 176, 1, C_TEXT, buf);
+	if (r->splitShown > 0.0f) {
+		format_time(t, sizeof(t), r->lastSplit);
+		snprintf(buf, sizeof(buf), "Point : %s", t);
+		canvas_text(c, 200, 186, 1, C_GREEN, buf);
+	}
+	if (r->bestBefore >= 0.0f) {
+		format_time(t, sizeof(t), r->bestBefore);
+		snprintf(buf, sizeof(buf), "Record %s", t);
+		canvas_text(c, 200, 196, 1, C_DIM, buf);
+	}
+	if (r->playerAway > 2.0f)
+		canvas_text(c, 200, 208, 1, C_ACCENT, "Hors parcours !");
+}
+
 static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 {
 	const F3DSVehicleState *car = &app->car;
@@ -462,8 +593,13 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		canvas_fill(c, 195, 7, 122, 122, C_LINE);
 		blit_map(c, app->map.detail, MAP_DETAIL, u, v, zoom, 196, 8, 120, 120);
 		car_marker(c, 256.0f + zoom * (u - floorf(u)), 68.0f + zoom * (v - floorf(v)), car->yaw, 11.0f);
-		canvas_text(c, 200, 134, 1, C_CYAN,
-			world_biome_name(world_biome(&app->world, car->pos.x, car->pos.z)));
+		if (!app->race.active)
+			canvas_text(c, 200, 134, 1, C_CYAN,
+				world_biome_name(world_biome(&app->world, car->pos.x, car->pos.z)));
+	}
+	if (app->race.active) {
+		draw_race_hud(c, app);
+		return;
 	}
 	canvas_text(c, 200, 148, 1, car->surface == F3DS_SURFACE_ASPHALT ? C_GREEN : C_YELLOW,
 		surface_name(car->surface));
@@ -503,6 +639,8 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 		break;
 	case F3DS_SCREEN_TRAVEL: draw_travel(c, app); break;
 	case F3DS_SCREEN_ISLAND: draw_island(c, app); break;
+	case F3DS_SCREEN_RACE_MENU: draw_race_menu(c, app); break;
+	case F3DS_SCREEN_RACE_RESULT: draw_race_result(c, app); break;
 	case F3DS_SCREEN_CONFIRM_QUIT:
 		frame(c, "Quitter ?", "A : quitter   B : retour");
 		canvas_text(c, 18, 70, 1, C_YELLOW, "Le garage Libre a des changements");

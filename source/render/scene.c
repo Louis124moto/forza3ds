@@ -768,6 +768,74 @@ static void add_parked(Ctx *c, const Shown *shown, int count)
 	}
 }
 
+
+#define OTHERS_RANGE 220.0f
+#define OTHERS_DETAIL 75.0f
+
+/* Traffic, opponents and the ghost: whole cars at their own pose. */
+static void add_others(Ctx *c)
+{
+	const F3DSView *v = c->v;
+	for (int i = 0; i < v->otherCount && i < OTHERS_MAX; ++i) {
+		const F3DSOtherCar *o = &v->others[i];
+		const FVec3 at = fvec3(o->pos.x, o->pos.y + road_deck_lift(0), o->pos.z);
+		const FVec3 rel = fvec3_sub(fvec3(at.x, at.y + 0.8f, at.z), v->eye);
+		const float dist = fvec3_len(rel);
+		if (dist > OTHERS_RANGE || !visible(c, rel, 3.2f))
+			continue;
+		const int id = (unsigned)o->car < F3DS_CAR_COUNT ? o->car : 0;
+		const F3DSCarVisual *vis = catalog_visual(id);
+		const F3DSCarMesh *cm = car_mesh(c, id);
+		F3DSVehicleDef def;
+		catalog_def(id, &def);
+		float rgb[3], paint[4], rim[4];
+		catalog_paint_color(o->paint, rgb);
+		if (o->ghost) {
+			rgb[0] = 0.75f; rgb[1] = 0.92f; rgb[2] = 1.0f;
+		}
+		tint3(paint, rgb);
+		catalog_rim_color(o->rim, rgb);
+		tint3(rim, rgb);
+		const float night = c->day.night;
+		const float lamps = night > 0.3f ? 1.0f : 0.5f;
+		const float heads[4] = { lamps, lamps, lamps, 1.0f };
+		const float rear = o->braking ? 1.0f : night > 0.3f ? 0.7f : 0.4f;
+		const float tails[4] = { rear, rear, rear, 1.0f };
+		C3D_Mtx base;
+		pose(&base, c, at, quat_basis(o->orient));
+		add_static(c, F3DS_MAT_PAINT, cm->paint, &base, paint, 0);
+		add_static(c, F3DS_MAT_TRIM, cm->trim, &base, WHITE, 0);
+		add_static(c, F3DS_MAT_GLASS, cm->glass, &base, WHITE, 0);
+		add_static(c, F3DS_MAT_EMISSIVE, cm->heads, &base, heads, 0);
+		add_static(c, F3DS_MAT_EMISSIVE, cm->tails, &base, tails, 0);
+		const float width = v->outlines && dist < OTHERS_DETAIL ? ink_width(c, at) : 0.0f;
+		for (int axle = 0; axle < 2; ++axle)
+			for (int side = -1; side <= 1; side += 2) {
+				C3D_Mtx model;
+				Mtx_Copy(&model, &base);
+				Mtx_Translate(&model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
+					def.wheelRadius, (axle ? -0.5f : 0.5f) * def.wheelBase, true);
+				if (axle == 0)
+					Mtx_RotateY(&model, o->steer, true);
+				Mtx_RotateX(&model, o->wheelRot, true);
+				Mtx_Scale(&model, vis->wheelHalfWidth, def.wheelRadius, def.wheelRadius);
+				add_static(c, F3DS_MAT_TRIM, c->m->tyre, &model, WHITE, 0);
+				if (dist < OTHERS_DETAIL)
+					add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, 0);
+			}
+		if (width > 0.0f)
+			add_body_outline(c, cm, &base, width, 0);
+		if (v->shadows && dist < 120.0f) {
+			const float blob[4] = { 0.0f, 0.0f, 0.0f, 0.55f };
+			const F3DSBasis ob = quat_basis(o->orient);
+			C3D_Mtx shade;
+			pose(&shade, c, fvec3(at.x, at.y + 0.07f, at.z), basis_from_up(atan2f(ob.z.x, ob.z.z), ob.y));
+			Mtx_Scale(&shade, vis->halfWidth + 0.35f, 1.0f, vis->halfLength + 0.30f);
+			add_static(c, F3DS_MAT_BLOB, c->m->blob, &shade, blob, 0);
+		}
+	}
+}
+
 /* Tire tracks or particles, rebuilt in the vertex room of the scene. */
 static void add_effects(Ctx *c, F3DSMaterial material)
 {
@@ -834,6 +902,7 @@ static void add_island(Ctx *c)
 		add_part(c, shown, count, SPART_SHADOW, F3DS_MAT_SHADOW, tint);
 	}
 	add_effects(c, F3DS_MAT_MARK);
+	add_others(c);
 	add_car_shadows(c);
 	add_part(c, shown, count, SPART_WATER, F3DS_MAT_WATER, WHITE);
 	if (c->day.night > 0.05f) {

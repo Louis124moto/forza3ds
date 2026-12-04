@@ -147,6 +147,26 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 11 files gain traffic and race options. */
+	snprintf(path, sizeof(path), "%s/v11.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 55;
+	a.traffic = 0;
+	a.raceOpponents = 5;
+	CHECK(save_write(path, 0x46334453u, 11u, &a, offsetof(F3DSSettings, traffic), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 55 && b.traffic == 1 && b.raceOpponents == 3 && b.raceLevel == 1);
+	b.traffic = 3;
+	CHECK(!settings_valid(&b));
+	b.traffic = 2;
+	b.raceOpponents = 0;
+	CHECK(!settings_valid(&b));
+	b.raceOpponents = 5;
+	b.raceLevel = 3;
+	CHECK(!settings_valid(&b));
+	b.raceLevel = 2;
+	CHECK(settings_valid(&b));
+
 	/* Version 10 files gain the dynamic light. */
 	snprintf(path, sizeof(path), "%s/v10.bin", dir);
 	settings_defaults(&a);

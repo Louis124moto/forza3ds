@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 11u
+#define SETTINGS_VERSION 12u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
@@ -16,6 +16,7 @@
 #define SETTINGS_V8_SIZE offsetof(F3DSSettings, haze)
 #define SETTINGS_V9_SIZE offsetof(F3DSSettings, bodyDamage)
 #define SETTINGS_V10_SIZE offsetof(F3DSSettings, dynamicLight)
+#define SETTINGS_V11_SIZE offsetof(F3DSSettings, traffic)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -64,6 +65,9 @@ void settings_defaults(F3DSSettings *s)
 	s->bodyDamage = 1;
 	s->clouds = 2;
 	s->dynamicLight = 2;
+	s->traffic = 1;
+	s->raceOpponents = 3;
+	s->raceLevel = 1;
 }
 
 static bool in_range(float v, float lo, float hi) { return isfinite(v) && v >= lo && v <= hi; }
@@ -92,7 +96,8 @@ bool settings_valid(const F3DSSettings *s)
 		s->weather >= 0 && s->weather < F3DS_WEATHER_COUNT && s->cameraEffects >= 0 && s->cameraEffects <= 2 &&
 		s->haze >= 0 && s->haze < F3DS_HAZE_COUNT && (s->reflections == 0 || s->reflections == 1) &&
 		(s->bodyDamage == 0 || s->bodyDamage == 1) && s->clouds >= 0 && s->clouds <= 2 &&
-		s->dynamicLight >= 0 && s->dynamicLight <= 2;
+		s->dynamicLight >= 0 && s->dynamicLight <= 2 && s->traffic >= 0 && s->traffic <= 2 &&
+		s->raceOpponents >= 1 && s->raceOpponents <= 5 && s->raceLevel >= 0 && s->raceLevel <= 2;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -135,6 +140,22 @@ static bool valid_v5(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V5_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v11(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V11_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v11(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V11_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 11u, old, sizeof(old), valid_v11))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool valid_v10(const void *payload)
@@ -278,7 +299,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -301,7 +322,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -367,6 +388,11 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_DYNLIGHT: {
 		static const char *const names[3] = { "désactivée", "simple", "complète" };
 		snprintf(out, size, "Lumière dynamique : %s", names[(unsigned)s->dynamicLight <= 2 ? s->dynamicLight : 2]);
+		break;
+	}
+	case ITEM_TRAFFIC: {
+		static const char *const names[3] = { "aucun", "faible", "normal" };
+		snprintf(out, size, "Trafic : %s", names[(unsigned)s->traffic <= 2 ? s->traffic : 1]);
 		break;
 	}
 	case ITEM_DAMAGE: snprintf(out, size, "Carrosserie abîmée : %s", yes_no(s->bodyDamage)); break;
@@ -462,6 +488,7 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_CLOUDS: s->clouds = (s->clouds + dir + 3) % 3; break;
 	case ITEM_DAMAGE: s->bodyDamage = !s->bodyDamage; break;
 	case ITEM_DYNLIGHT: s->dynamicLight = (s->dynamicLight + dir + 3) % 3; break;
+	case ITEM_TRAFFIC: s->traffic = (s->traffic + dir + 3) % 3; break;
 	case ITEM_WEATHER: s->weather = (s->weather + dir + F3DS_WEATHER_COUNT) % F3DS_WEATHER_COUNT; break;
 	case ITEM_TIME: s->timeMode = (s->timeMode + dir + F3DS_TIME_COUNT) % F3DS_TIME_COUNT; break;
 	case ITEM_ENGINE_VOLUME: s->engineVolume = step(s->engineVolume, dir, 0.1f, 0.0f, 1.0f); break;

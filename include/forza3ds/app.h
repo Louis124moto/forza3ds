@@ -15,6 +15,10 @@
 #include "physics.h"
 #include "props.h"
 #include "workshop.h"
+#include "roadnet.h"
+#include "traffic.h"
+#include "others.h"
+#include "race.h"
 
 typedef enum {
 	F3DS_SCREEN_MAIN = 0,
@@ -28,10 +32,13 @@ typedef enum {
 	F3DS_SCREEN_TRAVEL,       /* pick a destination on the island */
 	F3DS_SCREEN_ISLAND,       /* seed of the island */
 	F3DS_SCREEN_AIDS,         /* ABS, traction and stability control */
+	F3DS_SCREEN_RACE_MENU,    /* mode, course, opponents */
+	F3DS_SCREEN_RACE_RESULT,
 	F3DS_SCREEN_CONFIRM_QUIT
 } F3DSScreen;
 
-enum { MAIN_FREE = 0, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
+enum { MAIN_FREE = 0, MAIN_RACE, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
+enum { RACEMENU_MODE = 0, RACEMENU_COURSE, RACEMENU_OPPONENTS, RACEMENU_LEVEL, RACEMENU_START, RACEMENU_BACK, RACEMENU_COUNT };
 enum { ISLAND_SEED = 0, ISLAND_SIZE, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
 	HOME_ENGINE = 0, HOME_GEARBOX, HOME_DIFF, HOME_SUSPENSION, HOME_TIRES, HOME_LOOK,
@@ -66,6 +73,17 @@ typedef struct {
 	F3DSScenery scenery;       /* obstacles around the car */
 	F3DSMapImages map;
 	bool worldReady;
+	F3DSRoadNet net;           /* roads as a graph, for traffic and races */
+	bool netReady;
+	F3DSTraffic traffic;
+	F3DSOtherCar others[OTHERS_MAX]; /* traffic, opponents and ghost, as drawn */
+	int otherCount;
+	F3DSCourseList courses;    /* of the island in play */
+	F3DSRace race;
+	F3DSRecords records;       /* personal bests and their ghosts */
+	char recordsPath[128];
+	bool recordsDirty;
+	int raceMode, courseChoice;
 	bool loadPending;          /* the host must call app_load_world() */
 	uint32_t worldRevision;    /* bumps when the island or its plants change */
 	/* The island as the car meets it: "y" tells a tunnel from the hill over
@@ -119,6 +137,13 @@ typedef struct {
 	float rain, cloud, wet;    /* weather: 0..1 each */
 	bool braking;
 	const F3DSWorld *world;    /* NULL until an island is loaded */
+	const F3DSOtherCar *others;
+	int otherCount;
+	/* Race overlay on the top screen. */
+	bool raceShown;
+	int raceCountdown;                /* 3, 2, 1, 0 = go, -1 none */
+	float raceTime;
+	int racePlace, raceCars;
 	uint32_t worldRevision;
 	const F3DSEffects *effects;
 	/* Cel shading and its black outlines. */

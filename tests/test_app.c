@@ -611,7 +611,8 @@ static void fuzz(const char *dir)
 		if (i % 97 == 0) draw_checked(&a);
 	}
 	CHECKF(bad == 0, "%d invalid frames", bad);
-	CHECKF(visited == (1 << (F3DS_SCREEN_CONFIRM_QUIT + 1)) - 1, "visited %x", visited);
+	/* The result screen needs a finished race, which random input cannot give. */
+	CHECKF((visited | (1 << F3DS_SCREEN_RACE_RESULT)) == (1 << (F3DS_SCREEN_CONFIRM_QUIT + 1)) - 1, "visited %x", visited);
 	app_free(&a);
 }
 

@@ -1,9 +1,11 @@
 #include "app.h"
 #include "physics.h"
+#include "groundref.h"
 #include "daylight.h"
 #include "rng.h"
 #include "surroundings.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define MAX_CATCH_UP (6.0f / 60.0f)
@@ -27,24 +29,7 @@ static F3DSVehicleDef *current_def(F3DSApp *app) { return &app->garage.def[app->
 #define BODY_HEIGHT 0.6f
 #define OPEN_SKY 1e9f
 
-typedef struct { const F3DSWorld *world; float y; } GroundRef;
-
-static float ground_height(const void *ctx, float x, float z)
-{
-	const GroundRef *g = ctx;
-	return world_height_at(g->world, x, z, g->y);
-}
-
-static F3DSSurface ground_surface(const void *ctx, float x, float z)
-{
-	const GroundRef *g = ctx;
-	return world_surface_at(g->world, x, z, g->y);
-}
-
-static float ground_water(const void *ctx, float x, float z)
-{
-	return world_water_level(((const GroundRef *)ctx)->world, x, z);
-}
+typedef F3DSGroundRef GroundRef;
 
 static float drawn_height(const void *ctx, float x, float z)
 {
@@ -59,9 +44,9 @@ void app_ground(const F3DSApp *app, F3DSGround *out)
 	if (!app->worldReady)
 		return;
 	out->ctx = &app->ground;
-	out->height = ground_height;
-	out->surface = ground_surface;
-	out->water = ground_water;
+	out->height = groundref_height;
+	out->surface = groundref_surface;
+	out->water = groundref_water;
 	out->wet = app->weather.wet;
 }
 
@@ -169,6 +154,10 @@ void app_init(F3DSApp *app, const char *dataDir)
 			app->messageTime = 6.0f;
 		}
 	}
+	snprintf(app->recordsPath, sizeof(app->recordsPath), "%s/saves/records.bin", dataDir);
+	records_clear(&app->records);
+	records_load(&app->records, app->recordsPath);
+	race_init(&app->race);
 	app->seedChoice = app->settings.worldSeed;
 	app->sizeChoice = app->settings.islandKm;
 	app->hour = settings_hour(app->settings.timeMode);
@@ -211,6 +200,15 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	}
 	app->world.vegetation = (uint8_t)app->settings.vegetation;
 	scenery_reset(&app->scenery, &app->world, false);
+	roadnet_free(&app->net);
+	app->netReady = roadnet_build(&app->net, &app->world);
+	traffic_init(&app->traffic, &app->world, &app->net, seed);
+	app->otherCount = 0;
+	race_stop(&app->race);
+	app->courses.count = 0;
+	if (app->netReady)
+		courses_build(&app->courses, &app->world, &app->net);
+	app->courseChoice = 0;
 	app->worldReady = true;
 	app->worldRevision++;
 	weather_reset(&app->weather);
@@ -222,6 +220,9 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 void app_free(F3DSApp *app)
 {
 	app->worldReady = false;
+	app->netReady = false;
+	race_stop(&app->race);
+	roadnet_free(&app->net);
 	world_free(&app->world);
 	map_images_free(&app->map);
 }
@@ -327,6 +328,93 @@ static void update_settings(F3DSApp *app)
 	}
 }
 
+/* ------------------------------------------------------------------ races -- */
+
+static void stop_race(F3DSApp *app)
+{
+	race_stop(&app->race);
+	traffic_clear(&app->traffic);
+	app->otherCount = 0;
+}
+
+static void start_race(F3DSApp *app)
+{
+	if (!app->worldReady || !app->netReady || app->courses.count == 0)
+		return;
+	const F3DSCourse *course = &app->courses.course[app->courseChoice];
+	app->ground.world = &app->world;
+	app->ground.y = OPEN_SKY;
+	F3DSGroundRef ref = { &app->world, OPEN_SKY };
+	if (!race_start(&app->race, &app->world, &app->net, course, app->raceMode, app->settings.raceOpponents,
+	    app->settings.raceLevel, app->garage.selected, &app->records, &ref, app->weather.wet)) {
+		notify(app, "Parcours impossible : mémoire");
+		return;
+	}
+	autosave_settings(app);
+	float x, z, yaw;
+	race_player_start(&app->race, &x, &z, &yaw);
+	const F3DSRoute *route = &app->race.route;
+	place_car(app, x, z, yaw, route->point[route_index_at(route, app->race.startLine)].y + 1.0f);
+	traffic_clear(&app->traffic);
+	app->input.brake = 1.0f;
+	app->brakeLatch = true;
+	go(app, F3DS_SCREEN_DRIVE, 0);
+}
+
+static void update_race_menu(F3DSApp *app)
+{
+	move_selection(app, RACEMENU_COUNT);
+	const int dir = app->input.menuRight ? 1 : app->input.menuLeft ? -1 : 0;
+	if (app->input.menuBack) {
+		go(app, F3DS_SCREEN_MAIN, MAIN_RACE);
+		return;
+	}
+	if (dir || app->input.menuConfirm) {
+		const int step = dir ? dir : 1;
+		switch (app->selected) {
+		case RACEMENU_MODE:
+			app->raceMode = (app->raceMode + step + RACE_MODE_COUNT) % RACE_MODE_COUNT;
+			touch(app);
+			break;
+		case RACEMENU_COURSE:
+			if (app->courses.count > 0) {
+				app->courseChoice = (app->courseChoice + step + app->courses.count) % app->courses.count;
+				touch(app);
+			}
+			break;
+		case RACEMENU_OPPONENTS: {
+			int n = app->settings.raceOpponents + step;
+			app->settings.raceOpponents = n < 1 ? RACE_AI_MAX : n > RACE_AI_MAX ? 1 : n;
+			app->settingsDirty = true;
+			touch(app);
+			break;
+		}
+		case RACEMENU_LEVEL:
+			app->settings.raceLevel = (app->settings.raceLevel + step + RACE_LEVEL_COUNT) % RACE_LEVEL_COUNT;
+			app->settingsDirty = true;
+			touch(app);
+			break;
+		case RACEMENU_START:
+			if (app->input.menuConfirm)
+				start_race(app);
+			break;
+		default:
+			if (app->input.menuConfirm)
+				go(app, F3DS_SCREEN_MAIN, MAIN_RACE);
+			break;
+		}
+	}
+}
+
+static void update_race_result(F3DSApp *app)
+{
+	if (app->input.menuConfirm || app->input.menuBack) {
+		stop_race(app);
+		place_car_at_start(app);
+		go(app, F3DS_SCREEN_MAIN, MAIN_RACE);
+	}
+}
+
 static void update_main(F3DSApp *app)
 {
 	move_selection(app, MAIN_COUNT);
@@ -334,6 +422,15 @@ static void update_main(F3DSApp *app)
 		return;
 	switch (app->selected) {
 	case MAIN_FREE: go(app, F3DS_SCREEN_CARS, app->garage.selected); break;
+	case MAIN_RACE:
+		if (app->courses.count == 0) {
+			notify(app, "Aucun parcours sur cette île");
+			break;
+		}
+		if (app->courseChoice >= app->courses.count)
+			app->courseChoice = 0;
+		go(app, F3DS_SCREEN_RACE_MENU, RACEMENU_START);
+		break;
 	case MAIN_ISLAND:
 		app->seedChoice = app->settings.worldSeed;
 		app->sizeChoice = app->settings.islandKm;
@@ -485,24 +582,46 @@ static void update_pause(F3DSApp *app)
 		return;
 	switch (app->selected) {
 	case PAUSE_RESUME: resume_drive(app); break;
-	case PAUSE_RESET: place_car_on_road(app); resume_drive(app); break;
-	case PAUSE_TRAVEL: go(app, F3DS_SCREEN_TRAVEL, 0); break;
+	case PAUSE_RESET:
+		if (app->race.active) {
+			float x, z, yaw;
+			race_player_reset(&app->race, &x, &z, &yaw);
+			const F3DSRoute *route = &app->race.route;
+			place_car(app, x, z, yaw, route->point[route_index_at(route, app->race.playerProgress)].y + 1.0f);
+		} else {
+			place_car_on_road(app);
+		}
+		resume_drive(app);
+		break;
+	case PAUSE_TRAVEL:
+		if (app->race.active) {
+			/* Giving up the race. */
+			stop_race(app);
+			place_car_at_start(app);
+			go(app, F3DS_SCREEN_MAIN, MAIN_RACE);
+		} else {
+			go(app, F3DS_SCREEN_TRAVEL, 0);
+		}
+		break;
 	case PAUSE_MAP: app->mapVisible = true; touch(app); break;
 	case PAUSE_SETTINGS: open_settings(app); break;
 	case PAUSE_AIDS: open_aids(app); break;
 	case PAUSE_WORKSHOP:
 		autosave_settings(app);
+		stop_race(app);
 		place_car_at_start(app);
 		app->homeSelected = HOME_DRIVE;
 		go(app, F3DS_SCREEN_WORKSHOP, HOME_DRIVE);
 		break;
 	case PAUSE_CARS:
 		autosave_settings(app);
+		stop_race(app);
 		place_car_at_start(app);
 		go(app, F3DS_SCREEN_CARS, app->garage.selected);
 		break;
 	default:
 		autosave_settings(app);
+		stop_race(app);
 		place_car_at_start(app);
 		go(app, F3DS_SCREEN_MAIN, MAIN_FREE);
 		break;
@@ -531,6 +650,12 @@ static void update_travel(F3DSApp *app)
 	}
 }
 
+/* Traffic level in force: none during a race. */
+static int traffic_wanted(const F3DSApp *app)
+{
+	return app->race.active ? 0 : app->settings.traffic;
+}
+
 static void update_drive(F3DSApp *app, int steps)
 {
 	app->pendingGearUp |= app->input.gearUp;
@@ -547,6 +672,8 @@ static void update_drive(F3DSApp *app, int steps)
 	float impact = 0.0f;
 	F3DSGround ground;
 	app_ground(app, &ground);
+	const bool traffic_on = app->worldReady && app->netReady && traffic_wanted(app) > 0;
+	traffic_set_level(&app->traffic, traffic_wanted(app));
 	/* The obstacles around the car barely change within one frame. */
 	F3DSCollider near[NEAR_COLLIDERS];
 	const int obstacles = scenery_colliders(&app->scenery, app->car.pos.x, app->car.pos.z,
@@ -557,6 +684,8 @@ static void update_drive(F3DSApp *app, int steps)
 		 * if this frame had none. */
 		step.gearUp = app->pendingGearUp;
 		step.gearDown = app->pendingGearDown;
+		if (app->race.active)
+			race_player_input(&app->race, &step);
 		app->pendingGearUp = app->pendingGearDown = 0;
 		app->prevPos = app->car.pos;
 		app->prevYaw = app->car.yaw;
@@ -564,7 +693,30 @@ static void update_drive(F3DSApp *app, int steps)
 		app->ground.y = app->car.pos.y + BODY_HEIGHT;
 		physics_step(current_def(app), &app->car, &step, &ground, app->loop.dt);
 		collision_resolve(current_def(app), &app->car, near, obstacles);
+		if (traffic_on) {
+			const F3DSCarVisual *vis = catalog_visual(app->garage.selected);
+			const F3DSTrafficPlayer who = { app->car.pos.x, app->car.pos.z, app->car.vx, app->car.vz,
+				app->car.yaw, vis->halfWidth, vis->halfLength };
+			traffic_step(&app->traffic, &who, &app->scenery, app->loop.dt);
+			traffic_collide(&app->traffic, current_def(app), &app->car);
+		}
+		if (app->race.active)
+			race_update(&app->race, &app->scenery, current_def(app), &app->car, &app->records,
+				app->weather.wet, app->loop.dt);
 		impact = fmaxf(impact, app->car.impact);
+	}
+	app->otherCount = 0;
+	if (traffic_on) {
+		traffic_pose(&app->traffic);
+		app->otherCount = traffic_others(&app->traffic, app->others, OTHERS_MAX);
+	}
+	if (app->race.active)
+		app->otherCount = race_others(&app->race, app->others, OTHERS_MAX, core_loop_alpha(&app->loop));
+	/* The finish: the record is kept, then the result shows. */
+	if (app->race.active && app->race.state == RACE_FINISHED && app->race.finishedFor > 3.0f) {
+		if (app->race.newRecord)
+			records_save(&app->records, app->recordsPath);
+		go(app, F3DS_SCREEN_RACE_RESULT, 0);
 	}
 	if (steps > 0) {
 		app->car.impact = impact;
@@ -676,6 +828,8 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	case F3DS_SCREEN_PAUSE: update_pause(app); break;
 	case F3DS_SCREEN_TRAVEL: update_travel(app); break;
 	case F3DS_SCREEN_ISLAND: update_island(app); break;
+	case F3DS_SCREEN_RACE_MENU: update_race_menu(app); break;
+	case F3DS_SCREEN_RACE_RESULT: update_race_result(app); break;
 	case F3DS_SCREEN_SETTINGS: update_settings(app); break;
 	case F3DS_SCREEN_AIDS: update_aids(app); break;
 	case F3DS_SCREEN_PROGRESSION:
@@ -758,6 +912,19 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->wet = app->weather.wet;
 	v->time = app->time;
 	v->world = app->worldReady ? &app->world : NULL;
+	if (app->race.active && app->screen == F3DS_SCREEN_DRIVE) {
+		const F3DSRace *r = &app->race;
+		v->raceShown = true;
+		v->raceCountdown = r->state == RACE_COUNTDOWN ? (int)ceilf(r->countdown - 1.0f) :
+			(r->state == RACE_RUNNING && r->time < 1.2f) ? 0 : -1;
+		v->raceTime = r->state == RACE_FINISHED ? r->finishTime : r->time;
+		v->racePlace = r->place;
+		v->raceCars = r->racerCount + 1;
+	} else {
+		v->raceCountdown = -1;
+	}
+	v->others = app->others;
+	v->otherCount = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PAUSE ? app->otherCount : 0;
 	v->worldRevision = app->worldRevision;
 	if (v->garageScene) {
 		/* Inspection camera orbiting the car inside the garage. */
