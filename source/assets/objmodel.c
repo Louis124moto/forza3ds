@@ -1,411 +1,386 @@
 #include "objmodel.h"
 #include "save_io.h"
 #include <ctype.h>
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
-#define LINE_MAX_LEN 400
-#define POLY_MAX 48
+#define MAX_LINE 400
+#define MAX_FACE 64u
+#define CACHE_MAGIC 0x4D4F3346u /* "F3OM" */
 
-typedef struct { float p[3]; } P3;
-typedef struct { float u, v; } P2;
+/* ------------------------------------------------------------ names -- */
+
+static bool has(const char *s, const char *needle)
+{
+	const size_t n = strlen(needle);
+	for (; *s; ++s)
+		if (strncasecmp(s, needle, n) == 0)
+			return true;
+	return false;
+}
+
+int objmodel_classify(const char *name, bool *isWheel)
+{
+	if (isWheel)
+		*isWheel = false;
+	if (!name || !*name)
+		return -1;
+	if (has(name, "wheel") || has(name, "tire") || has(name, "tyre") || has(name, "rim") ||
+	    has(name, "roue") || has(name, "jante") || has(name, "pneu")) {
+		if (isWheel)
+			*isWheel = true;
+		return F3DS_OBJ_TRIM;
+	}
+	if (has(name, "glass") || has(name, "vitre") || has(name, "window") || has(name, "windshield") ||
+	    has(name, "pare-brise") || has(name, "parebrise"))
+		return F3DS_OBJ_GLASS;
+	if (has(name, "tail") || has(name, "brake") || has(name, "stop") || has(name, "feu") ||
+	    has(name, "rear_light") || has(name, "rearlight"))
+		return F3DS_OBJ_TAILS;
+	if (has(name, "head") || has(name, "phare") || has(name, "light") || has(name, "lamp"))
+		return F3DS_OBJ_HEADS;
+	if (has(name, "paint") || has(name, "body") || has(name, "carros") || has(name, "peinture") ||
+	    has(name, "coque") || has(name, "shell") || has(name, "bodywork"))
+		return F3DS_OBJ_PAINT;
+	return -1;
+}
+
+/* ----------------------------------------------------------- config -- */
+
+void objcfg_defaults(F3DSObjConfig *cfg)
+{
+	memset(cfg, 0, sizeof(*cfg));
+	cfg->scale = 1.0f;
+	cfg->clearance = 0.18f;
+}
+
+static bool number(const char **p, float *out)
+{
+	while (**p == ' ' || **p == '\t')
+		++*p;
+	char *end;
+	const float v = strtof(*p, &end);
+	if (end == *p || !isfinite(v) || fabsf(v) > 1e6f)
+		return false;
+	*out = v;
+	*p = end;
+	return true;
+}
+
+static void copy_text(char *dst, size_t size, const char *src)
+{
+	size_t n = 0;
+	while (*src == ' ' || *src == '\t')
+		++src;
+	while (src[n] && src[n] != '\r' && src[n] != '\n' && n + 1 < size) {
+		dst[n] = (char)(((unsigned char)src[n] >= 32 && (unsigned char)src[n] < 127) ? src[n] : '_');
+		++n;
+	}
+	while (n > 0 && dst[n - 1] == ' ')
+		--n;
+	dst[n] = 0;
+}
+
+static bool numbers(const char *p, float *v, int n)
+{
+	for (int i = 0; i < n; ++i)
+		if (!number(&p, &v[i]))
+			return false;
+	while (*p == ' ' || *p == '\t')
+		++p;
+	return *p == 0 || *p == '#' || *p == '\r';
+}
+
+bool objcfg_parse(const char *text, F3DSObjConfig *cfg, char err[F3DS_OBJ_ERR])
+{
+	char line[MAX_LINE];
+	unsigned no = 0;
+	err[0] = 0;
+	while (*text) {
+		size_t n = 0;
+		while (text[n] && text[n] != '\n')
+			++n;
+		++no;
+		if (n >= sizeof(line)) {
+			snprintf(err, F3DS_OBJ_ERR, "vehicle.cfg l.%u trop longue", no);
+			return false;
+		}
+		memcpy(line, text, n);
+		line[n] = 0;
+		text += n + (text[n] ? 1 : 0);
+		const char *p = line;
+		while (*p == ' ' || *p == '\t')
+			++p;
+		if (!*p || *p == '#' || *p == '\r')
+			continue;
+		char key[24];
+		size_t k = 0;
+		while (*p && *p != ' ' && *p != '\t' && *p != '\r' && k + 1 < sizeof(key))
+			key[k++] = *p++;
+		key[k] = 0;
+		float v[3];
+		bool ok = true;
+		if (!strcmp(key, "id"))
+			copy_text(cfg->id, sizeof(cfg->id), p);
+		else if (!strcmp(key, "name"))
+			copy_text(cfg->name, sizeof(cfg->name), p);
+		else if (!strcmp(key, "scale")) {
+			ok = numbers(p, v, 1) && v[0] > 1e-4f && v[0] < 1e4f;
+			if (ok) cfg->scale = v[0];
+		} else if (!strcmp(key, "length")) {
+			ok = numbers(p, v, 1) && v[0] >= 0.0f && v[0] < 30.0f;
+			if (ok) cfg->length = v[0];
+		} else if (!strcmp(key, "up")) {
+			while (*p == ' ') ++p;
+			if (tolower((unsigned char)*p) == 'y') cfg->up = 0;
+			else if (tolower((unsigned char)*p) == 'z') cfg->up = 1;
+			else ok = false;
+		} else if (!strcmp(key, "forward")) {
+			char a[4] = { 0 };
+			while (*p == ' ') ++p;
+			for (int i = 0; i < 2 && p[i] && p[i] != ' ' && p[i] != '\r'; ++i)
+				a[i] = (char)tolower((unsigned char)p[i]);
+			const char *s = a;
+			bool neg = false;
+			if (*s == '-' || *s == '+') {
+				neg = *s == '-';
+				++s;
+			}
+			if (*s == 'z') cfg->forward = neg ? F3DS_OBJ_FWD_NZ : F3DS_OBJ_FWD_PZ;
+			else if (*s == 'x') cfg->forward = neg ? F3DS_OBJ_FWD_NX : F3DS_OBJ_FWD_PX;
+			else ok = false;
+		} else if (!strcmp(key, "origin")) {
+			ok = numbers(p, v, 3);
+			if (ok) {
+				cfg->hasOrigin = true;
+				memcpy(cfg->origin, v, sizeof(v));
+			}
+		} else if (!strcmp(key, "clearance")) {
+			ok = numbers(p, v, 1) && v[0] >= 0.0f && v[0] < 2.0f;
+			if (ok) cfg->clearance = v[0];
+		} else if (!strcmp(key, "wheel_front") || !strcmp(key, "wheel_rear")) {
+			ok = numbers(p, v, 2) && fabsf(v[0]) < 3.0f && fabsf(v[1]) < 8.0f;
+			if (ok) {
+				float *dst = key[6] == 'f' ? cfg->wheelFront : cfg->wheelRear;
+				dst[0] = fabsf(v[0]);
+				dst[1] = v[1];
+				cfg->hasWheels = true;
+			}
+		} else if (!strcmp(key, "wheel_radius")) {
+			ok = numbers(p, v, 1) && v[0] >= 0.15f && v[0] <= 0.8f;
+			if (ok) cfg->wheelRadius = v[0];
+		} else if (!strcmp(key, "wheel_width")) {
+			ok = numbers(p, v, 1) && v[0] >= 0.05f && v[0] <= 0.5f;
+			if (ok) cfg->wheelHalfWidth = v[0] * 0.5f;
+		} else if (!strcmp(key, "box")) {
+			ok = numbers(p, v, 3) && v[0] > 0.3f && v[1] > 0.3f && v[2] > 0.5f && v[0] < 5.0f &&
+				v[1] < 5.0f && v[2] < 10.0f;
+			if (ok) {
+				cfg->hasBox = true;
+				memcpy(cfg->box, v, sizeof(v));
+			}
+		}
+		/* Unknown keys are ignored so newer packages still load. */
+		if (!ok) {
+			snprintf(err, F3DS_OBJ_ERR, "vehicle.cfg l.%u : %s", no, key);
+			return false;
+		}
+	}
+	return true;
+}
+
+/* ------------------------------------------------------- containers -- */
+
+typedef struct {
+	void *data;
+	uint32_t count, capacity;
+	size_t item;
+	uint32_t limit;
+} Array;
+
+static void *push(Array *a)
+{
+	if (a->count >= a->limit)
+		return NULL;
+	if (a->count == a->capacity) {
+		uint32_t cap = a->capacity ? a->capacity * 2u : 256u;
+		if (cap > a->limit)
+			cap = a->limit;
+		void *grown = realloc(a->data, (size_t)cap * a->item);
+		if (!grown)
+			return NULL;
+		a->data = grown;
+		a->capacity = cap;
+	}
+	return (char *)a->data + (size_t)a->count++ * a->item;
+}
+
+typedef struct { float p[3], n[3], uv[2]; } Corner;
+typedef struct {
+	Corner c[3];
+	uint8_t part;
+	bool smooth;
+	float col[3];
+} Tri;
 
 typedef struct {
 	char name[32];
 	float kd[3];
 	bool hasKd;
+	int part;      /* -1 when the name says nothing */
+	bool wheel;
 } Material;
 
-typedef struct {
-	float p[3][3], n[3][3], uv[3][2], fn[3];
-	bool hasN[3];
-	uint8_t part;
-	float col[3];
-} Tri;
-
-static void fail(char err[F3DS_OBJ_ERR], const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-
-#include <stdarg.h>
-static void fail(char err[F3DS_OBJ_ERR], const char *fmt, ...)
+static void material_defaults(Material *m, const char *name)
 {
-	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(err, F3DS_OBJ_ERR, fmt, ap);
-	va_end(ap);
+	memset(m, 0, sizeof(*m));
+	snprintf(m->name, sizeof(m->name), "%s", name);
+	m->part = objmodel_classify(name, &m->wheel);
 }
 
-/* ---- configuration ----------------------------------------------------- */
+/* ------------------------------------------------------------- MTL -- */
 
-void objcfg_defaults(F3DSObjConfig *c)
+static bool parse_mtl(const char *text, Array *mats, char err[F3DS_OBJ_ERR])
 {
-	memset(c, 0, sizeof(*c));
-	c->scale = 1.0f;
-	c->forward = F3DS_OBJ_FWD_PZ;
-	c->clearance = 0.18f;
-}
-
-/* Next whitespace separated token of a line; NULL at the end. */
-static char *token(char **cursor)
-{
-	char *s = *cursor;
-	while (*s && isspace((unsigned char)*s))
-		++s;
-	if (!*s) {
-		*cursor = s;
-		return NULL;
-	}
-	char *start = s;
-	while (*s && !isspace((unsigned char)*s))
-		++s;
-	if (*s)
-		*s++ = '\0';
-	*cursor = s;
-	return start;
-}
-
-static bool number(char **cursor, float *out)
-{
-	char *t = token(cursor);
-	if (!t)
-		return false;
-	char *end;
-	errno = 0;
-	const double v = strtod(t, &end);
-	if (end == t || *end || errno || !isfinite(v) || fabs(v) > 1e6)
-		return false;
-	*out = (float)v;
-	return true;
-}
-
-/* Copies the next line of "*text" into line; false at the end of the text. */
-static bool next_line(const char **text, char *line, bool *tooLong)
-{
-	const char *s = *text;
-	if (!*s)
-		return false;
-	size_t n = 0;
-	*tooLong = false;
-	while (*s && *s != '\n') {
-		if (n < LINE_MAX_LEN - 1)
-			line[n++] = *s;
-		else
-			*tooLong = true;
-		++s;
-	}
-	line[n] = '\0';
-	if (n && line[n - 1] == '\r')
-		line[n - 1] = '\0';
-	*text = *s ? s + 1 : s;
-	return true;
-}
-
-static bool in_range(float v, float lo, float hi) { return v >= lo && v <= hi; }
-
-bool objcfg_parse(const char *text, F3DSObjConfig *cfg, char err[F3DS_OBJ_ERR])
-{
-	objcfg_defaults(cfg);
-	char line[LINE_MAX_LEN];
-	bool tooLong;
-	int lineNo = 0;
-	while (next_line(&text, line, &tooLong)) {
-		++lineNo;
-		if (tooLong) {
-			fail(err, "vehicle.cfg ligne %d trop longue", lineNo);
+	char line[MAX_LINE];
+	Material *cur = NULL;
+	unsigned no = 0;
+	while (text && *text) {
+		size_t n = 0;
+		while (text[n] && text[n] != '\n')
+			++n;
+		++no;
+		if (n >= sizeof(line)) {
+			snprintf(err, F3DS_OBJ_ERR, "MTL l.%u trop longue", no);
 			return false;
 		}
-		char *hash = strchr(line, '#');
-		if (hash)
-			*hash = '\0';
-		char *cur = line;
-		char *key = token(&cur);
-		if (!key)
-			continue;
-		for (char *k = key; *k; ++k)
-			*k = (char)tolower((unsigned char)*k);
-		bool ok = false;
-		if (!strcmp(key, "id") || !strcmp(key, "name")) {
-			char *v = token(&cur);
-			char *dst = key[0] == 'i' ? cfg->id : cfg->name;
-			if (v && *v) {
-				size_t n = 0;
-				/* A name may hold spaces: the rest of the line. */
-				char *rest = v;
-				if (key[0] == 'n' && cur[0]) {
-					size_t len = strlen(v);
-					v[len] = ' ';
-					rest = v;
-				}
-				for (const char *c = rest; *c && n < 31; ++c)
-					dst[n++] = (*c == '\t') ? ' ' : *c;
-				while (n && dst[n - 1] == ' ')
-					--n;
-				dst[n] = '\0';
-				ok = n > 0;
-				cur += strlen(cur);
+		memcpy(line, text, n);
+		line[n] = 0;
+		text += n + (text[n] ? 1 : 0);
+		const char *p = line;
+		while (*p == ' ' || *p == '\t')
+			++p;
+		if (!strncmp(p, "newmtl", 6) && (p[6] == ' ' || p[6] == '\t')) {
+			cur = push(mats);
+			if (!cur) {
+				snprintf(err, F3DS_OBJ_ERR, "MTL : trop de matériaux");
+				return false;
 			}
-			if (ok && key[0] == 'i')
-				for (const char *c = cfg->id; *c; ++c)
-					if (!isalnum((unsigned char)*c) && *c != '_' && *c != '-')
-						ok = false;
-		} else if (!strcmp(key, "scale")) {
-			ok = number(&cur, &cfg->scale) && in_range(cfg->scale, 1e-4f, 1e3f);
-		} else if (!strcmp(key, "length")) {
-			ok = number(&cur, &cfg->length) && in_range(cfg->length, 0.8f, 20.0f);
-		} else if (!strcmp(key, "up")) {
-			char *v = token(&cur);
-			ok = v && (!strcmp(v, "y") || !strcmp(v, "z"));
-			if (ok)
-				cfg->up = v[0] == 'z';
-		} else if (!strcmp(key, "forward")) {
-			char *v = token(&cur);
-			static const char *const names[4] = { "+z", "-z", "+x", "-x" };
-			for (int i = 0; v && i < 4; ++i)
-				if (!strcmp(v, names[i]) || (i == 0 && !strcmp(v, "z")) || (i == 2 && !strcmp(v, "x"))) {
-					cfg->forward = i;
-					ok = true;
-				}
-		} else if (!strcmp(key, "origin")) {
-			ok = number(&cur, &cfg->origin[0]) && number(&cur, &cfg->origin[1]) && number(&cur, &cfg->origin[2]);
-			cfg->hasOrigin = ok;
-		} else if (!strcmp(key, "clearance")) {
-			ok = number(&cur, &cfg->clearance) && in_range(cfg->clearance, 0.0f, 1.0f);
-		} else if (!strcmp(key, "wheel_front") || !strcmp(key, "wheel_rear")) {
-			float *w = key[6] == 'f' ? cfg->wheelFront : cfg->wheelRear;
-			ok = number(&cur, &w[0]) && number(&cur, &w[1]) && in_range(w[0], 0.3f, 1.6f) &&
-				in_range(w[1], -4.5f, 4.5f);
-			if (ok && (key[6] == 'f') == (w[1] < 0.0f))
-				ok = false;
-			if (ok)
-				cfg->hasWheels = true; /* completeness checked below */
-		} else if (!strcmp(key, "wheel_radius")) {
-			ok = number(&cur, &cfg->wheelRadius) && in_range(cfg->wheelRadius, 0.15f, 0.65f);
-		} else if (!strcmp(key, "wheel_width")) {
-			ok = number(&cur, &cfg->wheelHalfWidth) && in_range(cfg->wheelHalfWidth, 0.05f, 0.30f);
-		} else if (!strcmp(key, "box")) {
-			ok = number(&cur, &cfg->box[0]) && number(&cur, &cfg->box[1]) && number(&cur, &cfg->box[2]) &&
-				in_range(cfg->box[0], 0.3f, 3.0f) && in_range(cfg->box[1], 0.3f, 3.0f) &&
-				in_range(cfg->box[2], 0.8f, 7.0f);
-			cfg->hasBox = ok;
-		} else {
-			fail(err, "vehicle.cfg ligne %d : cle inconnue", lineNo);
-			return false;
+			char name[32];
+			copy_text(name, sizeof(name), p + 7);
+			material_defaults(cur, name);
+		} else if (cur && p[0] == 'K' && p[1] == 'd' && (p[2] == ' ' || p[2] == '\t')) {
+			float v[3];
+			if (!numbers(p + 2, v, 3)) {
+				snprintf(err, F3DS_OBJ_ERR, "MTL l.%u : couleur Kd", no);
+				return false;
+			}
+			for (int i = 0; i < 3; ++i)
+				cur->kd[i] = clampf(v[i], 0.0f, 1.0f);
+			cur->hasKd = true;
 		}
-		if (!ok || token(&cur)) {
-			fail(err, "vehicle.cfg ligne %d : valeur invalide", lineNo);
-			return false;
-		}
-	}
-	if (cfg->hasWheels && (cfg->wheelFront[0] <= 0.0f || cfg->wheelRear[0] <= 0.0f)) {
-		fail(err, "vehicle.cfg : wheel_front et wheel_rear");
-		return false;
 	}
 	return true;
 }
 
-/* ---- material names ---------------------------------------------------- */
+/* ------------------------------------------------------- triangles -- */
 
-static bool has(const char *s, const char *needle) { return strstr(s, needle) != NULL; }
-
-int objmodel_classify(const char *name, bool *isWheel)
+static float tri_area2(const float *a, const float *b, const float *c)
 {
-	char low[40];
-	size_t n = 0;
-	for (; name[n] && n < sizeof(low) - 1; ++n)
-		low[n] = (char)tolower((unsigned char)name[n]);
-	low[n] = '\0';
-	if (isWheel) {
-		bool wheel = has(low, "wheel") || has(low, "tire") || has(low, "tyre") || has(low, "roue") ||
-			has(low, "pneu") || has(low, "jante");
-		/* "rim" alone, but not trim or primer. */
-		for (const char *p = low; !wheel && (p = strstr(p, "rim")); p += 3) {
-			const bool startOk = p == low || !isalpha((unsigned char)p[-1]);
-			const bool endOk = !isalpha((unsigned char)p[3]) || p[3] == 's';
-			wheel = startOk && endOk;
-		}
-		*isWheel = wheel;
-	}
-	if (has(low, "glass") || has(low, "vitre") || has(low, "window") || has(low, "windscreen") ||
-	    has(low, "windshield") || has(low, "pare-brise") || has(low, "parebrise"))
-		return F3DS_OBJ_GLASS;
-	if (has(low, "tail") || has(low, "brake") || has(low, "stop") || has(low, "rear_l") ||
-	    has(low, "light_r") || has(low, "feu"))
-		return F3DS_OBJ_TAILS;
-	if (has(low, "head") || has(low, "phare") || has(low, "light") || has(low, "lamp"))
-		return F3DS_OBJ_HEADS;
-	if (has(low, "paint") || has(low, "body") || has(low, "carross") || has(low, "peint") ||
-	    has(low, "coque") || has(low, "shell"))
-		return F3DS_OBJ_PAINT;
-	return -1;
-}
-
-/* ---- MTL --------------------------------------------------------------- */
-
-static int parse_mtl(const char *text, Material *mats, int cap)
-{
-	char line[LINE_MAX_LEN];
-	bool tooLong;
-	int count = 0;
-	while (text && next_line(&text, line, &tooLong)) {
-		char *cur = line;
-		char *key = token(&cur);
-		if (!key)
-			continue;
-		if (!strcmp(key, "newmtl")) {
-			char *name = token(&cur);
-			if (count < cap && name) {
-				memset(&mats[count], 0, sizeof(Material));
-				snprintf(mats[count].name, sizeof(mats[count].name), "%s", name);
-				++count;
-			}
-		} else if (!strcmp(key, "Kd") && count > 0) {
-			float c[3];
-			if (number(&cur, &c[0]) && number(&cur, &c[1]) && number(&cur, &c[2])) {
-				for (int i = 0; i < 3; ++i)
-					mats[count - 1].kd[i] = clampf(c[i], 0.0f, 1.0f);
-				mats[count - 1].hasKd = true;
-			}
-		}
-	}
-	return count;
-}
-
-/* ---- triangulation ----------------------------------------------------- */
-
-typedef struct {
-	Tri *tri;
-	uint32_t count;
-	uint32_t dropped;
-} TriList;
-
-static float tri_area2(const P3 *a, const P3 *b, const P3 *c)
-{
-	const FVec3 u = fvec3(b->p[0] - a->p[0], b->p[1] - a->p[1], b->p[2] - a->p[2]);
-	const FVec3 v = fvec3(c->p[0] - a->p[0], c->p[1] - a->p[1], c->p[2] - a->p[2]);
+	const FVec3 u = fvec3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+	const FVec3 v = fvec3(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
 	return fvec3_len(fvec3_cross(u, v));
 }
 
-/* Corners of one polygon, split into triangles of corner indices. */
-static int triangulate(const P3 *pos, int n, int out[][3])
+/* Ear clipping of a polygon of "n" corners; emits n - 2 index triples. */
+static int triangulate(const Corner *poly, int n, int out[][3])
 {
-	if (n < 3)
-		return 0;
 	if (n == 3) {
 		out[0][0] = 0; out[0][1] = 1; out[0][2] = 2;
 		return 1;
 	}
-	if (n == 4) {
-		const FVec3 d0 = fvec3(pos[2].p[0] - pos[0].p[0], pos[2].p[1] - pos[0].p[1], pos[2].p[2] - pos[0].p[2]);
-		const FVec3 d1 = fvec3(pos[3].p[0] - pos[1].p[0], pos[3].p[1] - pos[1].p[1], pos[3].p[2] - pos[1].p[2]);
-		if (fvec3_len(d0) <= fvec3_len(d1)) {
-			out[0][0] = 0; out[0][1] = 1; out[0][2] = 2;
-			out[1][0] = 0; out[1][1] = 2; out[1][2] = 3;
-		} else {
-			out[0][0] = 0; out[0][1] = 1; out[0][2] = 3;
-			out[1][0] = 1; out[1][1] = 2; out[1][2] = 3;
-		}
-		return 2;
-	}
-	/* Ear clipping in the plane of the polygon. */
+	/* Newell normal picks the projection plane. */
 	FVec3 nrm = fvec3(0, 0, 0);
 	for (int i = 0; i < n; ++i) {
-		const P3 *a = &pos[i], *b = &pos[(i + 1) % n];
-		nrm.x += (a->p[1] - b->p[1]) * (a->p[2] + b->p[2]);
-		nrm.y += (a->p[2] - b->p[2]) * (a->p[0] + b->p[0]);
-		nrm.z += (a->p[0] - b->p[0]) * (a->p[1] + b->p[1]);
+		const float *a = poly[i].p, *b = poly[(i + 1) % n].p;
+		nrm.x += (a[1] - b[1]) * (a[2] + b[2]);
+		nrm.y += (a[2] - b[2]) * (a[0] + b[0]);
+		nrm.z += (a[0] - b[0]) * (a[1] + b[1]);
 	}
-	int ax = 0; /* axis dropped by the projection */
-	if (fabsf(nrm.y) > fabsf(nrm.x) && fabsf(nrm.y) >= fabsf(nrm.z))
-		ax = 1;
-	else if (fabsf(nrm.z) > fabsf(nrm.x) && fabsf(nrm.z) > fabsf(nrm.y))
-		ax = 2;
-	const int iu = (ax + 1) % 3, iv = (ax + 2) % 3;
-	const float orient = (ax == 0 ? nrm.x : ax == 1 ? nrm.y : nrm.z) >= 0.0f ? 1.0f : -1.0f;
-	int idx[POLY_MAX], left = n, made = 0;
+	const float ax = fabsf(nrm.x), ay = fabsf(nrm.y), az = fabsf(nrm.z);
+	const int i0 = (ax >= ay && ax >= az) ? 1 : (ay >= az ? 2 : 0);
+	const int i1 = (ax >= ay && ax >= az) ? 2 : (ay >= az ? 0 : 1);
+	const float sign = ((ax >= ay && ax >= az) ? nrm.x : (ay >= az ? nrm.y : nrm.z)) >= 0.0f ? 1.0f : -1.0f;
+	int idx[MAX_FACE];
 	for (int i = 0; i < n; ++i)
 		idx[i] = i;
-	int guard = 0;
-	while (left > 3 && guard++ < n * n) {
+	int left = n, made = 0, guard = 0;
+	while (left > 3 && guard++ < 4 * n * n) {
 		bool clipped = false;
 		for (int i = 0; i < left && !clipped; ++i) {
-			const int a = idx[(i + left - 1) % left], b = idx[i], c = idx[(i + 1) % left];
-			const float cross = ((pos[b].p[iu] - pos[a].p[iu]) * (pos[c].p[iv] - pos[a].p[iv]) -
-				(pos[b].p[iv] - pos[a].p[iv]) * (pos[c].p[iu] - pos[a].p[iu])) * orient;
-			if (cross <= 1e-12f)
+			const int ia = idx[(i + left - 1) % left], ib = idx[i], ic = idx[(i + 1) % left];
+			const float *a = poly[ia].p, *b = poly[ib].p, *c = poly[ic].p;
+			const float cross = sign * ((b[i0] - a[i0]) * (c[i1] - a[i1]) - (b[i1] - a[i1]) * (c[i0] - a[i0]));
+			if (cross <= 1e-9f)
 				continue;
 			bool inside = false;
 			for (int j = 0; j < left && !inside; ++j) {
-				const int q = idx[j];
-				if (q == a || q == b || q == c)
+				const int k = idx[j];
+				if (k == ia || k == ib || k == ic)
 					continue;
-				float s[3];
-				const int tri[3] = { a, b, c };
-				for (int e = 0; e < 3; ++e) {
-					const P3 *p0 = &pos[tri[e]], *p1 = &pos[tri[(e + 1) % 3]];
-					s[e] = ((p1->p[iu] - p0->p[iu]) * (pos[q].p[iv] - p0->p[iv]) -
-						(p1->p[iv] - p0->p[iv]) * (pos[q].p[iu] - p0->p[iu])) * orient;
-				}
-				inside = s[0] >= 0.0f && s[1] >= 0.0f && s[2] >= 0.0f;
+				const float *q = poly[k].p;
+				const float d1 = sign * ((b[i0] - a[i0]) * (q[i1] - a[i1]) - (b[i1] - a[i1]) * (q[i0] - a[i0]));
+				const float d2 = sign * ((c[i0] - b[i0]) * (q[i1] - b[i1]) - (c[i1] - b[i1]) * (q[i0] - b[i0]));
+				const float d3 = sign * ((a[i0] - c[i0]) * (q[i1] - c[i1]) - (a[i1] - c[i1]) * (q[i0] - c[i0]));
+				inside = d1 >= 0.0f && d2 >= 0.0f && d3 >= 0.0f;
 			}
 			if (inside)
 				continue;
-			out[made][0] = a; out[made][1] = b; out[made][2] = c;
+			out[made][0] = ia; out[made][1] = ib; out[made][2] = ic;
 			++made;
-			for (int k = i; k < left - 1; ++k)
-				idx[k] = idx[k + 1];
+			for (int j = i; j < left - 1; ++j)
+				idx[j] = idx[j + 1];
 			--left;
 			clipped = true;
 		}
 		if (!clipped)
 			break;
 	}
-	if (left > 3) { /* not simple: fan what is left */
-		for (int i = 1; i + 1 < left; ++i) {
-			out[made][0] = idx[0]; out[made][1] = idx[i]; out[made][2] = idx[i + 1];
-			++made;
-		}
-	} else {
+	if (left == 3) {
 		out[made][0] = idx[0]; out[made][1] = idx[1]; out[made][2] = idx[2];
 		++made;
+	} else {
+		/* Self-intersecting outline: fall back to a fan so nothing is lost. */
+		made = 0;
+		for (int i = 1; i + 1 < n; ++i) {
+			out[made][0] = 0; out[made][1] = i; out[made][2] = i + 1;
+			++made;
+		}
 	}
 	return made;
 }
 
-/* ---- building ---------------------------------------------------------- */
+/* ---------------------------------------------------------- parser -- */
 
-static bool parse_index(const char *tok, int *v, int *vt, int *vn, int nv, int nvt, int nvn)
+static bool index_of(const char **p, int count, uint32_t *out, bool *present)
 {
-	/* v, v/vt, v//vn or v/vt/vn; negative indices count from the end. */
-	char buf[48];
-	if (strlen(tok) >= sizeof(buf))
+	*present = false;
+	if (**p == '/' || **p == ' ' || **p == 0 || **p == '\r')
+		return true;
+	char *end;
+	const long v = strtol(*p, &end, 10);
+	if (end == *p)
 		return false;
-	strcpy(buf, tok);
-	int *out[3] = { v, vt, vn };
-	*vt = -1;
-	*vn = -1;
-	const int limit[3] = { nv, nvt, nvn };
-	char *part = buf;
-	for (int k = 0; k < 3; ++k) {
-		char *slash = strchr(part, '/');
-		if (slash && k < 2)
-			*slash = '\0';
-		if (k == 0 || part[0]) {
-			char *end;
-			const long i = strtol(part, &end, 10);
-			if (end == part || *end)
-				return false;
-			const long r = i < 0 ? limit[k] + i : i - 1;
-			if (r < 0 || r >= limit[k])
-				return false;
-			*out[k] = (int)r;
-		} else {
-			*out[k] = -1;
-		}
-		if (!slash)
-			break;
-		part = slash + 1;
-	}
+	*p = end;
+	if (v == 0)
+		return false;
+	const long at = v > 0 ? v - 1 : (long)count + v;
+	if (at < 0 || at >= count)
+		return false;
+	*out = (uint32_t)at;
+	*present = true;
 	return true;
 }
 
@@ -419,98 +394,376 @@ static void rotate_axes(const F3DSObjConfig *cfg, const float in[3], float out[3
 	}
 	switch (cfg->forward) {
 	case F3DS_OBJ_FWD_NZ: x = -x; z = -z; break;
-	case F3DS_OBJ_FWD_PX: { const float t = x; x = -z; z = t; } break;
-	case F3DS_OBJ_FWD_NX: { const float t = x; x = z; z = -t; } break;
+	case F3DS_OBJ_FWD_PX: { const float t = x; x = -z; z = t; break; }
+	case F3DS_OBJ_FWD_NX: { const float t = x; x = z; z = -t; break; }
 	default: break;
 	}
 	out[0] = x; out[1] = y; out[2] = z;
 }
 
-static void colour_of(int part, const Material *m, float out[3])
+typedef struct {
+	Array pos, uv, nrm, mats, tris;
+} Work;
+
+static void work_free(Work *w)
 {
-	static const float WHITE[3] = { 1, 1, 1 }, HEAD[3] = { 1.0f, 0.95f, 0.78f }, TAIL[3] = { 0.90f, 0.05f, 0.04f };
-	const float *kd = m && m->hasKd ? m->kd : NULL;
-	switch (part) {
-	case F3DS_OBJ_PAINT:
-		memcpy(out, WHITE, sizeof(WHITE));
-		break;
-	case F3DS_OBJ_GLASS:
-		for (int i = 0; i < 3; ++i)
-			out[i] = kd ? kd[i] * 0.3f : 0.07f + 0.02f * i;
-		break;
-	case F3DS_OBJ_HEADS:
-		memcpy(out, kd && kd[0] + kd[1] + kd[2] > 1.8f ? kd : HEAD, sizeof(HEAD));
-		break;
-	case F3DS_OBJ_TAILS:
-		memcpy(out, kd && kd[0] > 0.5f && kd[1] < 0.4f && kd[2] < 0.4f ? kd : TAIL, sizeof(TAIL));
-		break;
-	default:
-		for (int i = 0; i < 3; ++i)
-			out[i] = kd ? kd[i] : 0.5f;
-		break;
+	free(w->pos.data); free(w->uv.data); free(w->nrm.data); free(w->mats.data); free(w->tris.data);
+}
+
+static const Material *find_material(const Array *mats, const char *name)
+{
+	const Material *m = mats->data;
+	for (uint32_t i = 0; i < mats->count; ++i)
+		if (!strcmp(m[i].name, name))
+			return &m[i];
+	return NULL;
+}
+
+static bool read_float3(const char *p, float *v, int n)
+{
+	return numbers(p, v, n);
+}
+
+static bool parse_obj(const char *text, const F3DSObjConfig *cfg, Work *w, uint32_t *dropped,
+	char err[F3DS_OBJ_ERR])
+{
+	char line[MAX_LINE];
+	Material fallback;
+	material_defaults(&fallback, "");
+	const Material *cur = &fallback;
+	char group[32] = "";
+	Material groupMat;
+	material_defaults(&groupMat, "");
+	unsigned no = 0;
+	while (*text) {
+		size_t n = 0;
+		while (text[n] && text[n] != '\n')
+			++n;
+		++no;
+		if (n >= sizeof(line)) {
+			snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u trop longue", no);
+			return false;
+		}
+		memcpy(line, text, n);
+		line[n] = 0;
+		text += n + (text[n] ? 1 : 0);
+		const char *p = line;
+		while (*p == ' ' || *p == '\t')
+			++p;
+		if (p[0] == 'v' && (p[1] == ' ' || p[1] == '\t')) {
+			float v[3], r[3];
+			if (!read_float3(p + 1, v, 3)) {
+				/* Extra components (colours) after xyz are tolerated. */
+				const char *q = p + 1;
+				if (!number(&q, &v[0]) || !number(&q, &v[1]) || !number(&q, &v[2])) {
+					snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : sommet invalide", no);
+					return false;
+				}
+			}
+			rotate_axes(cfg, v, r);
+			if (w->pos.count >= w->pos.limit) {
+				snprintf(err, F3DS_OBJ_ERR, "OBJ : trop de sommets (max %u)", F3DS_OBJ_MAX_POS);
+				return false;
+			}
+			float *o = push(&w->pos);
+			if (!o) {
+				snprintf(err, F3DS_OBJ_ERR, "mémoire insuffisante");
+				return false;
+			}
+			memcpy(o, r, sizeof(r));
+		} else if (p[0] == 'v' && p[1] == 'n' && (p[2] == ' ' || p[2] == '\t')) {
+			float v[3], r[3];
+			const char *q = p + 2;
+			if (!number(&q, &v[0]) || !number(&q, &v[1]) || !number(&q, &v[2])) {
+				snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : normale invalide", no);
+				return false;
+			}
+			rotate_axes(cfg, v, r);
+			float *o = push(&w->nrm);
+			if (!o) {
+				snprintf(err, F3DS_OBJ_ERR, "OBJ : trop de normales");
+				return false;
+			}
+			memcpy(o, r, sizeof(r));
+		} else if (p[0] == 'v' && p[1] == 't' && (p[2] == ' ' || p[2] == '\t')) {
+			float v[2];
+			const char *q = p + 2;
+			if (!number(&q, &v[0]) || !number(&q, &v[1])) {
+				snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : UV invalide", no);
+				return false;
+			}
+			float *o = push(&w->uv);
+			if (!o) {
+				snprintf(err, F3DS_OBJ_ERR, "OBJ : trop de UV");
+				return false;
+			}
+			memcpy(o, v, sizeof(v));
+		} else if (!strncmp(p, "usemtl", 6) && (p[6] == ' ' || p[6] == '\t')) {
+			char name[32];
+			copy_text(name, sizeof(name), p + 7);
+			cur = find_material(&w->mats, name);
+			if (!cur) {
+				/* Unknown to the MTL: the name alone still picks the part. */
+				Material *m = push(&w->mats);
+				if (!m) {
+					snprintf(err, F3DS_OBJ_ERR, "OBJ : trop de matériaux");
+					return false;
+				}
+				material_defaults(m, name);
+				cur = m;
+			}
+		} else if ((p[0] == 'g' || p[0] == 'o') && (p[1] == ' ' || p[1] == '\t')) {
+			copy_text(group, sizeof(group), p + 2);
+			material_defaults(&groupMat, group);
+		} else if (p[0] == 'f' && (p[1] == ' ' || p[1] == '\t')) {
+			Corner poly[MAX_FACE];
+			bool hasN[MAX_FACE];
+			uint32_t count = 0;
+			const char *q = p + 1;
+			const float *pos = w->pos.data, *uv = w->uv.data, *nr = w->nrm.data;
+			while (*q) {
+				while (*q == ' ' || *q == '\t' || *q == '\r')
+					++q;
+				if (!*q)
+					break;
+				if (count >= MAX_FACE) {
+					snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : face trop grande", no);
+					return false;
+				}
+				uint32_t vi = 0, ti = 0, ni = 0;
+				bool hv, ht = false, hn = false;
+				if (!index_of(&q, (int)w->pos.count, &vi, &hv) || !hv) {
+					snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : indice invalide", no);
+					return false;
+				}
+				if (*q == '/') {
+					++q;
+					if (!index_of(&q, (int)w->uv.count, &ti, &ht)) {
+						snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : indice UV", no);
+						return false;
+					}
+					if (*q == '/') {
+						++q;
+						if (!index_of(&q, (int)w->nrm.count, &ni, &hn)) {
+							snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : indice normale", no);
+							return false;
+						}
+					}
+				}
+				if (*q && *q != ' ' && *q != '\t' && *q != '\r') {
+					snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : face illisible", no);
+					return false;
+				}
+				Corner *c = &poly[count];
+				memcpy(c->p, &pos[3 * vi], sizeof(c->p));
+				c->uv[0] = ht ? uv[2 * ti] : 0.0f;
+				c->uv[1] = ht ? uv[2 * ti + 1] : 0.0f;
+				if (hn)
+					memcpy(c->n, &nr[3 * ni], sizeof(c->n));
+				else
+					memset(c->n, 0, sizeof(c->n));
+				hasN[count] = hn;
+				++count;
+			}
+			if (count < 3) {
+				snprintf(err, F3DS_OBJ_ERR, "OBJ l.%u : face < 3 sommets", no);
+				return false;
+			}
+			/* Part: the material name first, then the group name. */
+			int part = cur->part;
+			bool wheel = cur->wheel;
+			if (part < 0 && !wheel) {
+				part = groupMat.part;
+				wheel = groupMat.wheel;
+			}
+			int tri[MAX_FACE][3];
+			const int made = triangulate(poly, (int)count, tri);
+			for (int t = 0; t < made; ++t) {
+				const Corner *c0 = &poly[tri[t][0]], *c1 = &poly[tri[t][1]], *c2 = &poly[tri[t][2]];
+				if (tri_area2(c0->p, c1->p, c2->p) < 1e-10f)
+					continue;
+				if (wheel) {
+					++*dropped;
+					continue;
+				}
+				Tri *o = push(&w->tris);
+				if (!o) {
+					snprintf(err, F3DS_OBJ_ERR, "OBJ : trop de triangles (max %u)", F3DS_OBJ_MAX_TRIS);
+					return false;
+				}
+				o->c[0] = *c0; o->c[1] = *c1; o->c[2] = *c2;
+				o->part = (uint8_t)(part < 0 ? F3DS_OBJ_TRIM : part);
+				const bool own = hasN[tri[t][0]] && hasN[tri[t][1]] && hasN[tri[t][2]];
+				o->smooth = !own;
+				if (!own) {
+					const FVec3 nn = fvec3_normalize(fvec3_cross(
+						fvec3(c1->p[0] - c0->p[0], c1->p[1] - c0->p[1], c1->p[2] - c0->p[2]),
+						fvec3(c2->p[0] - c0->p[0], c2->p[1] - c0->p[1], c2->p[2] - c0->p[2])));
+					for (int k = 0; k < 3; ++k) {
+						o->c[k].n[0] = nn.x; o->c[k].n[1] = nn.y; o->c[k].n[2] = nn.z;
+					}
+				}
+				const Material *src = cur->part >= 0 || cur->hasKd ? cur : (groupMat.part >= 0 ? &groupMat : cur);
+				static const float dflt[F3DS_OBJ_PARTS][3] = {
+					{ 1.0f, 1.0f, 1.0f }, { 0.05f, 0.09f, 0.12f }, { 0.30f, 0.30f, 0.32f },
+					{ 1.0f, 0.95f, 0.80f }, { 0.90f, 0.10f, 0.08f } };
+				for (int k = 0; k < 3; ++k)
+					o->col[k] = src->hasKd ? src->kd[k] : dflt[o->part][k];
+				if (o->part == F3DS_OBJ_PAINT)
+					o->col[0] = o->col[1] = o->col[2] = 1.0f;
+			}
+		}
+		/* Everything else (comments, s, mtllib, l, p...) is ignored. */
 	}
+	return true;
 }
 
-static uint32_t quant_hash(const float p[3])
-{
-	const int32_t a = (int32_t)lroundf(p[0] * 1000.0f), b = (int32_t)lroundf(p[1] * 1000.0f),
-		c = (int32_t)lroundf(p[2] * 1000.0f);
-	return ((uint32_t)a * 73856093u ^ (uint32_t)b * 19349663u ^ (uint32_t)c * 83492791u) & 16383u;
-}
-
-static bool same_spot(const float a[3], const float b[3])
-{
-	return fabsf(a[0] - b[0]) < 0.0015f && fabsf(a[1] - b[1]) < 0.0015f && fabsf(a[2] - b[2]) < 0.0015f;
-}
-
-/* Smooth normals for corners that have none: average the faces meeting at a
- * point when they differ by less than about 50 degrees. */
-static void smooth_flat(Tri *tri, uint32_t count)
+/* Normals of faces meeting at less than about 50 degrees are averaged. */
+static void smooth_normals(Tri *tris, uint32_t count)
 {
 	const uint32_t total = count * 3u;
-	int32_t *head = malloc(16384 * sizeof(int32_t)), *next = malloc(total * sizeof(int32_t));
-	if (!head || !next) {
-		free(head);
-		free(next);
+	enum { BUCKETS = 16384, CELL_INV = 25 };
+	int32_t *head = malloc(sizeof(int32_t) * BUCKETS);
+	int32_t *next = malloc(sizeof(int32_t) * total);
+	int32_t *cell = malloc(sizeof(int32_t) * 3u * total);
+	float *out = malloc(sizeof(float) * 3u * total);
+	if (!head || !next || !cell || !out) {
+		free(head); free(next); free(cell); free(out);
 		return;
 	}
-	for (int i = 0; i < 16384; ++i)
+#define CORNER(i) (tris[(i) / 3].c[(i) % 3])
+#define HASH(x, y, z) (((uint32_t)(x) * 73856093u ^ (uint32_t)(y) * 19349663u ^ (uint32_t)(z) * 83492791u) & (BUCKETS - 1u))
+	for (int i = 0; i < BUCKETS; ++i)
 		head[i] = -1;
 	for (uint32_t i = 0; i < total; ++i) {
-		const float *p = tri[i / 3].p[i % 3];
-		const uint32_t h = quant_hash(p);
+		const Corner *c = &CORNER(i);
+		for (int a = 0; a < 3; ++a)
+			cell[3 * i + a] = (int32_t)floorf(c->p[a] * CELL_INV);
+		const uint32_t h = HASH(cell[3 * i], cell[3 * i + 1], cell[3 * i + 2]);
 		next[i] = head[h];
 		head[h] = (int32_t)i;
 	}
-	float (*result)[3] = malloc(total * sizeof(float[3]));
-	if (result) {
-		for (uint32_t i = 0; i < total; ++i) {
-			const Tri *t = &tri[i / 3];
-			if (t->hasN[i % 3]) {
-				memcpy(result[i], t->n[i % 3], sizeof(float[3]));
-				continue;
-			}
-			const float *own = t->fn;
-			float sum[3] = { 0, 0, 0 };
-			for (int32_t j = head[quant_hash(t->p[i % 3])]; j >= 0; j = next[j]) {
-				const Tri *o = &tri[j / 3];
-				if (o->hasN[j % 3] || !same_spot(o->p[j % 3], t->p[i % 3]))
-					continue;
-				const float d = own[0] * o->fn[0] + own[1] * o->fn[1] + own[2] * o->fn[2];
-				if (d > 0.64f)
-					for (int k = 0; k < 3; ++k)
-						sum[k] += o->fn[k];
-			}
-			const float len = sqrtf(sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
-			for (int k = 0; k < 3; ++k)
-				result[i][k] = len > 1e-6f ? sum[k] / len : own[k];
+	for (uint32_t i = 0; i < total; ++i) {
+		const Corner *ci = &CORNER(i);
+		if (!tris[i / 3].smooth) {
+			memcpy(&out[3 * i], ci->n, sizeof(float) * 3);
+			continue;
 		}
-		for (uint32_t i = 0; i < total; ++i)
-			memcpy(tri[i / 3].n[i % 3], result[i], sizeof(float[3]));
-		free(result);
+		FVec3 sum = fvec3(0, 0, 0);
+		const FVec3 own = fvec3(ci->n[0], ci->n[1], ci->n[2]);
+		for (int dx = -1; dx <= 1; ++dx)
+			for (int dy = -1; dy <= 1; ++dy)
+				for (int dz = -1; dz <= 1; ++dz) {
+					const int32_t x = cell[3 * i] + dx, y = cell[3 * i + 1] + dy, z = cell[3 * i + 2] + dz;
+					for (int32_t j = head[HASH(x, y, z)]; j >= 0; j = next[j]) {
+						if (cell[3 * j] != x || cell[3 * j + 1] != y || cell[3 * j + 2] != z)
+							continue;
+						const Corner *cj = &CORNER((uint32_t)j);
+						if (!tris[j / 3].smooth)
+							continue;
+						if (fabsf(ci->p[0] - cj->p[0]) > 0.02f || fabsf(ci->p[1] - cj->p[1]) > 0.02f ||
+						    fabsf(ci->p[2] - cj->p[2]) > 0.02f)
+							continue;
+						const FVec3 n = fvec3(cj->n[0], cj->n[1], cj->n[2]);
+						if (fvec3_dot(own, n) > 0.64f)
+							sum = fvec3_add(sum, n);
+					}
+				}
+		sum = fvec3_normalize(sum);
+		out[3 * i] = sum.x; out[3 * i + 1] = sum.y; out[3 * i + 2] = sum.z;
 	}
-	free(head);
-	free(next);
+	for (uint32_t i = 0; i < total; ++i)
+		memcpy(CORNER(i).n, &out[3 * i], sizeof(float) * 3);
+#undef CORNER
+#undef HASH
+	free(head); free(next); free(cell); free(out);
+}
+
+bool objmodel_build(const char *obj, const char *mtl, const F3DSObjConfig *cfg, F3DSObjModel *out,
+	char err[F3DS_OBJ_ERR])
+{
+	memset(out, 0, sizeof(*out));
+	err[0] = 0;
+	Work w;
+	memset(&w, 0, sizeof(w));
+	w.pos = (Array){ .item = 3 * sizeof(float), .limit = F3DS_OBJ_MAX_POS };
+	w.nrm = (Array){ .item = 3 * sizeof(float), .limit = F3DS_OBJ_MAX_POS };
+	w.uv = (Array){ .item = 2 * sizeof(float), .limit = F3DS_OBJ_MAX_POS };
+	w.mats = (Array){ .item = sizeof(Material), .limit = F3DS_OBJ_MAX_MATS };
+	w.tris = (Array){ .item = sizeof(Tri), .limit = F3DS_OBJ_MAX_TRIS };
+	bool ok = (!mtl || parse_mtl(mtl, &w.mats, err)) && parse_obj(obj, cfg, &w, &out->dropped, err);
+	if (ok && w.tris.count == 0) {
+		snprintf(err, F3DS_OBJ_ERR, "OBJ : aucun triangle de carrosserie");
+		ok = false;
+	}
+	if (!ok) {
+		work_free(&w);
+		return false;
+	}
+	Tri *tris = w.tris.data;
+	const uint32_t count = w.tris.count;
+	smooth_normals(tris, count);   /* only touches corners without file normals */
+
+	/* Bounds in the rotated frame decide scale and origin. */
+	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+	for (uint32_t t = 0; t < count; ++t)
+		for (int k = 0; k < 3; ++k)
+			for (int a = 0; a < 3; ++a) {
+				lo[a] = fminf(lo[a], tris[t].c[k].p[a]);
+				hi[a] = fmaxf(hi[a], tris[t].c[k].p[a]);
+			}
+	float scale = cfg->scale;
+	if (cfg->length > 0.0f && hi[2] - lo[2] > 1e-6f)
+		scale = cfg->length / (hi[2] - lo[2]);
+	float org[3];
+	if (cfg->hasOrigin) {
+		float r[3];
+		rotate_axes(cfg, cfg->origin, r);
+		memcpy(org, r, sizeof(org));
+	} else {
+		org[0] = 0.5f * (lo[0] + hi[0]);
+		org[1] = lo[1] - cfg->clearance / scale;
+		org[2] = 0.5f * (lo[2] + hi[2]);
+	}
+	for (int a = 0; a < 3; ++a) {
+		out->lo[a] = (lo[a] - org[a]) * scale;
+		out->hi[a] = (hi[a] - org[a]) * scale;
+	}
+	const float sx = out->hi[0] - out->lo[0], sy = out->hi[1] - out->lo[1], sz = out->hi[2] - out->lo[2];
+	if (!isfinite(sx + sy + sz) || sz < 1.5f || sz > 12.0f || sx < 0.8f || sx > 4.0f || sy < 0.4f || sy > 4.0f) {
+		snprintf(err, F3DS_OBJ_ERR, "taille %.1fx%.1fx%.1f m hors limites", sx, sy, sz);
+		work_free(&w);
+		return false;
+	}
+	out->verts = malloc(sizeof(F3DSVertex) * count * 3u);
+	if (!out->verts) {
+		snprintf(err, F3DS_OBJ_ERR, "mémoire insuffisante");
+		work_free(&w);
+		return false;
+	}
+	F3DSBuilder b;
+	mb_init(&b, out->verts, count * 3u);
+	for (int part = 0; part < F3DS_OBJ_PARTS; ++part) {
+		const uint32_t start = b.count;
+		for (uint32_t t = 0; t < count; ++t) {
+			if (tris[t].part != part)
+				continue;
+			for (int k = 0; k < 3; ++k) {
+				const Corner *c = &tris[t].c[k];
+				mb_vertex(&b, fvec3((c->p[0] - org[0]) * scale, (c->p[1] - org[1]) * scale,
+					(c->p[2] - org[2]) * scale), fvec3_normalize(fvec3(c->n[0], c->n[1], c->n[2])),
+					c->uv[0], c->uv[1], RGBF(tris[t].col[0], tris[t].col[1], tris[t].col[2]));
+			}
+			++out->tris;
+		}
+		out->part[part] = mb_since(&b, start);
+	}
+	out->count = b.count;
+	out->cfg = *cfg;
+	if (out->cfg.length > 0.0f)
+		out->cfg.scale = scale;
+	work_free(&w);
+	return true;
 }
 
 void objmodel_free(F3DSObjModel *m)
@@ -519,309 +772,56 @@ void objmodel_free(F3DSObjModel *m)
 	memset(m, 0, sizeof(*m));
 }
 
-bool objmodel_build(const char *obj, const char *mtl, const F3DSObjConfig *cfgIn, F3DSObjModel *out,
-	char err[F3DS_OBJ_ERR])
+/* ----------------------------------------------------------- cache -- */
+
+uint32_t objmodel_stamp(const void *obj, size_t objLen, const void *mtl, size_t mtlLen,
+	const void *cfg, size_t cfgLen)
 {
-	memset(out, 0, sizeof(*out));
-	out->cfg = *cfgIn;
-	const F3DSObjConfig *cfg = &out->cfg;
-	Material *mats = calloc(F3DS_OBJ_MAX_MATS, sizeof(Material));
-	P3 *pos = malloc(F3DS_OBJ_MAX_POS * sizeof(P3));
-	P3 *nrm = malloc(F3DS_OBJ_MAX_POS * sizeof(P3));
-	P2 *uvs = malloc(F3DS_OBJ_MAX_POS * sizeof(P2));
-	Tri *tris = malloc(F3DS_OBJ_MAX_TRIS * sizeof(Tri));
-	bool ok = false;
-	if (!mats || !pos || !nrm || !uvs || !tris) {
-		fail(err, "memoire insuffisante");
-		goto done;
-	}
-	const int matCount = mtl ? parse_mtl(mtl, mats, (int)F3DS_OBJ_MAX_MATS) : 0;
-	int nPos = 0, nUv = 0, nNrm = 0;
-	uint32_t nTris = 0, dropped = 0;
-	int curMat = -1;
-	char matName[32] = "", group[32] = "";
-	int curPart = F3DS_OBJ_TRIM;
-	bool curWheel = false;
-	char line[LINE_MAX_LEN];
-	bool tooLong;
-	int lineNo = 0;
-	for (const char *text = obj; next_line(&text, line, &tooLong);) {
-		++lineNo;
-		if (tooLong) {
-			fail(err, "OBJ ligne %d trop longue", lineNo);
-			goto done;
-		}
-		char *cur = line;
-		char *key = token(&cur);
-		if (!key || key[0] == '#')
-			continue;
-		if (!strcmp(key, "v") || !strcmp(key, "vn") || !strcmp(key, "vt")) {
-			float c[3] = { 0, 0, 0 };
-			const bool isUv = key[1] == 't';
-			if (!number(&cur, &c[0]) || !number(&cur, &c[1]) || (!isUv && !number(&cur, &c[2]))) {
-				fail(err, "OBJ ligne %d : nombre invalide", lineNo);
-				goto done;
-			}
-			if (key[1] == '\0') {
-				if ((unsigned)nPos >= F3DS_OBJ_MAX_POS) {
-					fail(err, "OBJ : trop de sommets (max %u)", F3DS_OBJ_MAX_POS);
-					goto done;
-				}
-				memcpy(pos[nPos++].p, c, sizeof(c));
-			} else if (isUv) {
-				if ((unsigned)nUv >= F3DS_OBJ_MAX_POS) {
-					fail(err, "OBJ : trop de UV");
-					goto done;
-				}
-				uvs[nUv].u = c[0];
-				uvs[nUv++].v = c[1];
-			} else {
-				if ((unsigned)nNrm >= F3DS_OBJ_MAX_POS) {
-					fail(err, "OBJ : trop de normales");
-					goto done;
-				}
-				const float len = sqrtf(c[0] * c[0] + c[1] * c[1] + c[2] * c[2]);
-				for (int i = 0; i < 3; ++i)
-					nrm[nNrm].p[i] = len > 1e-9f ? c[i] / len : (i == 1 ? 1.0f : 0.0f);
-				++nNrm;
-			}
-		} else if (!strcmp(key, "usemtl") || !strcmp(key, "g") || !strcmp(key, "o")) {
-			char *name = token(&cur);
-			const bool isMat = key[0] == 'u';
-			char *dst = isMat ? matName : group;
-			snprintf(dst, 32, "%s", name ? name : "");
-			if (isMat) {
-				curMat = -1;
-				for (int i = 0; i < matCount; ++i)
-					if (!strcmp(mats[i].name, matName))
-						curMat = i;
-			}
-			int part = objmodel_classify(matName, &curWheel);
-			bool gw = false;
-			if (part < 0)
-				part = objmodel_classify(group, &gw);
-			else
-				objmodel_classify(group, &gw);
-			curWheel = curWheel || gw;
-			curPart = part < 0 ? F3DS_OBJ_TRIM : part;
-		} else if (!strcmp(key, "f")) {
-			P3 corner[POLY_MAX];
-			P3 cn[POLY_MAX];
-			P2 cuv[POLY_MAX];
-			bool hn[POLY_MAX];
-			int n = 0;
-			for (char *t = token(&cur); t; t = token(&cur)) {
-				if (n >= POLY_MAX) {
-					fail(err, "OBJ ligne %d : face trop grande", lineNo);
-					goto done;
-				}
-				int v, vt, vn;
-				if (!parse_index(t, &v, &vt, &vn, nPos, nUv, nNrm)) {
-					fail(err, "OBJ ligne %d : indice invalide", lineNo);
-					goto done;
-				}
-				corner[n] = pos[v];
-				cuv[n] = vt >= 0 ? uvs[vt] : (P2){ 0, 0 };
-				hn[n] = vn >= 0;
-				cn[n] = vn >= 0 ? nrm[vn] : (P3){ { 0, 0, 0 } };
-				++n;
-			}
-			if (n < 3) {
-				fail(err, "OBJ ligne %d : face de %d sommets", lineNo, n);
-				goto done;
-			}
-			int split[POLY_MAX][3];
-			const int made = triangulate(corner, n, split);
-			for (int k = 0; k < made; ++k) {
-				const int *s = split[k];
-				if (tri_area2(&corner[s[0]], &corner[s[1]], &corner[s[2]]) < 1e-9f)
-					continue;
-				if (curWheel) {
-					++dropped;
-					continue;
-				}
-				if (nTris >= F3DS_OBJ_MAX_TRIS) {
-					fail(err, "trop de triangles (max %u)", F3DS_OBJ_MAX_TRIS);
-					goto done;
-				}
-				Tri *t = &tris[nTris++];
-				memset(t, 0, sizeof(*t));
-				t->part = (uint8_t)curPart;
-				colour_of(curPart, curMat >= 0 ? &mats[curMat] : NULL, t->col);
-				for (int c = 0; c < 3; ++c) {
-					rotate_axes(cfg, corner[s[c]].p, t->p[c]);
-					t->uv[c][0] = cuv[s[c]].u;
-					t->uv[c][1] = cuv[s[c]].v;
-					t->hasN[c] = hn[s[c]];
-					if (hn[s[c]])
-						rotate_axes(cfg, cn[s[c]].p, t->n[c]);
-				}
-			}
-		}
-	}
-	if (nTris == 0) {
-		fail(err, dropped ? "seulement des roues dans l'OBJ" : "aucune face dans l'OBJ");
-		goto done;
-	}
-
-	/* Bounds of the rotated model, then scale and origin. */
-	float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
-	for (uint32_t i = 0; i < nTris; ++i)
-		for (int c = 0; c < 3; ++c)
-			for (int a = 0; a < 3; ++a) {
-				lo[a] = fminf(lo[a], tris[i].p[c][a]);
-				hi[a] = fmaxf(hi[a], tris[i].p[c][a]);
-			}
-	float scale = cfg->scale;
-	if (cfg->length > 0.0f) {
-		if (hi[2] - lo[2] < 1e-6f) {
-			fail(err, "longueur du modele nulle");
-			goto done;
-		}
-		scale = cfg->length / (hi[2] - lo[2]);
-	}
-	float shift[3];
-	if (cfg->hasOrigin) {
-		float o[3];
-		rotate_axes(cfg, cfg->origin, o);
-		for (int a = 0; a < 3; ++a)
-			shift[a] = -o[a] * scale;
-	} else {
-		shift[0] = -0.5f * (lo[0] + hi[0]) * scale;
-		shift[1] = -lo[1] * scale + cfg->clearance;
-		shift[2] = -0.5f * (lo[2] + hi[2]) * scale;
-	}
-	float size[3];
-	for (int a = 0; a < 3; ++a)
-		size[a] = (hi[a] - lo[a]) * scale;
-	if (size[2] < 1.0f || size[2] > 12.0f || size[0] < 0.5f || size[0] > 4.0f || size[1] < 0.4f || size[1] > 3.5f) {
-		fail(err, "taille %.1fx%.1fx%.1f m hors limites", size[0], size[1], size[2]);
-		goto done;
-	}
-	float vol = 0.0f;
-	for (uint32_t i = 0; i < nTris; ++i) {
-		Tri *t = &tris[i];
-		for (int c = 0; c < 3; ++c)
-			for (int a = 0; a < 3; ++a)
-				t->p[c][a] = t->p[c][a] * scale + shift[a];
-		const FVec3 p0 = fvec3(t->p[0][0], t->p[0][1] - 0.5f, t->p[0][2]);
-		const FVec3 p1 = fvec3(t->p[1][0], t->p[1][1] - 0.5f, t->p[1][2]);
-		const FVec3 p2 = fvec3(t->p[2][0], t->p[2][1] - 0.5f, t->p[2][2]);
-		vol += fvec3_dot(p0, fvec3_cross(p1, p2));
-	}
-	const bool flip = vol < 0.0f; /* triangles wound inwards */
-	for (uint32_t i = 0; i < nTris; ++i) {
-		Tri *t = &tris[i];
-		if (flip) {
-			float tmp[3];
-			memcpy(tmp, t->p[1], sizeof(tmp)); memcpy(t->p[1], t->p[2], sizeof(tmp)); memcpy(t->p[2], tmp, sizeof(tmp));
-			memcpy(tmp, t->n[1], sizeof(tmp)); memcpy(t->n[1], t->n[2], sizeof(tmp)); memcpy(t->n[2], tmp, sizeof(tmp));
-			const bool b = t->hasN[1];
-			t->hasN[1] = t->hasN[2];
-			t->hasN[2] = b;
-			float uv[2] = { t->uv[1][0], t->uv[1][1] };
-			memcpy(t->uv[1], t->uv[2], sizeof(uv)); memcpy(t->uv[2], uv, sizeof(uv));
-		}
-		const FVec3 e1 = fvec3(t->p[1][0] - t->p[0][0], t->p[1][1] - t->p[0][1], t->p[1][2] - t->p[0][2]);
-		const FVec3 e2 = fvec3(t->p[2][0] - t->p[0][0], t->p[2][1] - t->p[0][1], t->p[2][2] - t->p[0][2]);
-		const FVec3 fn = fvec3_normalize(fvec3_cross(e1, e2));
-		t->fn[0] = fn.x; t->fn[1] = fn.y; t->fn[2] = fn.z;
-		for (int c = 0; c < 3; ++c)
-			if (!t->hasN[c]) {
-				t->n[c][0] = fn.x; t->n[c][1] = fn.y; t->n[c][2] = fn.z;
-			}
-	}
-	smooth_flat(tris, nTris);
-
-	out->verts = malloc((size_t)nTris * 3u * sizeof(F3DSVertex));
-	if (!out->verts) {
-		fail(err, "memoire insuffisante");
-		goto done;
-	}
-	F3DSBuilder b;
-	mb_init(&b, out->verts, nTris * 3u);
-	for (int part = 0; part < F3DS_OBJ_PARTS; ++part) {
-		const uint32_t start = b.count;
-		for (uint32_t i = 0; i < nTris; ++i) {
-			const Tri *t = &tris[i];
-			if (t->part != part)
-				continue;
-			for (int c = 0; c < 3; ++c)
-				mb_vertex(&b, fvec3(t->p[c][0], t->p[c][1], t->p[c][2]),
-					fvec3(t->n[c][0], t->n[c][1], t->n[c][2]), t->uv[c][0], t->uv[c][1],
-					RGBF(t->col[0], t->col[1], t->col[2]));
-		}
-		out->part[part] = mb_since(&b, start);
-	}
-	out->count = b.count;
-	out->tris = nTris;
-	out->dropped = dropped;
-	for (int a = 0; a < 3; ++a) {
-		out->lo[a] = lo[a] * scale + shift[a];
-		out->hi[a] = hi[a] * scale + shift[a];
-	}
-	out->cfg.scale = scale;
-	ok = true;
-done:
-	free(mats);
-	free(pos);
-	free(nrm);
-	free(uvs);
-	free(tris);
-	if (!ok)
-		objmodel_free(out);
-	return ok;
+	uint32_t h = save_crc32(obj, objLen);
+	h = h * 31u ^ save_crc32(mtl ? mtl : "", mtl ? mtlLen : 0);
+	h = h * 31u ^ save_crc32(cfg ? cfg : "", cfg ? cfgLen : 0);
+	h ^= (uint32_t)objLen * 2654435761u ^ (uint32_t)mtlLen * 40503u ^ (uint32_t)cfgLen * 97u;
+	return h ^ F3DS_OBJ_CONVERTER * 0x9E3779B1u;
 }
 
-/* ---- cache ------------------------------------------------------------- */
-
-#define CACHE_MAGIC 0x434F3346u /* "F3OC" */
-#define CACHE_VERSION 1u
-
 typedef struct {
-	uint32_t magic, version, converter, stamp, count, tris, dropped, crc;
+	uint32_t magic, converter, stamp, count, tris, dropped;
 	F3DSRange part[F3DS_OBJ_PARTS];
 	float lo[3], hi[3];
 	F3DSObjConfig cfg;
 } CacheHeader;
 
-uint32_t objmodel_stamp(const void *obj, size_t objLen, const void *mtl, size_t mtlLen,
-	const void *cfg, size_t cfgLen)
-{
-	const uint32_t a = save_crc32(obj, objLen), b = mtlLen ? save_crc32(mtl, mtlLen) : 0u,
-		c = cfgLen ? save_crc32(cfg, cfgLen) : 0u;
-	uint32_t h = a * 16777619u ^ b;
-	h = h * 16777619u ^ c;
-	h = h * 16777619u ^ (uint32_t)objLen;
-	return h * 16777619u ^ F3DS_OBJ_CONVERTER;
-}
-
 bool objmodel_cache_write(const char *path, uint32_t stamp, const F3DSObjModel *m)
 {
+	char tmp[256];
+	if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+		return false;
 	CacheHeader h;
 	memset(&h, 0, sizeof(h));
 	h.magic = CACHE_MAGIC;
-	h.version = CACHE_VERSION;
 	h.converter = F3DS_OBJ_CONVERTER;
 	h.stamp = stamp;
 	h.count = m->count;
 	h.tris = m->tris;
 	h.dropped = m->dropped;
-	h.crc = save_crc32(m->verts, (size_t)m->count * sizeof(F3DSVertex));
 	memcpy(h.part, m->part, sizeof(h.part));
 	memcpy(h.lo, m->lo, sizeof(h.lo));
 	memcpy(h.hi, m->hi, sizeof(h.hi));
 	h.cfg = m->cfg;
-	char tmp[256];
-	if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
-		return false;
 	FILE *f = fopen(tmp, "wb");
 	if (!f)
 		return false;
-	const bool ok = fwrite(&h, sizeof(h), 1, f) == 1 &&
-		fwrite(m->verts, sizeof(F3DSVertex), m->count, f) == m->count;
-	const bool closed = fclose(f) == 0;
-	if (!ok || !closed || rename(tmp, path) != 0) {
+	const size_t bytes = sizeof(F3DSVertex) * m->count;
+	uint32_t crc = save_crc32(&h, sizeof(h)) ^ save_crc32(m->verts, bytes);
+	bool ok = fwrite(&h, sizeof(h), 1, f) == 1 && fwrite(m->verts, 1, bytes, f) == bytes &&
+		fwrite(&crc, sizeof(crc), 1, f) == 1;
+	ok = fclose(f) == 0 && ok;
+	if (!ok) {
+		remove(tmp);
+		return false;
+	}
+	remove(path);
+	if (rename(tmp, path) != 0) {
 		remove(tmp);
 		return false;
 	}
@@ -835,31 +835,31 @@ bool objmodel_cache_read(const char *path, uint32_t stamp, F3DSObjModel *out)
 	if (!f)
 		return false;
 	CacheHeader h;
-	bool ok = fread(&h, sizeof(h), 1, f) == 1 && h.magic == CACHE_MAGIC && h.version == CACHE_VERSION &&
-		h.converter == F3DS_OBJ_CONVERTER && h.stamp == stamp && h.count > 0 && h.count <= F3DS_OBJ_MAX_VERTS &&
-		h.count % 3u == 0 && h.tris * 3u == h.count;
-	uint32_t next = 0;
+	bool ok = fread(&h, sizeof(h), 1, f) == 1 && h.magic == CACHE_MAGIC &&
+		h.converter == F3DS_OBJ_CONVERTER && h.stamp == stamp && h.count > 0 &&
+		h.count <= F3DS_OBJ_MAX_VERTS && h.count % 3u == 0 && h.tris * 3u == h.count;
+	uint32_t sum = 0;
 	for (int i = 0; ok && i < F3DS_OBJ_PARTS; ++i) {
-		ok = h.part[i].start == next && h.part[i].count % 3u == 0;
-		next += h.part[i].count;
+		ok = h.part[i].start == sum && h.part[i].start + h.part[i].count <= h.count;
+		sum += h.part[i].count;
 	}
-	ok = ok && next == h.count;
-	if (ok) {
-		out->verts = malloc((size_t)h.count * sizeof(F3DSVertex));
-		ok = out->verts && fread(out->verts, sizeof(F3DSVertex), h.count, f) == h.count &&
-			save_crc32(out->verts, (size_t)h.count * sizeof(F3DSVertex)) == h.crc;
-	}
+	ok = ok && sum == h.count;
+	F3DSVertex *v = ok ? malloc(sizeof(F3DSVertex) * h.count) : NULL;
+	uint32_t crc = 0;
+	ok = ok && v && fread(v, sizeof(F3DSVertex), h.count, f) == h.count && fread(&crc, sizeof(crc), 1, f) == 1 &&
+		crc == (save_crc32(&h, sizeof(h)) ^ save_crc32(v, sizeof(F3DSVertex) * h.count));
 	fclose(f);
 	if (!ok) {
-		objmodel_free(out);
+		free(v);
 		return false;
 	}
-	out->cfg = h.cfg;
+	out->verts = v;
 	out->count = h.count;
 	out->tris = h.tris;
 	out->dropped = h.dropped;
 	memcpy(out->part, h.part, sizeof(out->part));
 	memcpy(out->lo, h.lo, sizeof(out->lo));
 	memcpy(out->hi, h.hi, sizeof(out->hi));
+	out->cfg = h.cfg;
 	return true;
 }

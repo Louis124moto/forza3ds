@@ -130,7 +130,7 @@ A successful host test or cross-compilation does **not** prove correct behaviour
 
 - Mode Progression is currently an information/placeholder screen. The collection, discovery, economy, race rewards and progression save system are not implemented.
 - There are no AI opponents or road traffic.
-- Custom OBJ/MTL model import from the SD card is not implemented; cars and scenery use the built-in procedural meshes.
+- Custom car bodies can be imported from OBJ/MTL packages on the SD card (workshop, "Carrosserie 3D (OBJ)"); see docs/ASSET_PIPELINE.md. Textures (map_Kd) are not read, only MTL diffuse colours; scenery models are not importable; the wheels are always drawn by the game. Checked on a PC and in an emulator, not on a console.
 - The island is generated from code; there is no external world editor or user-authored map importer.
 - Positional audio, reverb and biome-specific ambient soundscapes are not implemented.
 - Texture quality is not a user-adjustable setting.

@@ -183,20 +183,20 @@ Toutes les exigences ci-dessous décrivent le comportement attendu. Elles resten
 ## Modèles 3D générés et personnalisables
 ### Modèles intégrés
 - [x] Générer en C des maillages simples pour voitures, roues, routes et objets de test.
-- [ ] Utiliser ces modèles intégrés pour les prototypes et comme solution de repli.
+- [x] Utiliser ces modèles intégrés pour les prototypes et comme solution de repli.
 
 ### Importateur OBJ natif depuis la carte SD
-- [ ] Scanner sdmc:/3ds/forza3ds/models/.
-- [ ] Implémenter un parseur OBJ en C : sommets, UV, normales, groupes et faces.
-- [ ] Gérer indices positifs/négatifs, faces triangulaires et polygonales.
-- [ ] Trianguler les polygones et rejeter les géométries invalides.
-- [ ] Prendre en charge un sous-ensemble documenté des matériaux MTL.
-- [ ] Valider tailles, nombres d'éléments, indices, chemins et valeurs numériques.
-- [ ] Définir des limites pour éviter les allocations excessives.
-- [ ] Convertir les données en buffers compatibles Citro3D.
-- [ ] Générer un cache binaire versionné dans sdmc:/3ds/forza3ds/cache/models/.
-- [ ] Invalider le cache lorsque la source ou la version du convertisseur change.
-- [ ] Afficher des erreurs compréhensibles si un modèle est absent ou incompatible.
+- [x] Scanner sdmc:/3ds/forza3ds/models/.
+- [x] Implémenter un parseur OBJ en C : sommets, UV, normales, groupes et faces.
+- [x] Gérer indices positifs/négatifs, faces triangulaires et polygonales.
+- [x] Trianguler les polygones et rejeter les géométries invalides.
+- [x] Prendre en charge un sous-ensemble documenté des matériaux MTL.
+- [x] Valider tailles, nombres d'éléments, indices, chemins et valeurs numériques.
+- [x] Définir des limites pour éviter les allocations excessives.
+- [x] Convertir les données en buffers compatibles Citro3D.
+- [x] Générer un cache binaire versionné dans sdmc:/3ds/forza3ds/cache/models/.
+- [x] Invalider le cache lorsque la source ou la version du convertisseur change.
+- [x] Afficher des erreurs compréhensibles si un modèle est absent ou incompatible.
 
 ### Paquet de modèle personnalisé
 Exemple d'organisation :
@@ -205,17 +205,17 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
   model.mtl
   textures/
   vehicle.cfg
-- [ ] Définir vehicle.cfg : identifiant, nom, échelle, orientation, origine, points d'attache des roues (utilisés pour leur placement manuel en jeu) et boîte de collision.
-- [ ] Les paquets importés ne contiennent pas les roues : seule la carrosserie (et les éléments optionnels hors roues) est importée ; les roues sont placées manuellement dans le jeu.
-- [ ] Ne pas déduire masse ou caractéristiques mécaniques depuis le maillage OBJ.
-- [ ] Créer un menu listant les modèles détectés.
-- [ ] Créer un aperçu 3D rotatif avant validation.
-- [ ] Permettre importation, sélection, assignation et remplacement d'un modèle sur un véhicule.
-- [ ] Placer et régler manuellement chaque roue dans l'atelier (position, taille), en suivant les points d'attache du vehicle.cfg.
+- [x] Définir vehicle.cfg : identifiant, nom, échelle, orientation, origine, points d'attache des roues (utilisés pour leur placement manuel en jeu) et boîte de collision.
+- [x] Les paquets importés ne contiennent pas les roues : seule la carrosserie (et les éléments optionnels hors roues) est importée ; les roues sont placées manuellement dans le jeu.
+- [x] Ne pas déduire masse ou caractéristiques mécaniques depuis le maillage OBJ.
+- [x] Créer un menu listant les modèles détectés.
+- [x] Créer un aperçu 3D rotatif avant validation.
+- [x] Permettre importation, sélection, assignation et remplacement d'un modèle sur un véhicule.
+- [x] Placer et régler manuellement chaque roue dans l'atelier (position, taille), en suivant les points d'attache du vehicle.cfg.
 - [ ] Plus tard : permettre aussi d'importer des roues en OBJ (jantes et pneus personnalisés).
-- [ ] Conserver les réglages mécaniques lors du remplacement visuel.
-- [ ] Enregistrer les assignations dans la sauvegarde.
-- [ ] Fournir un paquet OBJ de démonstration libre de droits.
+- [x] Conserver les réglages mécaniques lors du remplacement visuel.
+- [x] Enregistrer les assignations dans la sauvegarde.
+- [x] Fournir un paquet OBJ de démonstration libre de droits.
 
 ## Monde procédural
 ### Génération déterministe
@@ -336,7 +336,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 6. Scène de conduite, contrôles, caméras, route, collisions et HUD.
 7. Boucle complète de démo : menu → voiture → atelier → conduite → atelier.
 8. Profilage et optimisation sur New 3DS.
-9. Importateur OBJ et assignation des modèles.
+9. Importateur OBJ et assignation des modèles (fait : voir docs/ASSET_PIPELINE.md ; reste à tester sur console).
 10. Générateur de terrain, streaming, routes, biomes et implantations.
 11. Courses, IA et progression.
 12. Sauvegarde, audio environnemental et finition.
