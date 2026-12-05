@@ -33,5 +33,6 @@ void test_engines(void);
 void test_roadnet(void);
 void test_traffic(void);
 void test_race(void);
+void test_objmodel(const char *dir);
 
 #endif
