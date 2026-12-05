@@ -610,10 +610,13 @@ static void parked_wheels(F3DSBuilder *b, F3DSCarMesh *m, int car)
 	F3DSVehicleDef d;
 	catalog_def(car, &d);
 	const uint32_t start = b->count;
-	for (int axle = -1; axle <= 1; axle += 2)
+	(void)v;
+	for (int axle = 0; axle < 2; ++axle) {
+		F3DSWheelSpot spot;
+		catalog_wheel(car, &d, axle, &spot);
 		for (int side = -1; side <= 1; side += 2)
-			tyre_shape(b, side * (v->halfWidth - v->wheelHalfWidth + 0.06f), d.wheelRadius,
-				axle * d.wheelBase * 0.5f, v->wheelHalfWidth, d.wheelRadius, 8, true);
+			tyre_shape(b, side * spot.x, spot.radius, spot.z, spot.halfWidth, spot.radius, 8, true);
+	}
 	m->parkedWheels = mb_since(b, start);
 }
 
@@ -806,5 +809,51 @@ bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity)
 	shared_parts(&b, m);
 	m->data = buffer;
 	m->count = b.count;
+	memcpy(m->stock, m->cars, sizeof(m->stock));
 	return !b.overflow;
+}
+
+bool meshes_apply_customs(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity,
+	const F3DSObjModel *const models[F3DS_CAR_COUNT])
+{
+	if (!m->data || capacity <= F3DS_MESH_CAPACITY)
+		return false;
+	bool all = true;
+	uint32_t at = F3DS_MESH_CAPACITY;
+	for (int car = 0; car < F3DS_CAR_COUNT; ++car) {
+		m->cars[car] = m->stock[car];
+		const F3DSObjModel *model = models[car];
+		if (!model || !model->count)
+			continue;
+		/* The wheels parked cars use are four short cylinders. */
+		const uint32_t need = model->count + 4u * 80u;
+		if (at + need > capacity) {
+			all = false;
+			continue;
+		}
+		F3DSCarMesh *cm = &m->cars[car];
+		memcpy(&buffer[at], model->verts, sizeof(F3DSVertex) * model->count);
+		F3DSRange *dst[F3DS_OBJ_PARTS] = { &cm->paint, &cm->glass, &cm->trim, &cm->heads, &cm->tails };
+		for (int p = 0; p < F3DS_OBJ_PARTS; ++p) {
+			dst[p]->start = at + model->part[p].start;
+			dst[p]->count = model->part[p].count;
+		}
+		at += model->count;
+		F3DSBuilder b;
+		mb_init(&b, buffer, capacity);
+		b.count = at;
+		parked_wheels(&b, cm, car);
+		if (b.overflow) {
+			m->cars[car] = m->stock[car];
+			all = false;
+			at -= model->count;
+			continue;
+		}
+		at = b.count;
+		for (int a = 0; a < 3; ++a) {
+			cm->centre[a] = 0.5f * (model->lo[a] + model->hi[a]);
+			cm->half[a] = fmaxf(0.5f * (model->hi[a] - model->lo[a]), 0.1f);
+		}
+	}
+	return all;
 }

@@ -44,6 +44,7 @@ static F3DSScene s_scene;
 static bool s_c3d;
 static int s_fpsLimit;
 static uint32_t s_revision;
+static uint32_t s_customRevision;
 static FVec3 s_lastEye;
 /* What the textures are painted for, and the light of the cel bands. */
 static unsigned s_look;
@@ -732,6 +733,13 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	 * from here the GPU is idle until the new commands are submitted. */
 	if (!C3D_FrameBegin(C3D_FRAME_SYNCDRAW))
 		return;
+	if (view->customModels && s_customRevision != view->customRevision) {
+		/* The GPU is idle: imported bodies are rewritten after the fixed meshes. */
+		s_customRevision = view->customRevision;
+		meshes_apply_customs(&s_meshes, s_static, F3DS_MESH_TOTAL, view->customModels);
+		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)(s_static + F3DS_MESH_CAPACITY),
+			F3DS_IMPORT_CAPACITY * sizeof(F3DSVertex));
+	}
 	const unsigned look = !view->cel ? 0u : F3DS_LOOK_CEL | (view->outlines ? F3DS_LOOK_INK : 0u);
 	if (look != s_look) {
 		/* The outlines alone only touch the plants and the walls. */
@@ -770,7 +778,7 @@ static int location(const char *name)
 
 static bool buffers_init(void)
 {
-	s_static = linearAlloc(F3DS_MESH_CAPACITY * sizeof(F3DSVertex));
+	s_static = linearAlloc(F3DS_MESH_TOTAL * sizeof(F3DSVertex));
 	s_farVertices = linearAlloc(2 * FAR_VERTICES_MAX * sizeof(F3DSVertex));
 	s_terrain[0] = linearAlloc(TERRAIN_INDICES(TERRAIN0_CELLS) * sizeof(uint16_t));
 	s_terrain[1] = linearAlloc(TERRAIN_INDICES(TERRAIN1_CELLS) * sizeof(uint16_t));

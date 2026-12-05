@@ -6,8 +6,12 @@
 
 #include "catalog.h"
 #include "meshbuild.h"
+#include "objmodel.h"
 
 #define F3DS_MESH_CAPACITY 72000u
+/* Room after the fixed meshes for imported bodies (two large ones). */
+#define F3DS_IMPORT_CAPACITY 24000u
+#define F3DS_MESH_TOTAL (F3DS_MESH_CAPACITY + F3DS_IMPORT_CAPACITY)
 
 /* Car local frame: +Z forward, +X left, origin on the ground under the middle
  * of the wheelbase. "paint" ranges are tinted with the body colour. */
@@ -36,6 +40,7 @@ typedef struct {
 	F3DSRange sea;         /* y = 0, texture coordinates = metres / 256 */
 	F3DSRange garage, garageFloor, garageLamps;
 	F3DSCarMesh cars[F3DS_CAR_COUNT];
+	F3DSCarMesh stock[F3DS_CAR_COUNT]; /* as built, before any imported body */
 	F3DSRange tyre, rim;   /* unit radius and half width, axle along X */
 	F3DSRange needle;      /* unit length along +Y, facing -Z */
 	F3DSRange blob;        /* soft disc, unit half extents in X and Z */
@@ -56,5 +61,13 @@ typedef struct {
 
 /* Returns false when the buffer is too small. */
 bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity);
+
+/* Replaces the bodywork of the cars that have a model (NULL = stock) with the
+ * imported triangles, kept in the buffer after the fixed meshes. The wheels
+ * parked cars use follow catalog_wheel(), so register the bodies in the
+ * catalogue first. Returns false when the room is short; cars that do not fit
+ * keep their stock body. The caller makes sure the GPU is not reading. */
+bool meshes_apply_customs(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity,
+	const F3DSObjModel *const models[F3DS_CAR_COUNT]);
 
 #endif

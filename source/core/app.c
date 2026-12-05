@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define MAX_CATCH_UP (6.0f / 60.0f)
 #define NEAR_COLLIDERS 48
@@ -135,6 +136,80 @@ static void go(F3DSApp *app, F3DSScreen screen, int selected)
 	touch(app);
 }
 
+/* ---------------------------------------------------- imported bodies -- */
+
+static void model_unload(F3DSApp *app, int car)
+{
+	catalog_clear_custom(car);
+	objmodel_free(&app->models[car]);
+	app->modelView[car] = NULL;
+	memset(&app->custom.slot[car], 0, sizeof(app->custom.slot[car]));
+	app->modelRevision++;
+}
+
+/* Loads the package "dir" for a car and makes it the car's visual. A previous
+ * body stays in place when the package cannot be read. */
+static bool model_apply(F3DSApp *app, int car, const char *dir, const F3DSWheelTune *tune)
+{
+	F3DSObjModel m;
+	if (!custom_load(app->customRoot, app->customCache, dir, &m, app->modelError))
+		return false;
+	objmodel_free(&app->models[car]);
+	app->models[car] = m;
+	catalog_clear_custom(car);
+	F3DSWheelTune t;
+	if (tune && custom_tune_valid(tune))
+		t = *tune;
+	else
+		custom_default_tune(car, &app->models[car], &t);
+	custom_activate(car, &app->models[car], &t);
+	F3DSCustomSlot *slot = &app->custom.slot[car];
+	memset(slot, 0, sizeof(*slot));
+	snprintf(slot->dir, sizeof(slot->dir), "%s", dir);
+	slot->active = 1;
+	slot->tune = t;
+	app->modelView[car] = &app->models[car];
+	app->modelRevision++;
+	return true;
+}
+
+static void model_restore(F3DSApp *app, int car, const F3DSCustomSlot *slot)
+{
+	if (!slot->active) {
+		if (app->custom.slot[car].active)
+			model_unload(app, car);
+		return;
+	}
+	if (app->custom.slot[car].active && !strcmp(app->custom.slot[car].dir, slot->dir)) {
+		/* Same body: only the wheels may have moved. */
+		app->custom.slot[car] = *slot;
+		custom_activate(car, &app->models[car], &slot->tune);
+		app->modelRevision++;
+		return;
+	}
+	if (!model_apply(app, car, slot->dir, &slot->tune))
+		model_unload(app, car);
+}
+
+static void models_load_saved(F3DSApp *app)
+{
+	custom_set_defaults(&app->custom);
+	F3DSCustomSet saved;
+	const bool had = custom_set_load(&saved, app->customPath);
+	if (!had)
+		return;
+	for (int car = 0; car < F3DS_CAR_COUNT; ++car) {
+		if (!saved.slot[car].active)
+			continue;
+		if (!model_apply(app, car, saved.slot[car].dir, &saved.slot[car].tune)) {
+			char text[64];
+			snprintf(text, sizeof(text), "Modèle %.20s : %.30s", saved.slot[car].dir, app->modelError);
+			notify(app, text);
+			app->messageTime = 6.0f;
+		}
+	}
+}
+
 void app_init(F3DSApp *app, const char *dataDir)
 {
 	memset(app, 0, sizeof(*app));
@@ -154,6 +229,19 @@ void app_init(F3DSApp *app, const char *dataDir)
 			app->messageTime = 6.0f;
 		}
 	}
+	snprintf(app->customRoot, sizeof(app->customRoot), "%s/models/cars", dataDir);
+	snprintf(app->customCache, sizeof(app->customCache), "%s/cache/models", dataDir);
+	snprintf(app->customPath, sizeof(app->customPath), "%s/saves/custom_models.bin", dataDir);
+	{
+		/* The folders where packages go, so that they are easy to find. */
+		char dir[160];
+		snprintf(dir, sizeof(dir), "%s/models", dataDir);
+		mkdir(dir, 0777);
+		mkdir(app->customRoot, 0777);
+	}
+	for (int car = 0; car < F3DS_CAR_COUNT; ++car)
+		catalog_clear_custom(car);
+	models_load_saved(app);
 	snprintf(app->recordsPath, sizeof(app->recordsPath), "%s/saves/records.bin", dataDir);
 	records_clear(&app->records);
 	records_load(&app->records, app->recordsPath);
@@ -225,6 +313,8 @@ void app_free(F3DSApp *app)
 	roadnet_free(&app->net);
 	world_free(&app->world);
 	map_images_free(&app->map);
+	for (int car = 0; car < F3DS_CAR_COUNT; ++car)
+		model_unload(app, car);
 }
 
 static void move_selection(F3DSApp *app, int count)
@@ -511,6 +601,135 @@ static void update_cars(F3DSApp *app)
 	}
 }
 
+/* Rows of the bodies menu: the stock body, each package, the wheels (when a
+ * body is in place) and the confirmation. */
+static int models_rows(const F3DSApp *app)
+{
+	return 1 + app->modelCount + (app->custom.slot[app->garage.selected].active ? 1 : 0) + 1;
+}
+
+static void open_models(F3DSApp *app)
+{
+	const int car = app->garage.selected;
+	app->modelCount = custom_scan(app->customRoot, app->modelList, F3DS_CUSTOM_LIST);
+	app->modelBackup = app->custom.slot[car];
+	app->modelError[0] = 0;
+	int row = 0;
+	for (int i = 0; i < app->modelCount; ++i)
+		if (app->modelBackup.active && !strcmp(app->modelList[i].dir, app->modelBackup.dir))
+			row = 1 + i;
+	app->modelTried = row;
+	go(app, F3DS_SCREEN_MODELS, row);
+}
+
+static void commit_models(F3DSApp *app)
+{
+	if (custom_set_save(&app->custom, app->customPath))
+		notify(app, "Carrosserie enregistrée");
+	else
+		notify(app, "Échec de la sauvegarde (carte SD)");
+	/* Parked cars of this model use the new wheel placement. */
+	app->modelRevision++;
+}
+
+static void update_models(F3DSApp *app)
+{
+	const int car = app->garage.selected;
+	move_selection(app, models_rows(app));
+	const int rows = models_rows(app);
+	if (app->selected >= rows)
+		app->selected = rows - 1;
+	/* Moving over a body shows it at once on the top screen. */
+	const int row = app->selected;
+	if (row <= app->modelCount && row != app->modelTried) {
+		app->modelTried = row;
+		if (row == 0) {
+			if (app->custom.slot[car].active)
+				model_unload(app, car);
+			app->modelError[0] = 0;
+		} else {
+			const F3DSCustomEntry *e = &app->modelList[row - 1];
+			if (app->custom.slot[car].active && !strcmp(app->custom.slot[car].dir, e->dir))
+				app->modelError[0] = 0;   /* already in place, wheels as tuned */
+			else if (!e->ok)
+				snprintf(app->modelError, sizeof(app->modelError), "%s", e->err);
+			else if (model_apply(app, car, e->dir, NULL))
+				app->modelError[0] = 0;
+			else if (app->custom.slot[car].active)
+				model_unload(app, car);   /* the row and the top screen must agree */
+		}
+		touch(app);
+	}
+	if (app->input.menuBack) {
+		model_restore(app, car, &app->modelBackup);
+		go(app, F3DS_SCREEN_WORKSHOP, HOME_MODEL);
+		return;
+	}
+	if (!app->input.menuConfirm)
+		return;
+	if (app->custom.slot[car].active && row == 1 + app->modelCount) {
+		app->wheelBackup = app->custom.slot[car].tune;
+		go(app, F3DS_SCREEN_WHEELS, 0);
+	} else if (row == 0 || row == rows - 1 || (row <= app->modelCount && app->custom.slot[car].active)) {
+		commit_models(app);
+		go(app, F3DS_SCREEN_WORKSHOP, HOME_MODEL);
+	}
+}
+
+enum { WHEEL_FRONT_X = 0, WHEEL_FRONT_Z, WHEEL_REAR_X, WHEEL_REAR_Z, WHEEL_RADIUS, WHEEL_WIDTH,
+	WHEEL_RESET, WHEEL_DONE, WHEEL_COUNT };
+
+static void update_wheels(F3DSApp *app)
+{
+	const int car = app->garage.selected;
+	F3DSCustomSlot *slot = &app->custom.slot[car];
+	if (!slot->active) {
+		go(app, F3DS_SCREEN_MODELS, 0);
+		return;
+	}
+	move_selection(app, WHEEL_COUNT);
+	if (app->input.menuBack) {
+		slot->tune = app->wheelBackup;
+		custom_activate(car, &app->models[car], &slot->tune);
+		app->modelTried = -1;
+		go(app, F3DS_SCREEN_MODELS, 1 + app->modelCount);
+		return;
+	}
+	const int dir = app->input.menuRight ? 1 : app->input.menuLeft ? -1 : 0;
+	F3DSWheelTune t = slot->tune;
+	switch (app->selected) {
+	case WHEEL_FRONT_X: t.x[0] += dir * 0.02f; break;
+	case WHEEL_FRONT_Z: t.z[0] += dir * 0.02f; break;
+	case WHEEL_REAR_X: t.x[1] += dir * 0.02f; break;
+	case WHEEL_REAR_Z: t.z[1] += dir * 0.02f; break;
+	case WHEEL_RADIUS: t.radius += dir * 0.01f; break;
+	case WHEEL_WIDTH: t.halfWidth += dir * 0.005f; break;
+	default: break;
+	}
+	if (dir && app->selected < WHEEL_RESET) {
+		if (custom_tune_valid(&t)) {
+			slot->tune = t;
+			custom_activate(car, &app->models[car], &t);
+		}
+		touch(app);
+	}
+	if (!app->input.menuConfirm)
+		return;
+	if (app->selected == WHEEL_RESET) {
+		F3DSWheelTune d;
+		catalog_clear_custom(car);
+		custom_default_tune(car, &app->models[car], &d);
+		slot->tune = d;
+		custom_activate(car, &app->models[car], &d);
+		touch(app);
+	} else if (app->selected == WHEEL_DONE) {
+		commit_models(app);
+		app->modelBackup = *slot;
+		app->modelTried = -1;
+		go(app, F3DS_SCREEN_MODELS, 1 + app->modelCount);
+	}
+}
+
 static void update_workshop(F3DSApp *app)
 {
 	move_selection(app, HOME_COUNT);
@@ -538,6 +757,9 @@ static void update_workshop(F3DSApp *app)
 		garage_restore_car(&app->garage, app->garage.selected);
 		app->garageDirty = true;
 		notify(app, "Réglage d'origine restauré");
+		break;
+	case HOME_MODEL:
+		open_models(app);
 		break;
 	case HOME_CARS:
 		go(app, F3DS_SCREEN_CARS, app->garage.selected);
@@ -817,6 +1039,8 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	case F3DS_SCREEN_CARS: update_cars(app); break;
 	case F3DS_SCREEN_WORKSHOP: update_workshop(app); break;
 	case F3DS_SCREEN_WORKSHOP_PAGE: update_workshop_page(app); break;
+	case F3DS_SCREEN_MODELS: update_models(app); break;
+	case F3DS_SCREEN_WHEELS: update_wheels(app); break;
 	case F3DS_SCREEN_DRIVE:
 		if (app->input.pausePressed) {
 			camera_to_settings(app);
@@ -887,6 +1111,8 @@ void app_view(const F3DSApp *app, F3DSView *v)
 {
 	memset(v, 0, sizeof(*v));
 	v->garageScene = in_garage(app);
+	v->customModels = app->modelView;
+	v->customRevision = app->modelRevision;
 	v->carId = app->garage.selected;
 	v->paint = app->garage.paint[v->carId];
 	v->rim = app->garage.rim[v->carId];

@@ -58,11 +58,35 @@ typedef struct {
 	const char *summary;
 } F3DSCarInfo;
 
+/* Where a wheel is drawn (visual only: the simulation keeps the stock car's
+ * wheelbase and track). x is the distance of the wheel centre from the middle
+ * of the car, z its position along the car (front positive). */
+typedef struct { float x, z, radius, halfWidth; } F3DSWheelSpot;
+/* Per axle (0 front, 1 rear) values of an imported body. */
+typedef struct { float x[2], z[2], radius, halfWidth; } F3DSWheelTune;
+
 const F3DSCarInfo *catalog_info(int car);
 const F3DSCarVisual *catalog_visual(int car);
 void catalog_def(int car, F3DSVehicleDef *out);
 /* Open cars have no roof panel nor side glass. */
 bool catalog_open_top(const F3DSCarVisual *v);
+
+/* Wheel to draw for a car; the stock body and every imported body go through
+ * here so that wheels follow the workshop's placement. */
+void catalog_wheel(int car, const F3DSVehicleDef *def, int axle, F3DSWheelSpot *out);
+
+/* An imported body replaces the visual data of a catalogue car (the
+ * mechanics stay). While one is set, catalog_visual() returns the imported
+ * dimensions and catalog_wheel() the tuned wheels. */
+void catalog_set_custom(int car, const F3DSCarVisual *vis, const F3DSWheelTune *tune);
+void catalog_clear_custom(int car);
+bool catalog_is_custom(int car);
+const F3DSWheelTune *catalog_custom_wheels(int car);
+/* Visual data of an imported body of known bounds (car frame) on top of the
+ * stock car's, and its wheels from the base car's unless "tune" says more. */
+void catalog_custom_visual(int car, const float lo[3], const float hi[3], const float box[3],
+	F3DSCarVisual *out);
+void catalog_default_wheels(int car, F3DSWheelTune *out);
 
 const char *catalog_paint_name(int paint);
 void catalog_paint_color(int paint, float rgb[3]);

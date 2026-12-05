@@ -378,18 +378,18 @@ static void body_matrix(const Ctx *c, const C3D_Mtx *base, C3D_Mtx *body)
 static void wheel_matrix(const Ctx *c, const C3D_Mtx *base, int axle, int side, C3D_Mtx *model)
 {
 	const F3DSView *v = c->v;
-	const F3DSCarVisual *vis = catalog_visual(v->carId);
+	F3DSWheelSpot spot;
+	catalog_wheel(v->carId, v->def, axle, &spot);
 	const F3DSVehicleState *st = v->state;
 	const int wheel = axle * 2 + (side < 0 ? 1 : 0);
 	Mtx_Copy(model, base);
-	Mtx_Translate(model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
-		v->def->wheelRadius + clampf(st->compression[wheel], -0.35f, 0.15f),
-		(axle ? -0.5f : 0.5f) * v->def->wheelBase, true);
+	Mtx_Translate(model, side * spot.x,
+		spot.radius + clampf(st->compression[wheel], -0.35f, 0.15f), spot.z, true);
 	/* Steering, and the tilt of a corner bent by a hard landing. */
 	Mtx_RotateY(model, (axle == 0 ? st->steerAngle : 0.0f) + vehicle_toe(st, wheel) * 2.0f, true);
 	Mtx_RotateZ(model, side * st->damage[wheel] * 0.16f, true);
 	Mtx_RotateX(model, st->wheelRot[wheel], true);
-	Mtx_Scale(model, vis->wheelHalfWidth, v->def->wheelRadius, v->def->wheelRadius);
+	Mtx_Scale(model, spot.halfWidth, spot.radius, spot.radius);
 }
 
 static const F3DSCarMesh *car_mesh(const Ctx *c, int id)
@@ -511,9 +511,11 @@ static void add_car(Ctx *c, int flags)
 			add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, flags);
 			if (v->outlines) {
 				/* The tyre's unit axes are scaled to its size. */
-				Mtx_Scale(&model, 1.0f + width / fmaxf(vis->wheelHalfWidth, 0.05f),
-					1.0f + width / fmaxf(v->def->wheelRadius, 0.1f),
-					1.0f + width / fmaxf(v->def->wheelRadius, 0.1f));
+				F3DSWheelSpot spot;
+				catalog_wheel(v->carId, v->def, axle, &spot);
+				Mtx_Scale(&model, 1.0f + width / fmaxf(spot.halfWidth, 0.05f),
+					1.0f + width / fmaxf(spot.radius, 0.1f),
+					1.0f + width / fmaxf(spot.radius, 0.1f));
 				add_static(c, F3DS_MAT_OUTLINE, c->m->tyre, &model, INK_BLACK, flags);
 			}
 		}
@@ -935,12 +937,13 @@ static void add_others(Ctx *c)
 			for (int side = -1; side <= 1; side += 2) {
 				C3D_Mtx model;
 				Mtx_Copy(&model, &base);
-				Mtx_Translate(&model, side * (vis->halfWidth - vis->wheelHalfWidth + 0.06f),
-					def.wheelRadius, (axle ? -0.5f : 0.5f) * def.wheelBase, true);
+				F3DSWheelSpot spot;
+				catalog_wheel(id, &def, axle, &spot);
+				Mtx_Translate(&model, side * spot.x, spot.radius, spot.z, true);
 				if (axle == 0)
 					Mtx_RotateY(&model, o->steer, true);
 				Mtx_RotateX(&model, o->wheelRot, true);
-				Mtx_Scale(&model, vis->wheelHalfWidth, def.wheelRadius, def.wheelRadius);
+				Mtx_Scale(&model, spot.halfWidth, spot.radius, spot.radius);
 				add_static(c, F3DS_MAT_TRIM, c->m->tyre, &model, WHITE, 0);
 				if (dist < OTHERS_DETAIL)
 					add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, 0);

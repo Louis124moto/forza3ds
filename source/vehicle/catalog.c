@@ -72,9 +72,95 @@ const F3DSCarInfo *catalog_info(int car)
 	return &s_info[(unsigned)car < F3DS_CAR_COUNT ? car : 0];
 }
 
+typedef struct {
+	bool active;
+	F3DSCarVisual vis;
+	F3DSWheelTune tune;
+} Custom;
+static Custom s_custom[F3DS_CAR_COUNT];
+
 const F3DSCarVisual *catalog_visual(int car)
 {
-	return &s_visual[(unsigned)car < F3DS_CAR_COUNT ? car : 0];
+	const int i = (unsigned)car < F3DS_CAR_COUNT ? car : 0;
+	return s_custom[i].active ? &s_custom[i].vis : &s_visual[i];
+}
+
+void catalog_set_custom(int car, const F3DSCarVisual *vis, const F3DSWheelTune *tune)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT)
+		return;
+	s_custom[car].active = true;
+	s_custom[car].vis = *vis;
+	s_custom[car].tune = *tune;
+}
+
+void catalog_clear_custom(int car)
+{
+	if ((unsigned)car < F3DS_CAR_COUNT)
+		s_custom[car].active = false;
+}
+
+bool catalog_is_custom(int car)
+{
+	return (unsigned)car < F3DS_CAR_COUNT && s_custom[car].active;
+}
+
+const F3DSWheelTune *catalog_custom_wheels(int car)
+{
+	return catalog_is_custom(car) ? &s_custom[car].tune : NULL;
+}
+
+void catalog_default_wheels(int car, F3DSWheelTune *out)
+{
+	const int i = (unsigned)car < F3DS_CAR_COUNT ? car : 0;
+	const F3DSCarVisual *v = &s_visual[i];
+	F3DSVehicleDef d;
+	catalog_def(i, &d);
+	for (int a = 0; a < 2; ++a) {
+		out->x[a] = v->halfWidth - v->wheelHalfWidth + 0.06f;
+		out->z[a] = (a ? -0.5f : 0.5f) * d.wheelBase;
+	}
+	out->radius = d.wheelRadius;
+	out->halfWidth = v->wheelHalfWidth;
+}
+
+void catalog_wheel(int car, const F3DSVehicleDef *def, int axle, F3DSWheelSpot *out)
+{
+	const int i = (unsigned)car < F3DS_CAR_COUNT ? car : 0;
+	const int a = axle ? 1 : 0;
+	if (s_custom[i].active) {
+		const F3DSWheelTune *t = &s_custom[i].tune;
+		out->x = t->x[a];
+		out->z = t->z[a];
+		out->radius = t->radius;
+		out->halfWidth = t->halfWidth;
+		return;
+	}
+	const F3DSCarVisual *v = &s_visual[i];
+	out->x = v->halfWidth - v->wheelHalfWidth + 0.06f;
+	out->z = (a ? -0.5f : 0.5f) * def->wheelBase;
+	out->radius = def->wheelRadius;
+	out->halfWidth = v->wheelHalfWidth;
+}
+
+void catalog_custom_visual(int car, const float lo[3], const float hi[3], const float box[3],
+	F3DSCarVisual *out)
+{
+	const F3DSCarVisual *base = &s_visual[(unsigned)car < F3DS_CAR_COUNT ? car : 0];
+	*out = *base;
+	const float width = box ? box[0] : fmaxf(fabsf(lo[0]), fabsf(hi[0]));
+	const float length = box ? box[2] : fmaxf(fabsf(lo[2]), fabsf(hi[2]));
+	out->halfWidth = width;
+	out->halfLength = length;
+	out->floorY = lo[1];
+	out->roofY = hi[1];
+	out->beltY = lo[1] + 0.62f * (hi[1] - lo[1]);
+	/* The glasshouse of the base car, kept inside the new body. */
+	out->cabinFront = clampf(base->cabinFront, -length * 0.8f, length * 0.8f);
+	out->cabinRear = clampf(base->cabinRear, -length * 0.8f, length * 0.8f);
+	out->roofFront = clampf(base->roofFront, -length * 0.8f, length * 0.8f);
+	out->roofRear = clampf(base->roofRear, -length * 0.8f, length * 0.8f);
+	out->trim = 0;
 }
 
 bool catalog_open_top(const F3DSCarVisual *v)

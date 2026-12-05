@@ -28,6 +28,7 @@ int main(void)
 	test_traffic();
 	test_race();
 	test_objmodel(dir);
+	test_objmodel(dir);
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }

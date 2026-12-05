@@ -3,10 +3,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "canvas.h"
+#include "custom.h"
 #include "scene.h"
 #include "textures.h"
 
-static F3DSVertex s_buffer[F3DS_MESH_CAPACITY];
+static F3DSVertex s_buffer[F3DS_MESH_TOTAL];
 static F3DSMeshes s_meshes;
 static F3DSScene s_scene;
 static F3DSApp s_app;
@@ -83,6 +84,8 @@ static void check_scene(void)
 		CHECK(isfinite(s_scene.light[m].sun[0]) && isfinite(s_scene.light[m].fog[0]));
 }
 
+static void imported_body(void);
+
 static void geometry(void)
 {
 	CHECK(meshes_build(&s_meshes, s_buffer, F3DS_MESH_CAPACITY));
@@ -122,6 +125,51 @@ static void geometry(void)
 	static F3DSVertex tiny[1000];
 	CHECK(!meshes_build(&small, tiny, 1000));
 	CHECK(small.count <= 1000);
+	imported_body();
+}
+
+/* An imported body replaces the exterior of one car, in the room after the
+ * fixed meshes, and goes away again. */
+static void imported_body(void)
+{
+	char err[F3DS_OBJ_ERR];
+	F3DSObjModel model;
+	CHECKF(custom_load("models/demo/cars", "/tmp/f3ds-render-cache", "demo-coupe", &model, err), "%s", err);
+	if (!model.count)
+		return;
+	const int car = 3;
+	const F3DSMeshes stock = s_meshes;
+	custom_activate(car, &model, NULL);
+	const F3DSObjModel *models[F3DS_CAR_COUNT] = { NULL };
+	models[car] = &model;
+	CHECK(meshes_apply_customs(&s_meshes, s_buffer, F3DS_MESH_TOTAL, models));
+	const F3DSCarMesh *c = &s_meshes.cars[car];
+	CHECK(c->paint.start >= F3DS_MESH_CAPACITY && c->paint.count == model.part[F3DS_OBJ_PAINT].count);
+	CHECK(c->trim.count == model.part[F3DS_OBJ_TRIM].count && c->heads.count && c->tails.count && c->glass.count);
+	CHECK(c->parkedWheels.start >= F3DS_MESH_CAPACITY && c->parkedWheels.count > 0 &&
+		c->parkedWheels.start + c->parkedWheels.count <= F3DS_MESH_TOTAL);
+	CHECK(!memcmp(&s_buffer[c->paint.start], &model.verts[model.part[F3DS_OBJ_PAINT].start],
+		sizeof(F3DSVertex)));
+	/* The cockpit keeps its stock parts; the other cars are untouched. */
+	CHECK(c->cockpitPaint.start == stock.cars[car].cockpitPaint.start);
+	CHECK(!memcmp(&s_meshes.cars[0], &stock.cars[0], sizeof(F3DSCarMesh)));
+	CHECK(fabsf(c->half[2] - 0.5f * (model.hi[2] - model.lo[2])) < 1e-4f);
+	/* Parked wheels follow the placement of the body. */
+	const F3DSWheelTune *tune = catalog_custom_wheels(car);
+	CHECK(tune != NULL);
+	float maxX = 0.0f;
+	for (uint32_t i = 0; i < c->parkedWheels.count; ++i)
+		maxX = fmaxf(maxX, fabsf(s_buffer[c->parkedWheels.start + i].x));
+	CHECK(maxX > tune->x[0] && maxX < tune->x[0] + 0.3f);
+	/* Not enough room: the car keeps its stock body and the call says so. */
+	CHECK(!meshes_apply_customs(&s_meshes, s_buffer, F3DS_MESH_CAPACITY + 100, models));
+	CHECK(!memcmp(&s_meshes.cars[car], &stock.cars[car], sizeof(F3DSCarMesh)));
+	/* No models at all: everything is stock again. */
+	const F3DSObjModel *none[F3DS_CAR_COUNT] = { NULL };
+	CHECK(meshes_apply_customs(&s_meshes, s_buffer, F3DS_MESH_TOTAL, none));
+	CHECK(!memcmp(s_meshes.cars, stock.cars, sizeof(stock.cars)));
+	catalog_clear_custom(car);
+	objmodel_free(&model);
 }
 
 static void textures(void)

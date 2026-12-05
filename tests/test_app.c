@@ -6,6 +6,8 @@
 #include "app.h"
 #include "screens.h"
 #include "workshop.h"
+#define WHEEL_RADIUS_ROW 4
+#define WHEEL_DONE_ROW 7
 
 #define FRAME (1.0f / 30.0f)
 
@@ -573,6 +575,98 @@ static void flow(const char *dir)
 	app_free(&b);
 }
 
+static void install_demo(const char *dir)
+{
+	char cmd[400];
+	snprintf(cmd, sizeof(cmd), "mkdir -p '%s/models/cars' && cp -r models/demo/cars/demo-coupe '%s/models/cars/'", dir, dir);
+	CHECK(system(cmd) == 0);
+}
+
+/* Imported bodies: preview, wheels, cancel, save and reload. */
+static void models_flow(const char *dir)
+{
+	install_demo(dir);
+	static F3DSApp a, b;
+	launch(&a, dir);
+	const int car = a.garage.selected;
+	CHECK(!a.custom.slot[car].active && !catalog_is_custom(car));
+	choose(&a, MAIN_FREE);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_WORKSHOP);
+	draw_checked(&a);
+	choose(&a, HOME_MODEL);
+	CHECK(a.screen == F3DS_SCREEN_MODELS && a.modelCount == 1 && a.selected == 0);
+	draw_checked(&a);
+	const uint32_t rev = a.modelRevision;
+	press(&a, KEY_DDOWN);
+	CHECK(a.selected == 1 && a.custom.slot[car].active && catalog_is_custom(car) &&
+		a.modelView[car] == &a.models[car] && a.modelRevision > rev);
+	CHECK(catalog_visual(car)->halfLength > 2.0f && catalog_visual(car)->halfLength < 2.3f);
+	draw_checked(&a);
+	/* Cancelling puts the stock body back. */
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_WORKSHOP && !a.custom.slot[car].active && !catalog_is_custom(car) &&
+		a.modelView[car] == NULL);
+	/* Choose it for good, then move the wheels. */
+	choose(&a, HOME_MODEL);
+	press(&a, KEY_DDOWN);
+	CHECK(a.custom.slot[car].active);
+	select_row(&a, 2);
+	draw_checked(&a);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_WHEELS);
+	draw_checked(&a);
+	const F3DSWheelTune start = a.custom.slot[car].tune;
+	CHECK(fabsf(start.x[0] - 0.78f) < 1e-4f && fabsf(start.z[1] + 1.30f) < 1e-4f && start.radius == 0.31f);
+	for (int i = 0; i < 3; ++i)
+		press(&a, KEY_DRIGHT);
+	CHECK(fabsf(a.custom.slot[car].tune.x[0] - start.x[0] - 0.06f) < 1e-4f);
+	F3DSWheelSpot spot;
+	catalog_wheel(car, &a.garage.def[car], 0, &spot);
+	CHECK(fabsf(spot.x - start.x[0] - 0.06f) < 1e-4f && spot.z == start.z[0]);
+	select_row(&a, WHEEL_RADIUS_ROW);
+	for (int i = 0; i < 100; ++i)
+		press(&a, KEY_DRIGHT);          /* stops at the limit instead of breaking */
+	CHECK(custom_tune_valid(&a.custom.slot[car].tune) && a.custom.slot[car].tune.radius <= 0.8f + 1e-4f);
+	draw_checked(&a);
+	press(&a, KEY_B);                   /* wheels back as they were */
+	CHECK(a.screen == F3DS_SCREEN_MODELS && fabsf(a.custom.slot[car].tune.x[0] - start.x[0]) < 1e-5f &&
+		a.custom.slot[car].tune.radius == start.radius);
+	select_row(&a, 2);
+	press(&a, KEY_A);
+	for (int i = 0; i < 2; ++i)
+		press(&a, KEY_DRIGHT);
+	const float chosen = a.custom.slot[car].tune.x[0];
+	choose(&a, WHEEL_DONE_ROW);
+	CHECK(a.screen == F3DS_SCREEN_MODELS && a.message[0]);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_WORKSHOP && a.custom.slot[car].active &&
+		fabsf(a.custom.slot[car].tune.x[0] - chosen) < 1e-5f);
+	/* A new session finds the body and the wheels. */
+	app_free(&a);
+	CHECK(!catalog_is_custom(car));
+	launch(&b, dir);
+	CHECK(b.custom.slot[car].active && catalog_is_custom(car) && b.modelView[car] &&
+		fabsf(b.custom.slot[car].tune.x[0] - chosen) < 1e-5f && !strcmp(b.custom.slot[car].dir, "demo-coupe"));
+	/* Back to the stock body, confirmed. */
+	choose(&b, MAIN_FREE);
+	press(&b, KEY_A);
+	choose(&b, HOME_MODEL);
+	CHECK(b.selected == 1);
+	select_row(&b, 0);
+	press(&b, KEY_A);
+	CHECK(b.screen == F3DS_SCREEN_WORKSHOP && !b.custom.slot[car].active && !catalog_is_custom(car));
+	app_free(&b);
+	/* A package that disappeared is reported, not fatal. */
+	char cmd[300];
+	snprintf(cmd, sizeof(cmd), "rm -rf '%s/models/cars/demo-coupe'", dir);
+	CHECK(system(cmd) == 0);
+	app_init(&b, dir);
+	CHECK(!b.custom.slot[car].active && !catalog_is_custom(car));
+	app_free(&b);
+	install_demo(dir);
+}
+
 /* Random input for a long time: nothing may leave its valid range. */
 static void fuzz(const char *dir)
 {
@@ -606,13 +700,14 @@ static void fuzz(const char *dir)
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
 		    !isfinite(a.car.speed) || !isfinite(a.car.rpm) || !isfinite(a.camera.eye.x) ||
 		    !settings_valid(&a.settings) || !vehicle_def_valid(&a.garage.def[a.garage.selected]) ||
-		    a.screen > F3DS_SCREEN_CONFIRM_QUIT)
+		    a.screen > F3DS_SCREEN_WHEELS)
 			bad++;
 		if (i % 97 == 0) draw_checked(&a);
 	}
 	CHECKF(bad == 0, "%d invalid frames", bad);
-	/* The result screen needs a finished race, which random input cannot give. */
-	CHECKF((visited | (1 << F3DS_SCREEN_RACE_RESULT)) == (1 << (F3DS_SCREEN_CONFIRM_QUIT + 1)) - 1, "visited %x", visited);
+	/* The result screen needs a finished race, the wheel screen a chosen body (see
+	 * models_flow): random input does not get there. */
+	CHECKF((visited | (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS)) == (1 << (F3DS_SCREEN_WHEELS + 1)) - 1, "visited %x", visited);
 	app_free(&a);
 }
 
@@ -623,5 +718,7 @@ void test_app(const char *dir)
 	snprintf(other, sizeof(other), "%s/fuzz", dir);
 	memset(s_font, 0xAA, sizeof(s_font));
 	flow(sub);
+	models_flow(sub);
+	install_demo(other);
 	fuzz(other);
 }

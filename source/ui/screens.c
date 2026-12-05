@@ -107,6 +107,79 @@ static void draw_cars(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 18, 170, 1, C_TEXT, buf);
 }
 
+static void model_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	const F3DSCustomSlot *slot = &app->custom.slot[app->garage.selected];
+	if (row == 0) {
+		snprintf(out, size, "%sCarrosserie d'origine", slot->active ? "  " : "* ");
+	} else if (row <= app->modelCount) {
+		const F3DSCustomEntry *e = &app->modelList[row - 1];
+		const bool cur = slot->active && !strcmp(slot->dir, e->dir);
+		snprintf(out, size, "%s%.30s", cur ? "* " : "  ", e->name);
+	} else if (slot->active && row == app->modelCount + 1) {
+		snprintf(out, size, "  Placer les roues...");
+	} else {
+		snprintf(out, size, "  Valider");
+	}
+}
+
+static void draw_models(F3DSCanvas *c, const F3DSApp *app)
+{
+	const int car = app->garage.selected;
+	char title[64], buf[64];
+	snprintf(title, sizeof(title), "Carrosserie 3D - %s", catalog_info(car)->name);
+	frame(c, title, "A:valider  B:annuler  voir en haut");
+	int rows = 1 + app->modelCount + (app->custom.slot[car].active ? 1 : 0) + 1;
+	list(c, rows, app->selected, rows < 8 ? rows : 8, model_row, app);
+	int y = LIST_TOP + (rows < 8 ? rows : 8) * ROW_H + 8;
+	if (app->modelError[0]) {
+		canvas_text(c, 18, y, 1, C_YELLOW, app->modelError);
+		return;
+	}
+	if (app->modelCount == 0) {
+		canvas_text(c, 18, y, 1, C_YELLOW, "Aucun paquet trouvé. Copier un dos-");
+		canvas_text(c, 18, y + 12, 1, C_TEXT, "sier avec model.obj dans :");
+		canvas_text(c, 18, y + 24, 1, C_CYAN, "3ds/forza3ds/models/cars/");
+		return;
+	}
+	if (app->custom.slot[car].active) {
+		const F3DSObjModel *m = &app->models[car];
+		snprintf(buf, sizeof(buf), "%u triangles, %.1f x %.1f x %.1f m", (unsigned)m->tris,
+			m->hi[0] - m->lo[0], m->hi[1] - m->lo[1], m->hi[2] - m->lo[2]);
+		canvas_text(c, 18, y, 1, C_TEXT, buf);
+		snprintf(buf, sizeof(buf), "Triangles de roues ignorés : %u", (unsigned)m->dropped);
+		canvas_text(c, 18, y + 12, 1, C_DIM, buf);
+		canvas_text(c, 18, y + 24, 1, C_DIM, "La mécanique de la voiture reste.");
+	} else {
+		canvas_text(c, 18, y, 1, C_DIM, "Carrosserie d'origine du jeu.");
+	}
+}
+
+static void wheel_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	const F3DSWheelTune *t = &app->custom.slot[app->garage.selected].tune;
+	switch (row) {
+	case 0: snprintf(out, size, "Avant : écart      %.2f m", t->x[0]); break;
+	case 1: snprintf(out, size, "Avant : position   %+.2f m", t->z[0]); break;
+	case 2: snprintf(out, size, "Arrière : écart    %.2f m", t->x[1]); break;
+	case 3: snprintf(out, size, "Arrière : position %+.2f m", t->z[1]); break;
+	case 4: snprintf(out, size, "Rayon des roues    %.2f m", t->radius); break;
+	case 5: snprintf(out, size, "Largeur des roues  %.2f m", t->halfWidth * 2.0f); break;
+	case 6: snprintf(out, size, "Valeurs de départ"); break;
+	default: snprintf(out, size, "Terminé"); break;
+	}
+}
+
+static void draw_wheels(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Placer les roues", "< > : régler  A : valider  B : annuler");
+	list(c, 8, app->selected, 8, wheel_row, app);
+	canvas_text(c, 18, LIST_TOP + 8 * ROW_H + 8, 1, C_DIM, "Écart : centre de la roue au milieu.");
+	canvas_text(c, 18, LIST_TOP + 8 * ROW_H + 20, 1, C_DIM, "Position : devant +, derrière -.");
+}
+
 static void home_row(const void *ctx, int row, char *out, int size)
 {
 	const F3DSApp *app = ctx;
@@ -118,6 +191,8 @@ static void home_row(const void *ctx, int row, char *out, int size)
 	case HOME_DRIVE: snprintf(out, size, "ESSAYER EN CONDUITE"); break;
 	case HOME_SAVE: snprintf(out, size, "Sauvegarder le garage%s", app->garageDirty ? " *" : ""); break;
 	case HOME_RESTORE: snprintf(out, size, "Restaurer le réglage d'origine"); break;
+	case HOME_MODEL: snprintf(out, size, "Carrosserie 3D (OBJ)%s",
+		app->custom.slot[app->garage.selected].active ? " *" : ""); break;
 	default: snprintf(out, size, "Changer de voiture"); break;
 	}
 }
@@ -132,7 +207,7 @@ static void draw_workshop(F3DSCanvas *c, const F3DSApp *app)
 	char buf[64];
 	snprintf(buf, sizeof(buf), "%.0f kW  %.0f tr/min  %s", vehicle_peak_power_kw(d), d->maxRpm,
 		tire_name(d->tireType));
-	canvas_text(c, 18, 192, 1, C_TEXT, buf);
+	canvas_text(c, 18, 206, 1, C_TEXT, buf);
 }
 
 static void page_row(const void *ctx, int row, char *out, int size)
@@ -626,6 +701,8 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_CARS: draw_cars(c, app); break;
 	case F3DS_SCREEN_WORKSHOP: draw_workshop(c, app); break;
 	case F3DS_SCREEN_WORKSHOP_PAGE: draw_workshop_page(c, app); break;
+	case F3DS_SCREEN_MODELS: draw_models(c, app); break;
+	case F3DS_SCREEN_WHEELS: draw_wheels(c, app); break;
 	case F3DS_SCREEN_DRIVE: draw_hud(c, app); break;
 	case F3DS_SCREEN_PAUSE: draw_pause(c, app); break;
 	case F3DS_SCREEN_SETTINGS: draw_settings(c, app); break;

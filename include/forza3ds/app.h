@@ -15,6 +15,7 @@
 #include "physics.h"
 #include "props.h"
 #include "workshop.h"
+#include "custom.h"
 #include "roadnet.h"
 #include "traffic.h"
 #include "others.h"
@@ -34,7 +35,9 @@ typedef enum {
 	F3DS_SCREEN_AIDS,         /* ABS, traction and stability control */
 	F3DS_SCREEN_RACE_MENU,    /* mode, course, opponents */
 	F3DS_SCREEN_RACE_RESULT,
-	F3DS_SCREEN_CONFIRM_QUIT
+	F3DS_SCREEN_CONFIRM_QUIT,
+	F3DS_SCREEN_MODELS,       /* imported 3D bodies of the selected car */
+	F3DS_SCREEN_WHEELS        /* wheel placement of an imported body */
 } F3DSScreen;
 
 enum { MAIN_FREE = 0, MAIN_RACE, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
@@ -42,7 +45,7 @@ enum { RACEMENU_MODE = 0, RACEMENU_COURSE, RACEMENU_OPPONENTS, RACEMENU_LEVEL, R
 enum { ISLAND_SEED = 0, ISLAND_SIZE, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
 	HOME_ENGINE = 0, HOME_GEARBOX, HOME_DIFF, HOME_SUSPENSION, HOME_TIRES, HOME_LOOK,
-	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_CARS, HOME_COUNT
+	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_MODEL, HOME_CARS, HOME_COUNT
 };
 enum {
 	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_AIDS, PAUSE_WORKSHOP, PAUSE_CARS,
@@ -84,6 +87,17 @@ typedef struct {
 	char recordsPath[128];
 	bool recordsDirty;
 	int raceMode, courseChoice;
+	/* Imported bodies (OBJ packages on the SD card), one per catalogue car. */
+	char customRoot[128], customCache[128], customPath[128];
+	F3DSCustomSet custom;
+	F3DSObjModel models[F3DS_CAR_COUNT];
+	const F3DSObjModel *modelView[F3DS_CAR_COUNT]; /* NULL = stock body */
+	uint32_t modelRevision;    /* bumps when the renderer must rebuild bodies */
+	F3DSCustomEntry modelList[F3DS_CUSTOM_LIST];
+	int modelCount, modelTried;
+	F3DSWheelTune wheelBackup;
+	F3DSCustomSlot modelBackup; /* what to return to when a menu is cancelled */
+	char modelError[F3DS_OBJ_ERR];
 	bool loadPending;          /* the host must call app_load_world() */
 	uint32_t worldRevision;    /* bumps when the island or its plants change */
 	/* The island as the car meets it: "y" tells a tunnel from the hill over
@@ -137,6 +151,8 @@ typedef struct {
 	float hour, time;
 	float rain, cloud, wet;    /* weather: 0..1 each */
 	bool braking;
+	const F3DSObjModel *const *customModels; /* F3DS_CAR_COUNT entries */
+	uint32_t customRevision;
 	const F3DSWorld *world;    /* NULL until an island is loaded */
 	const F3DSOtherCar *others;
 	int otherCount;
