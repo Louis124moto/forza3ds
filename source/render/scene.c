@@ -121,9 +121,23 @@ static void lighting(Ctx *c)
 	const bool garage = c->v->garageScene;
 	static const float garageSun[3] = { 0.55f, 0.54f, 0.52f }, garageAmb[3] = { 0.55f, 0.57f, 0.62f };
 	static const float black[3] = { 0.0f, 0.0f, 0.0f }, white[3] = { 1.0f, 1.0f, 1.0f };
+	/* Facing the sun the haze catches its light: the horizon, the fog and the
+	 * low sky turn warm together. */
+	float horizon[3] = { d->horizon[0], d->horizon[1], d->horizon[2] };
+	if (!garage && c->v->atmosphere >= 1 && d->sun.y > -0.05f) {
+		FVec3 look = fvec3_sub(c->v->target, c->v->eye);
+		look.y = 0.0f;
+		const FVec3 toSun = fvec3(d->sun.x, 0.0f, d->sun.z);
+		const float lens = fvec3_len(look) * fvec3_len(toSun);
+		const float facing = lens > 1e-4f ? clampf(fvec3_dot(look, toSun) / lens, 0.0f, 1.0f) : 0.0f;
+		const float k = facing * facing * facing * (0.30f + 0.55f * d->golden) *
+			(c->v->atmosphere >= 2 ? 1.0f : 0.7f);
+		for (int i = 0; i < 3; ++i)
+			horizon[i] = clampf(horizon[i] + d->glow[i] * k * 0.55f, 0.0f, 1.0f);
+	}
 	float sky[3];
 	for (int i = 0; i < 3; ++i)
-		sky[i] = d->zenith[i] - d->horizon[i];
+		sky[i] = d->zenith[i] - horizon[i];
 
 	/* Rain closes the horizon in. */
 	const float reach = c->v->hazeReach > 0.1f ? c->v->hazeReach : 1.0f;
@@ -143,7 +157,7 @@ static void lighting(Ctx *c)
 		F3DS_MAT_PARTICLE, F3DS_MAT_OUTLINE, F3DS_MAT_TUNNEL };
 	for (unsigned i = 0; i < sizeof(own) / sizeof(own[0]); ++i)
 		set_light(&s->light[own[i]], black, white, 0.0f, 1.0f);
-	set_light(&s->light[F3DS_MAT_SKY], sky, d->horizon, 0.0f, 1.0f);
+	set_light(&s->light[F3DS_MAT_SKY], sky, horizon, 0.0f, 1.0f);
 	static const F3DSMaterial unfogged[] = { F3DS_MAT_SKY, F3DS_MAT_STARS, F3DS_MAT_SPRITE, F3DS_MAT_CLOUDS,
 		F3DS_MAT_TUNNEL };
 	for (unsigned i = 0; i < sizeof(unfogged) / sizeof(unfogged[0]); ++i)
@@ -158,7 +172,7 @@ static void lighting(Ctx *c)
 
 	static const float garageEnv[3] = { 0.78f, 0.80f, 0.86f };
 	for (int i = 0; i < 3; ++i) {
-		s->fogColor[i] = d->horizon[i];
+		s->fogColor[i] = horizon[i];
 		s->envTint[i] = garage ? garageEnv[i] : d->env[i];
 	}
 	/* Wet ground is darker. */
@@ -543,7 +557,8 @@ static void add_car_shadows(Ctx *c)
 	flat.r[2].w = l.z * k;
 	pose(&base, c, v->pos, quat_basis(v->orient));
 	body_matrix(c, &base, &body);
-	const float tint[4] = { 0.0f, 0.0f, 0.0f, c->day.shadow };
+	const float cool = v->atmosphere >= 1 ? 0.5f : 0.0f;
+	const float tint[4] = { c->day.shade[0] * cool, c->day.shade[1] * cool, c->day.shade[2] * cool, c->day.shadow };
 	C3D_Mtx projected;
 	Mtx_Multiply(&projected, &flat, &body);
 	add_static(c, F3DS_MAT_CAR_SHADOW, cm->paint, &projected, tint, 0);
@@ -569,6 +584,67 @@ static void celestial(Ctx *c, FVec3 dir, float radius, F3DSRange range, const fl
 	C3D_Mtx model;
 	pose(&model, c, fvec3_add(c->v->eye, fvec3_scale(z, c->skyRadius * 0.9f)), b);
 	add_static(c, F3DS_MAT_SPRITE, range, &model, tint, 0);
+}
+
+/* A soft streak of light starting at the sun: "angle" turns it about the
+ * line of sight, "length" and "width" are in sky radii. */
+static void celestial_ray(Ctx *c, FVec3 dir, float angle, float length, float width, const float tint[4])
+{
+	const FVec3 z = fvec3_normalize(dir);
+	const FVec3 x = fvec3_normalize(fvec3_cross(fabsf(z.y) > 0.99f ? fvec3(0, 0, 1) : fvec3(0, 1, 0), z));
+	const FVec3 y = fvec3_cross(z, x);
+	const float ca = cosf(angle), sa = sinf(angle);
+	const FVec3 ex = fvec3_add(fvec3_scale(x, ca), fvec3_scale(y, sa));
+	const FVec3 ey = fvec3_sub(fvec3_scale(y, ca), fvec3_scale(x, sa));
+	const float r = c->skyRadius;
+	const F3DSBasis b = { fvec3_scale(ex, r * width), fvec3_scale(ey, r * length), z };
+	C3D_Mtx model;
+	pose(&model, c, fvec3_add(fvec3_add(c->v->eye, fvec3_scale(z, r * 0.9f)), fvec3_scale(ey, r * length * 0.9f)), b);
+	add_static(c, F3DS_MAT_SPRITE, c->m->glow, &model, tint, 0);
+}
+
+/* Light shafts and lens flare around a low sun, as additive sprites. */
+static void add_sun_effects(Ctx *c)
+{
+	const F3DSView *v = c->v;
+	const F3DSDaylight *d = &c->day;
+	if (v->atmosphere < 1 || v->garageScene || c->inTunnel || d->sun.y < 0.0f)
+		return;
+	const float clear = 1.0f - v->cloud * 0.85f - v->rain * 0.4f;
+	if (clear <= 0.05f)
+		return;
+	/* A wide veil of scattered light around the sun, strongest when it is low. */
+	const float veil = clear * (0.20f + 0.34f * d->golden);
+	const float warm[4] = { d->glow[0], d->glow[1], d->glow[2], veil };
+	celestial(c, d->sun, c->skyRadius * (0.62f + 0.35f * d->golden), c->m->glow, warm);
+	if (v->atmosphere < 2)
+		return;
+
+	/* Is the sun in front of the camera? */
+	FVec3 look = fvec3_normalize(fvec3_sub(v->target, v->eye));
+	const float facing = fvec3_dot(look, d->sun);
+	if (facing < 0.25f)
+		return;
+	const float seen = smoothstepf((facing - 0.25f) / 0.5f);
+	/* Streaks fan out from the sun, turning slowly with the camera's roll. */
+	const float shaft = clear * seen * (0.10f + 0.22f * d->golden);
+	for (int i = 0; i < 7; ++i) {
+		const float angle = (float)i * (F3DS_PI / 7.0f) + 0.35f * sinf((float)i * 2.3f);
+		const float len = 0.32f + 0.18f * (float)((i * 5) % 7) / 6.0f;
+		const float ray[4] = { d->glow[0], d->glow[1], d->glow[2], shaft * (0.55f + 0.45f * sinf((float)i * 1.7f + 1.0f)) };
+		celestial_ray(c, d->sun, angle, len, 0.035f, ray);
+		celestial_ray(c, d->sun, angle + F3DS_PI, len, 0.035f, ray);
+	}
+	/* Lens flare: ghosts on the line from the sun through the middle of the picture. */
+	const float flare = clear * seen * 0.10f * (0.5f + d->golden);
+	static const float pos[3] = { 0.30f, 0.58f, 0.85f };
+	static const float size[3] = { 0.035f, 0.055f, 0.03f };
+	static const float tintRGB[3][3] = { { 1.0f, 0.75f, 0.4f }, { 0.5f, 0.9f, 1.0f }, { 1.0f, 0.5f, 0.6f } };
+	for (int i = 0; i < 3; ++i) {
+		const FVec3 g = fvec3_normalize(fvec3_add(fvec3_scale(d->sun, 1.0f - pos[i]), fvec3_scale(look, pos[i])));
+		const float col[4] = { tintRGB[i][0], tintRGB[i][1], tintRGB[i][2], flare };
+		celestial(c, g, c->skyRadius * size[i], c->m->glow, col);
+	}
 }
 
 static void add_sky(Ctx *c)
@@ -597,6 +673,7 @@ static void add_sky(Ctx *c)
 		const float bloom = c->v->lightLevel >= 2 ? 1.0f + 0.9f * clampf(1.0f - d->sun.y / 0.35f, 0.0f, 1.0f) : 1.0f;
 		celestial(c, d->sun, c->skyRadius * 0.22f * bloom, c->m->glow, halo);
 		celestial(c, d->sun, c->skyRadius * 0.065f, c->m->sunDisc, disc);
+		add_sun_effects(c);
 	}
 	if (d->night > 0.05f && d->moon.y > -0.05f) {
 		const float moon[4] = { 0.78f, 0.84f, 0.98f, d->night * 0.9f * (1.0f - c->v->cloud) };
@@ -943,7 +1020,9 @@ static void add_island(Ctx *c)
 	add_sky(c);
 
 	if (c->v->shadows && c->day.shadow > 0.01f) {
-		const float tint[4] = { 0.02f, 0.03f, 0.08f, c->day.shadow };
+		const float cool = c->v->atmosphere >= 1 ? 0.6f : 0.0f;
+		const float tint[4] = { 0.02f + c->day.shade[0] * cool, 0.03f + c->day.shade[1] * cool,
+			0.08f + c->day.shade[2] * cool * 1.2f, c->day.shadow };
 		add_part(c, shown, count, SPART_SHADOW, F3DS_MAT_SHADOW, tint);
 	}
 	add_effects(c, F3DS_MAT_MARK);

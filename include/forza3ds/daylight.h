@@ -13,6 +13,9 @@ typedef struct {
 	float env[3];       /* tint of the reflections */
 	float night;        /* 0 day .. 1 night: lamps and windows */
 	float shadow;       /* opacity of cast shadows */
+	float golden;       /* 0..1: how close the sun is to the golden hour */
+	float glow[3];      /* colour of the light scattered around the sun */
+	float shade[3];     /* colour of cast shadows: the sky seen from the shade */
 } F3DSDaylight;
 
 /* "hour" is wrapped to 0..24. The sun rises in the east (-X), culminates

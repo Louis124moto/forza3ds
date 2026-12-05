@@ -25,25 +25,31 @@ void daylight_compute(float hour, F3DSDaylight *o)
 	const float noon = ramp(0.04f, 0.45f, height);
 	o->night = 1.0f - ramp(-0.10f, 0.14f, height);
 
-	static const float sunLow[3] = { 0.95f, 0.50f, 0.24f }, sunHigh[3] = { 0.78f, 0.74f, 0.66f };
+	/* Golden hour: the low sun is deep gold, the sky behind it blushes and the
+	 * shade turns blue-violet. The contrast between the lit and the shaded side
+	 * is what gives the picture depth, so the shade is kept dark and cool. */
+	const float golden = ramp(0.0f, 0.07f, height) * (1.0f - ramp(0.16f, 0.46f, height));
+	o->golden = golden;
+
+	static const float sunLow[3] = { 1.00f, 0.52f, 0.20f }, sunHigh[3] = { 0.92f, 0.84f, 0.70f };
 	static const float moonLight[3] = { 0.13f, 0.17f, 0.28f };
-	static const float ambNight[3] = { 0.17f, 0.20f, 0.31f }, ambDusk[3] = { 0.44f, 0.37f, 0.45f };
-	static const float ambDay[3] = { 0.46f, 0.51f, 0.62f };
-	static const float zenNight[3] = { 0.015f, 0.025f, 0.075f }, zenDusk[3] = { 0.20f, 0.27f, 0.52f };
-	static const float zenDay[3] = { 0.20f, 0.44f, 0.82f };
-	static const float horNight[3] = { 0.055f, 0.080f, 0.160f }, horDusk[3] = { 0.96f, 0.57f, 0.36f };
-	static const float horDay[3] = { 0.66f, 0.80f, 0.93f };
+	static const float ambNight[3] = { 0.17f, 0.20f, 0.31f }, ambDusk[3] = { 0.40f, 0.31f, 0.46f };
+	static const float ambDay[3] = { 0.34f, 0.40f, 0.54f };
+	static const float zenNight[3] = { 0.015f, 0.025f, 0.075f }, zenDusk[3] = { 0.13f, 0.24f, 0.55f };
+	static const float zenDay[3] = { 0.14f, 0.38f, 0.80f };
+	static const float horNight[3] = { 0.055f, 0.080f, 0.160f }, horDusk[3] = { 1.00f, 0.58f, 0.30f };
+	static const float horDay[3] = { 0.64f, 0.79f, 0.93f };
 
 	/* The sun and the moon both fade out at the horizon, so the switch of the
 	 * light source cannot be seen. */
 	if (height > 0.0f) {
 		float colour[3];
 		blend3(colour, sunLow, sunHigh, noon);
-		const float strength = ramp(0.0f, 0.12f, height);
+		const float strength = ramp(0.0f, 0.12f, height) * (1.0f + 0.16f * golden);
 		for (int i = 0; i < 3; ++i)
 			o->sunColor[i] = colour[i] * strength;
 		o->light = o->sun;
-		o->shadow = 0.46f * ramp(0.02f, 0.25f, height);
+		o->shadow = (0.46f + 0.08f * golden) * ramp(0.02f, 0.25f, height);
 	} else {
 		const float strength = ramp(0.0f, 0.30f, o->moon.y) * o->night;
 		for (int i = 0; i < 3; ++i)
@@ -61,6 +67,15 @@ void daylight_compute(float hour, F3DSDaylight *o)
 	blend3(o->horizon, dusk, horDay, noon);
 	for (int i = 0; i < 3; ++i)
 		o->env[i] = clampf(lerpf(o->horizon[i], o->zenith[i], 0.35f) * 1.25f + 0.06f, 0.0f, 1.0f);
+
+	/* Scattered light: gold at the golden hour, pale white at noon. */
+	static const float glowGold[3] = { 1.00f, 0.60f, 0.28f }, glowNoon[3] = { 0.85f, 0.90f, 1.00f };
+	blend3(o->glow, glowNoon, glowGold, golden);
+	for (int i = 0; i < 3; ++i) {
+		o->glow[i] *= day;
+		/* Shade: the sky's own colour, darkened. */
+		o->shade[i] = clampf(o->ambient[i] * 0.30f + o->zenith[i] * 0.10f, 0.0f, 0.5f);
+	}
 }
 
 static void grey_toward(float c[3], float k, float darken)
@@ -82,6 +97,9 @@ void daylight_weather(F3DSDaylight *d, float cloud, float rain)
 	for (int i = 0; i < 3; ++i)
 		d->sunColor[i] *= 1.0f - 0.78f * k;
 	d->shadow *= 1.0f - 0.92f * k;
+	for (int i = 0; i < 3; ++i)
+		d->glow[i] *= 1.0f - 0.85f * k;
+	d->golden *= 1.0f - 0.6f * k;
 	for (int i = 0; i < 3; ++i)
 		d->env[i] = clampf(lerpf(d->horizon[i], d->zenith[i], 0.35f) * 1.25f + 0.06f, 0.0f, 1.0f);
 }

@@ -59,6 +59,8 @@ typedef struct {
 	int32_t traffic;       /* 0 none, 1 low, 2 normal: cars on the roads (not in races) */
 	int32_t raceOpponents; /* 1..5 */
 	int32_t raceLevel;     /* 0 easy, 1 medium, 2 hard */
+	/* Added in version 13. */
+	int32_t atmosphere;    /* 0 plain, 1 rich, 2 full: grading, sun glow, haze, god rays */
 } F3DSSettings;
 
 enum { F3DS_HAZE_COUNT = 4 };

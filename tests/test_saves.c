@@ -147,6 +147,20 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 12 files gain the atmosphere setting. */
+	snprintf(path, sizeof(path), "%s/v12.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 66;
+	a.traffic = 2;
+	a.atmosphere = 0;
+	CHECK(save_write(path, 0x46334453u, 12u, &a, offsetof(F3DSSettings, atmosphere), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 66 && b.traffic == 2 && b.atmosphere == 2);
+	b.atmosphere = 3;
+	CHECK(!settings_valid(&b));
+	b.atmosphere = 1;
+	CHECK(settings_valid(&b));
+
 	/* Version 11 files gain traffic and race options. */
 	snprintf(path, sizeof(path), "%s/v11.bin", dir);
 	settings_defaults(&a);

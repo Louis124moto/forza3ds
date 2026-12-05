@@ -350,3 +350,11 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] 11 types de moteur (physique + voix synthétisée distincte), affichés dans le choix de voiture (testé PC).
 - [x] Carrosseries galbées (5 anneaux de section, 8 stations), détails (poignées, joints de portes, échappements, clignotants, calandre, essuie-glaces, antenne), feu arrière en barre, vernis dégradé, 16 peintures. Vérifié dans l'émulateur (garage, 5 voitures).
 - [ ] Rendu en conduite et son moteur à juger sur console réelle (l'émulateur n'a pas d'audio).
+
+## Atmosphère et lumière
+- [x] Heure dorée par défaut (soleil bas, 17h), palette soleil/ambiance/zénith retravaillée
+- [x] Brume chaude vers le soleil, halo, rayons et reflets d'objectif (réglage Ambiance simple/riche/maximale)
+- [x] Ombres teintées (bleu froid), ombres plus douces
+- [x] Textures réalistes : plaques de terre, lichen/rouille, fissures, réparations et taches d'huile sur l'asphalte
+- [ ] Validation visuelle sur console (perf avec Ambiance maximale)
+- [ ] Idées : vignette/étalonnage, brume au sol à l'aube

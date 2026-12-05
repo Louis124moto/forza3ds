@@ -114,7 +114,11 @@ static void paint_ground(Image *im)
 			const float u = (float)x / im->width, v = (float)y / im->height;
 			float s = 0.50f + (tile_fbm(11, u, v, 4, 4) - 0.5f) * 0.34f +
 				(random01(12, x, y) - 0.5f) * 0.16f;
-			put(im, x, y, s * 0.99f, s * 1.02f, s * 0.97f, 1.0f);
+			/* Wide patches of dry, yellowed turf and of lush, deep green. */
+			const float hue = tile_fbm(15, u, v, 3, 3);
+			const float dry = smoothstepf((hue - 0.56f) / 0.16f), lush = smoothstepf((0.44f - hue) / 0.16f);
+			put(im, x, y, s * (0.99f + 0.16f * dry - 0.08f * lush), s * (1.02f + 0.02f * dry + 0.05f * lush),
+				s * (0.97f - 0.20f * dry - 0.06f * lush), 1.0f);
 		}
 	/* Bare soil showing through in wide, darker patches. */
 	for (int y = 0; y < im->height; ++y)
@@ -162,7 +166,16 @@ static void paint_rock(Image *im)
 				s = 0.40f + 0.13f * cut(strata, 0.44f) + 0.12f * cut(strata, 0.58f);
 			if (crack < (flat(im) ? 0.018f : 0.025f))
 				s *= flat(im) ? 0.45f : 0.68f;
-			put(im, x, y, s * 1.02f, s, s * 0.96f, 1.0f);
+			float r = s * 1.02f, g = s, b = s * 0.96f;
+			if (!flat(im)) {
+				/* Lichen and damp streaks: green in the hollows, rust in the cracks' neighbourhood. */
+				const float moss = smoothstepf((tile_fbm(25, u, v, 5, 4) - 0.60f) / 0.10f);
+				const float rust = smoothstepf((0.07f - crack) / 0.05f) * 0.5f;
+				r = lerpf(r, 0.42f * s * 2.0f, moss * 0.55f) * (1.0f + 0.10f * rust);
+				g = lerpf(g, 0.52f * s * 2.0f, moss * 0.55f);
+				b = lerpf(b, 0.26f * s * 2.0f, moss * 0.55f) * (1.0f - 0.10f * rust);
+			}
+			put(im, x, y, r, g, b, 1.0f);
 		}
 }
 
@@ -192,6 +205,19 @@ static void road_column(Image *im, int column)
 				/* Darker wheel tracks. */
 				if (fabsf(across - 0.29f) < 0.07f || fabsf(across - 0.71f) < 0.07f)
 					s -= 0.025f;
+				if (!flat(im)) {
+					/* Tar seams across the road, thin cracks, repaired patches and
+					 * oil dripped between the wheel tracks. */
+					if (y == 0)
+						s -= 0.045f;
+					if (fabsf(tile_fbm(37 + (uint32_t)column, across, along, 7, 3) - 0.5f) < 0.010f)
+						s -= 0.07f;
+					if (random01(38 + (uint32_t)column, 3, y / 9) > 0.93f && across > 0.12f && across < 0.45f)
+						s -= 0.028f;
+					if ((fabsf(across - 0.29f) < 0.05f || fabsf(across - 0.71f) < 0.05f) &&
+					    tile_fbm(39, across, along, 5, 3) > 0.62f)
+						s -= 0.035f;
+				}
 				r = s; g = s; b = s + 0.015f;
 				const bool edge = across < 0.075f || across > 0.925f;
 				const bool line = (edge && !(across < 0.035f || across > 0.965f));
