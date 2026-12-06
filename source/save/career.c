@@ -1,0 +1,368 @@
+#include "career.h"
+#include "save_io.h"
+#include "wreck.h"
+#include "world.h"
+#include <stdio.h>
+#include <string.h>
+
+#define CAREER_MAGIC 0x41433346u /* "F3CA" */
+#define CAREER_VERSION 1u
+
+typedef struct {
+	F3DSCareerData d;
+	int32_t selected;
+	uint8_t garage[CAREER_GARAGE_BYTES];
+} File;
+
+/* ---- prices ------------------------------------------------------------ */
+
+static int round_to(float v, int step) { return (int)(v / (float)step + 0.5f) * step; }
+
+int career_car_price(int car)
+{
+	F3DSVehicleDef d;
+	catalog_def((unsigned)car < F3DS_CAR_COUNT ? car : 0, &d);
+	const float kw = vehicle_peak_power_kw(&d);
+	return round_to(1200.0f + kw * 25.0f + kw * kw * 0.035f + (d.turboInstalled ? 800.0f : 0.0f), 50);
+}
+
+void career_starters(int out[3])
+{
+	int idx[F3DS_CAR_COUNT];
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i)
+		idx[i] = i;
+	for (int i = 1; i < F3DS_CAR_COUNT; ++i) { /* insertion sort by price, then index */
+		const int v = idx[i];
+		int j = i - 1;
+		while (j >= 0 && career_car_price(idx[j]) > career_car_price(v)) {
+			idx[j + 1] = idx[j];
+			--j;
+		}
+		idx[j + 1] = v;
+	}
+	for (int i = 0; i < 3; ++i)
+		out[i] = idx[i];
+}
+
+static const int PART_BASE[CAREER_PARTS] = { 300, 350, 600, 450, 800 };
+static const int TIRE_PRICE[F3DS_TIRE_COUNT] = { 0, 600, 1200, 2200, 900, 700 };
+
+int career_part_price(int part, int level)
+{
+	if (part < 0 || part >= CAREER_PARTS || level < 1)
+		return 0;
+	const double lv = level;
+	const double p = PART_BASE[part] * lv * (1.0 + lv / 5.0);
+	return p > 1.0e8 ? 100000000 : (int)p;
+}
+
+int career_stat_price(int stat, float from, float to)
+{
+	static const float RATE[CAREER_STATS] = { 10.0f, 0.5f, 1200.0f, 4000.0f };
+	if (stat < 0 || stat >= CAREER_STATS || !(to > from))
+		return 0;
+	const float v = (to - from) * RATE[stat];
+	return v > 1.0e8f ? 100000000 : (int)(v + 0.5f);
+}
+
+int career_turbo_price(void) { return 2500; }
+int career_tire_price(int type) { return (unsigned)type < F3DS_TIRE_COUNT ? TIRE_PRICE[type] : 0; }
+int career_paint_price(void) { return 150; }
+int career_rim_price(void) { return 120; }
+
+/* ---- life -------------------------------------------------------------- */
+
+void career_add_money(F3DSCareer *c, int amount)
+{
+	int64_t m = (int64_t)c->d.money + amount;
+	c->d.money = m < 0 ? 0 : m > CAREER_MONEY_MAX ? CAREER_MONEY_MAX : (int32_t)m;
+}
+
+static void own(F3DSCareer *c, F3DSGarage *g, int car)
+{
+	c->d.ownedCars |= 1u << car;
+	c->d.paintOwned |= 1u << catalog_visual(car)->defaultPaint;
+	c->d.rimOwned |= 1u;
+	garage_restore_car(g, car); /* restored: stock mechanics and paint */
+	const F3DSVehicleDef *d = &g->def[car];
+	c->d.tireOwned[car] |= 1u << d->tireType;
+	c->d.partLevel[car][0] = d->intakeLevel;
+	c->d.partLevel[car][1] = d->exhaustLevel;
+	c->d.partLevel[car][2] = d->camshaftLevel;
+	c->d.partLevel[car][3] = d->injectorLevel;
+	c->d.partLevel[car][4] = d->pistonLevel;
+	if (d->turboInstalled)
+		c->d.turboOwned |= 1u << car;
+	c->d.statMax[car][0] = d->torqueBase;
+	c->d.statMax[car][1] = d->maxRpm;
+	c->d.statMax[car][2] = d->turboBoostBar;
+	c->d.statMax[car][3] = d->tireGrip;
+	memset(&c->d.damage[car], 0, sizeof(c->d.damage[car]));
+}
+
+void career_new(F3DSCareer *c, F3DSGarage *g, uint32_t seed, int km, int starter)
+{
+	memset(c, 0, sizeof(*c));
+	garage_defaults(g);
+	c->active = true;
+	c->d.seed = seed;
+	c->d.genVersion = WORLD_GEN_VERSION;
+	c->d.islandKm = km;
+	c->d.money = CAREER_START_MONEY;
+	if ((unsigned)starter >= F3DS_CAR_COUNT)
+		starter = 0;
+	own(c, g, starter);
+	g->selected = starter;
+}
+
+bool career_owns(const F3DSCareer *c, int car)
+{
+	return (unsigned)car < F3DS_CAR_COUNT && (c->d.ownedCars >> car & 1u);
+}
+
+int career_buy_car(F3DSCareer *c, F3DSGarage *g, int car)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT || career_owns(c, car))
+		return 1;
+	const int price = career_car_price(car);
+	if (c->d.money < price)
+		return 2;
+	career_add_money(c, -price);
+	own(c, g, car);
+	return 0;
+}
+
+/* Cost of going from one setup to another, and the ownership it creates. */
+static int64_t purchase(const F3DSCareer *c, int car, const F3DSGarage *before, const F3DSGarage *after,
+	F3DSCareerData *grant)
+{
+	const F3DSVehicleDef *b = &before->def[car], *a = &after->def[car];
+	const int now[CAREER_PARTS] = { a->intakeLevel, a->exhaustLevel, a->camshaftLevel, a->injectorLevel,
+		a->pistonLevel };
+	int64_t cost = 0;
+	(void)b;
+	for (int p = 0; p < CAREER_PARTS; ++p)
+		for (int l = c->d.partLevel[car][p] + 1; l <= now[p]; ++l) {
+			cost += career_part_price(p, l);
+			if (cost > CAREER_MONEY_MAX * 2LL)
+				break;
+		}
+	for (int p = 0; p < CAREER_PARTS; ++p)
+		if (now[p] > grant->partLevel[car][p])
+			grant->partLevel[car][p] = now[p];
+	const float stat[CAREER_STATS] = { a->torqueBase, a->maxRpm, a->turboBoostBar, a->tireGrip };
+	for (int k = 0; k < CAREER_STATS; ++k) {
+		cost += career_stat_price(k, c->d.statMax[car][k], stat[k]);
+		if (stat[k] > grant->statMax[car][k])
+			grant->statMax[car][k] = stat[k];
+	}
+	if (a->turboInstalled && !(c->d.turboOwned >> car & 1u)) {
+		cost += career_turbo_price();
+		grant->turboOwned |= 1u << car;
+	}
+	if (!(c->d.tireOwned[car] >> a->tireType & 1u)) {
+		cost += career_tire_price(a->tireType);
+		grant->tireOwned[car] |= 1u << a->tireType;
+	}
+	const int paint = after->paint[car], rim = after->rim[car];
+	if (!(c->d.paintOwned >> paint & 1u)) {
+		cost += career_paint_price();
+		grant->paintOwned |= 1u << paint;
+	}
+	if (!(c->d.rimOwned >> rim & 1u)) {
+		cost += career_rim_price();
+		grant->rimOwned |= 1u << rim;
+	}
+	return cost;
+}
+
+bool career_adjust(F3DSCareer *c, F3DSGarage *g, F3DSWorkshopPage page, int item, int dir, char msg[48])
+{
+	msg[0] = '\0';
+	const int car = g->selected;
+	if (!career_owns(c, car))
+		return false;
+	static F3DSGarage before; /* too large for the 3DS main thread stack */
+	before = *g;
+	if (!workshop_adjust(g, page, item, dir))
+		return false;
+	F3DSCareerData grant = c->d;
+	const int64_t cost = purchase(c, car, &before, g, &grant);
+	if (cost > c->d.money) {
+		*g = before;
+		snprintf(msg, 48, "Trop cher : %d (il manque %d)", (int)cost, (int)(cost - c->d.money));
+		return false;
+	}
+	if (cost > 0) {
+		c->d.ownedCars = grant.ownedCars;
+		memcpy(c->d.partLevel, grant.partLevel, sizeof(c->d.partLevel));
+		memcpy(c->d.statMax, grant.statMax, sizeof(c->d.statMax));
+		c->d.turboOwned = grant.turboOwned;
+		memcpy(c->d.tireOwned, grant.tireOwned, sizeof(c->d.tireOwned));
+		c->d.paintOwned = grant.paintOwned;
+		c->d.rimOwned = grant.rimOwned;
+		career_add_money(c, -(int)cost);
+		snprintf(msg, 48, "Acheté : -%d", (int)cost);
+	}
+	return true;
+}
+
+/* ---- damage ------------------------------------------------------------ */
+
+int career_repair_cost(const F3DSVehicleState *s)
+{
+	float cost = 0.0f;
+	const int dents = s->dentCount < 0 ? 0 : s->dentCount > F3DS_DENTS ? F3DS_DENTS : s->dentCount;
+	for (int i = 0; i < dents; ++i)
+		cost += 120.0f + 900.0f * clampf(s->dent[i].depth, 0.0f, 0.6f);
+	for (int i = 0; i < 4; ++i)
+		cost += 500.0f * clampf(s->damage[i], 0.0f, 1.0f);
+	return round_to(cost, 10);
+}
+
+void career_store_damage(F3DSCareer *c, int car, const F3DSVehicleState *s)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT)
+		return;
+	F3DSCareerDamage *d = &c->d.damage[car];
+	memset(d, 0, sizeof(*d));
+	d->dentCount = s->dentCount < 0 ? 0 : s->dentCount > F3DS_DENTS ? F3DS_DENTS : s->dentCount;
+	memcpy(d->dent, s->dent, sizeof(d->dent));
+	memcpy(d->corner, s->damage, sizeof(d->corner));
+}
+
+void career_apply_damage(const F3DSCareer *c, int car, F3DSVehicleState *s)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT)
+		return;
+	const F3DSCareerDamage *d = &c->d.damage[car];
+	s->dentCount = d->dentCount;
+	memcpy(s->dent, d->dent, sizeof(s->dent));
+	memcpy(s->damage, d->corner, sizeof(s->damage));
+}
+
+int career_repair(F3DSCareer *c, int car, F3DSVehicleState *s)
+{
+	const int cost = career_repair_cost(s);
+	if (cost <= 0 && s->dentCount == 0)
+		return 1;
+	if (cost > c->d.money)
+		return 2;
+	career_add_money(c, -cost);
+	s->dentCount = 0;
+	memset(s->dent, 0, sizeof(s->dent));
+	memset(s->damage, 0, sizeof(s->damage));
+	career_store_damage(c, car, s);
+	return 0;
+}
+
+/* ---- winnings ---------------------------------------------------------- */
+
+int career_race_reward(int mode, int place, int racers, int level, float lengthM, bool newRecord, bool firstRun)
+{
+	static const float PLACE[6] = { 1.0f, 0.6f, 0.4f, 0.25f, 0.15f, 0.10f };
+	static const float LEVEL[3] = { 0.7f, 1.0f, 1.4f };
+	const float base = 200.0f + 220.0f * clampf(lengthM, 0.0f, 40000.0f) / 1000.0f;
+	float v;
+	if (mode == 0) { /* race */
+		const int p = place < 1 ? 0 : place > 6 ? 5 : place - 1;
+		const int n = racers < 1 ? 1 : racers > 5 ? 5 : racers;
+		v = base * PLACE[p] * LEVEL[level < 0 ? 0 : level > 2 ? 2 : level] * (0.6f + 0.08f * (float)n);
+	} else {         /* time trial: a modest sum, more for a better time */
+		v = base * 0.35f * (firstRun ? 1.0f : 0.3f);
+		if (newRecord)
+			v += base * 0.35f;
+	}
+	return round_to(v, 10);
+}
+
+/* ---- abandoned cars ---------------------------------------------------- */
+
+bool career_wreck_known(const F3DSCareer *c, uint32_t key)
+{
+	for (int i = 0; i < c->d.wreckCount; ++i)
+		if (c->d.wreck[i] == key)
+			return true;
+	return false;
+}
+
+F3DSWreckResult career_wreck_found(F3DSCareer *c, F3DSGarage *g, uint32_t key, int car)
+{
+	F3DSWreckResult r = { false, false, 0 };
+	if (career_wreck_known(c, key) || c->d.wreckCount >= CAREER_WRECKS_MAX)
+		return r;
+	c->d.wreck[c->d.wreckCount++] = key;
+	r.isNew = true;
+	if (!career_owns(c, car)) {
+		own(c, g, car);
+		r.gotCar = true;
+	} else {
+		r.money = round_to((float)career_car_price(car) * 0.08f, 10);
+		career_add_money(c, r.money);
+	}
+	return r;
+}
+
+/* ---- the save ---------------------------------------------------------- */
+
+static bool valid(const void *p)
+{
+	const File *f = p;
+	const F3DSCareerData *d = &f->d;
+	if (d->genVersion == 0 || d->islandKm < WORLD_KM_MIN || d->islandKm > WORLD_KM_MAX ||
+	    d->money < 0 || d->money > CAREER_MONEY_MAX || d->wreckCount < 0 || d->wreckCount > CAREER_WRECKS_MAX ||
+	    d->ownedCars == 0 || (d->ownedCars >> F3DS_CAR_COUNT) != 0 || d->races < 0 || d->wins < 0 ||
+	    f->selected < 0 || f->selected >= F3DS_CAR_COUNT || !(d->ownedCars >> f->selected & 1u))
+		return false;
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i) {
+		for (int p = 0; p < CAREER_PARTS; ++p)
+			if (d->partLevel[i][p] < 0)
+				return false;
+		for (int k = 0; k < CAREER_STATS; ++k)
+			if (!isfinite(d->statMax[i][k]) || d->statMax[i][k] < 0.0f)
+				return false;
+		if (d->damage[i].dentCount < 0 || d->damage[i].dentCount > F3DS_DENTS ||
+		    d->tireOwned[i] >> F3DS_TIRE_COUNT != 0)
+			return false;
+	}
+	if (d->paintOwned >> F3DS_PAINT_COUNT != 0 || d->rimOwned >> F3DS_RIM_COUNT != 0)
+		return false;
+	if (d->hasPos && (!isfinite(d->posX) || !isfinite(d->posZ) || !isfinite(d->yaw)))
+		return false;
+	static F3DSGarage tmp;
+	return garage_blob_read(&tmp, f->garage, sizeof(f->garage));
+}
+
+bool career_save(const F3DSCareer *c, const F3DSGarage *g, const char *path)
+{
+	if (garage_blob_size() > CAREER_GARAGE_BYTES)
+		return false;
+	static File f;
+	memset(&f, 0, sizeof(f));
+	f.d = c->d;
+	f.selected = g->selected;
+	if (!garage_blob_write(g, f.garage, sizeof(f.garage)))
+		return false;
+	return save_write(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid);
+}
+
+bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
+{
+	static File f;
+	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid))
+		return false;
+	static F3DSGarage tmp;
+	if (!garage_blob_read(&tmp, f.garage, sizeof(f.garage)))
+		return false;
+	memset(c, 0, sizeof(*c));
+	c->d = f.d;
+	c->active = true;
+	*g = tmp;
+	return true;
+}
+
+bool career_exists(const char *path)
+{
+	static File f;
+	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid);
+}

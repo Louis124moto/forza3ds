@@ -15,7 +15,7 @@ source/physics/collision.c source/vehicle/vehicle.c source/vehicle/engines.c sou
 source/world/world.c source/world/roadnet.c source/world/traffic.c source/world/race.c source/world/groundref.c source/world/props.c source/generation/noise.c
 source/generation/gen_relief.c source/generation/gen_water.c source/generation/gen_sites.c
 source/generation/gen_roads.c source/generation/gen_ramps.c source/generation/gen_buildings.c
-source/generation/generate.c source/save/save_io.c source/save/settings.c source/save/garage.c
+source/generation/generate.c source/save/save_io.c source/save/settings.c source/save/garage.c source/save/career.c
 source/ui/workshop.c source/ui/canvas.c source/ui/screens.c source/ui/mapimage.c source/render/camera.c
 source/assets/objmodel.c source/vehicle/custom.c source/render/meshbuild.c source/render/meshes.c source/render/textures.c source/render/daylight.c
 source/render/effects.c source/render/sectormesh.c source/render/stream.c source/render/scene.c source/render/tunnelmesh.c source/world/weather.c source/audio/synth.c source/audio/ambience.c source/audio/surroundings.c"

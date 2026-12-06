@@ -17,4 +17,9 @@ void garage_restore_car(F3DSGarage *g, int car);
 bool garage_load(F3DSGarage *g, const char *path);
 bool garage_save(const F3DSGarage *g, const char *path);
 
+/* The same record as a block of bytes, for files that hold more than the garage. */
+size_t garage_blob_size(void);
+bool garage_blob_write(const F3DSGarage *g, void *out, size_t size);
+bool garage_blob_read(F3DSGarage *g, const void *blob, size_t size);
+
 #endif

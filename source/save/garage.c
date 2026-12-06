@@ -131,13 +131,12 @@ bool garage_load(F3DSGarage *g, const char *path)
 		unpack(old.car, GARAGE_V1_CARS, old.selected, g, true);
 }
 
-bool garage_save(const F3DSGarage *g, const char *path)
+static void pack(const F3DSGarage *g, File *f)
 {
-	static File f;
-	memset(&f, 0, sizeof(f));
-	f.selected = g->selected;
+	memset(f, 0, sizeof(*f));
+	f->selected = g->selected;
 	for (int i = 0; i < F3DS_CAR_COUNT; ++i) {
-		Record *r = &f.car[i];
+		Record *r = &f->car[i];
 		const F3DSVehicleDef *d = &g->def[i];
 		COPY_FIELDS(r, d);
 		r->tireType = d->tireType;
@@ -146,5 +145,32 @@ bool garage_save(const F3DSGarage *g, const char *path)
 		r->paint = g->paint[i];
 		r->rim = g->rim[i];
 	}
+}
+
+bool garage_save(const F3DSGarage *g, const char *path)
+{
+	static File f;
+	pack(g, &f);
 	return save_write(path, GARAGE_MAGIC, GARAGE_VERSION, &f, sizeof(f), valid_payload);
+}
+
+size_t garage_blob_size(void) { return sizeof(File); }
+
+bool garage_blob_write(const F3DSGarage *g, void *out, size_t size)
+{
+	if (size < sizeof(File))
+		return false;
+	static File f;
+	pack(g, &f);
+	memcpy(out, &f, sizeof(f));
+	return true;
+}
+
+bool garage_blob_read(F3DSGarage *g, const void *blob, size_t size)
+{
+	if (size < sizeof(File))
+		return false;
+	static File f;
+	memcpy(&f, blob, sizeof(f));
+	return unpack(f.car, F3DS_CAR_COUNT, f.selected, g, false);
 }

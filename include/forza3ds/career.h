@@ -1,0 +1,98 @@
+/* Forza3DS - Progression mode: money, the cars owned, what has been bought for
+ * them, damage until a paid repair, abandoned cars found on the island and
+ * race winnings. One manual save holds all of it, with the island. Kept apart
+ * from the Free mode garage. Hardware independent. */
+#ifndef F3DS_CAREER_H
+#define F3DS_CAREER_H
+
+#include "garage.h"
+#include "workshop.h"
+
+#define CAREER_WRECKS_MAX 64
+#define CAREER_PARTS 5            /* intake, exhaust, camshaft, injectors, pistons */
+#define CAREER_STATS 4            /* torque, max rpm, boost pressure, tyre grip */
+#define CAREER_GARAGE_BYTES 6144
+#define CAREER_MONEY_MAX 99999999
+#define CAREER_START_MONEY 1000
+
+typedef struct {
+	int32_t dentCount;
+	F3DSDent dent[F3DS_DENTS];
+	float corner[4];
+} F3DSCareerDamage;
+
+typedef struct {
+	/* The island of this career. */
+	uint32_t seed, genVersion;
+	int32_t islandKm;
+	/* Economy. */
+	int32_t money;
+	uint32_t ownedCars, paintOwned, rimOwned, turboOwned;
+	uint32_t tireOwned[F3DS_CAR_COUNT];
+	int32_t partLevel[F3DS_CAR_COUNT][CAREER_PARTS];
+	float statMax[F3DS_CAR_COUNT][CAREER_STATS]; /* highest values paid for */
+	F3DSCareerDamage damage[F3DS_CAR_COUNT];
+	/* Discoveries. */
+	uint32_t wreck[CAREER_WRECKS_MAX];
+	int32_t wreckCount;
+	/* Where the player was. */
+	int32_t hasPos;
+	float posX, posZ, yaw;
+	int32_t races, wins;
+} F3DSCareerData;
+
+typedef struct {
+	F3DSCareerData d;
+	bool active;
+} F3DSCareer;
+
+/* --- prices ------------------------------------------------------------- */
+int career_car_price(int car);
+/* The three cheapest cars: the ones to start with. */
+void career_starters(int out[3]);
+int career_part_price(int part, int level);       /* one step, to reach "level" */
+int career_turbo_price(void);
+int career_tire_price(int type);
+int career_paint_price(void);
+/* Price of raising a stat from one value to a higher one (0 when not higher). */
+int career_stat_price(int stat, float from, float to);
+int career_rim_price(void);
+
+/* --- life of a career --------------------------------------------------- */
+/* A fresh career: the three-way choice has been made, garage reset. */
+void career_new(F3DSCareer *c, F3DSGarage *garage, uint32_t seed, int islandKm, int starter);
+bool career_owns(const F3DSCareer *c, int car);
+/* 0 bought, 1 already owned, 2 too expensive. */
+int career_buy_car(F3DSCareer *c, F3DSGarage *garage, int car);
+
+/* Workshop change under the rules of a career: raising what has to be bought
+ * (engine parts, turbo, torque, revs, boost, tyres and grip, paint, rims) is paid for once, lowering and
+ * settings are free, and what was bought stays bought. false when nothing
+ * changed; msg then says why (too expensive) or what was paid. */
+bool career_adjust(F3DSCareer *c, F3DSGarage *garage, F3DSWorkshopPage page, int item, int dir, char msg[48]);
+
+/* --- damage ------------------------------------------------------------- */
+int career_repair_cost(const F3DSVehicleState *s);
+void career_store_damage(F3DSCareer *c, int car, const F3DSVehicleState *s);
+void career_apply_damage(const F3DSCareer *c, int car, F3DSVehicleState *s);
+/* Pays and clears the damage of the car. 0 done, 1 nothing to repair, 2 too expensive. */
+int career_repair(F3DSCareer *c, int car, F3DSVehicleState *s);
+
+/* --- winnings ----------------------------------------------------------- */
+int career_race_reward(int mode, int place, int racers, int level, float lengthM, bool newRecord, bool firstRun);
+void career_add_money(F3DSCareer *c, int amount);
+
+/* --- abandoned cars ----------------------------------------------------- */
+bool career_wreck_known(const F3DSCareer *c, uint32_t key);
+typedef struct { bool isNew; bool gotCar; int money; } F3DSWreckResult;
+/* Records the find. The car is owned from now on, restored; a car already
+ * owned brings the value of its parts instead. */
+F3DSWreckResult career_wreck_found(F3DSCareer *c, F3DSGarage *garage, uint32_t key, int car);
+
+/* --- the save ----------------------------------------------------------- */
+bool career_save(const F3DSCareer *c, const F3DSGarage *garage, const char *path);
+/* Fills c (active) and the garage. false when there is no valid save. */
+bool career_load(F3DSCareer *c, F3DSGarage *garage, const char *path);
+bool career_exists(const char *path);
+
+#endif
