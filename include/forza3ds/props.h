@@ -62,6 +62,11 @@ typedef struct {
 	uint8_t shape;
 } F3DSCollider;
 
+/* Abandoned cars (Progression): how likely a car is to be found in a biome, 0 to 4,
+ * and the car picked for a roll between 0 and 1 (-1 where none lives). */
+int wreck_weight(int car, F3DSBiome biome);
+int wreck_car_for_biome(F3DSBiome biome, float roll);
+
 /* Everything standing in one sector. */
 void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out);
 /* The plant or rock of cell (gi, gj) of the island-wide grid, if there is one. */

@@ -8,7 +8,7 @@
 #include "garage.h"
 #include "workshop.h"
 
-#define CAREER_WRECKS_MAX 64
+#define CAREER_WRECKS_MAX 256
 #define CAREER_PARTS 5            /* intake, exhaust, camshaft, injectors, pistons */
 #define CAREER_STATS 4            /* torque, max rpm, boost pressure, tyre grip */
 #define CAREER_GARAGE_BYTES 6144

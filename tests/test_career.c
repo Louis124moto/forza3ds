@@ -1,6 +1,7 @@
 #include "test.h"
 #include "career.h"
 #include "wreck.h"
+#include "props.h"
 #include "world.h"
 #include <stdio.h>
 #include <string.h>
@@ -194,10 +195,6 @@ static void test_rewards(void)
 static void test_wrecks(void)
 {
 	fresh(0);
-	int hits = 0;
-	for (int i = 0; i < 400; ++i)
-		hits += wreck_is(i * 13.7f, i * 7.1f - 300.0f);
-	CHECK(hits > 60 && hits < 140);
 	CHECK(wreck_key(10.0f, 20.0f) == wreck_key(10.0f, 20.0f) && wreck_key(10.0f, 20.0f) != wreck_key(10.0f, 21.0f));
 	const uint32_t key = wreck_key(55.5f, -12.0f);
 	int other = 0;
@@ -277,4 +274,70 @@ void test_career(const char *dir)
 	test_rewards();
 	test_wrecks();
 	test_save(dir);
+}
+
+/* Abandoned cars: spread over the island, fitting the biome. */
+void test_wreck_placement(void)
+{
+	static F3DSWorld w;
+	CHECK(world_generate(&w, 31337u, 31337u, 4, NULL, NULL));
+	w.wrecks = 1;
+	static F3DSSector sec;
+	int sectors = 0, found = 0, kinds[F3DS_BIOME_COUNT][F3DS_CAR_COUNT];
+	memset(kinds, 0, sizeof(kinds));
+	for (int sz = 0; sz < w.sectors; ++sz)
+		for (int sx = 0; sx < w.sectors; ++sx) {
+			props_build(&w, sx, sz, &sec);
+			++sectors;
+			int here = 0;
+			for (int k = 0; k < sec.propCount; ++k) {
+				const F3DSProp *p = &sec.props[k];
+				if (!(p->flags & F3DS_PROP_WRECK))
+					continue;
+				++here;
+				CHECK(p->kind == F3DS_PROP_CAR && p->variant < F3DS_CAR_COUNT);
+				const F3DSBiome b = world_biome(&w, p->x, p->z);
+				CHECKF(wreck_weight(p->variant, b) > 0, "car %d in biome %d", p->variant, b);
+				CHECK(world_water_level(&w, p->x, p->z) == WORLD_DRY && world_terrain_height(&w, p->x, p->z) > 0.9f);
+				++kinds[b][p->variant];
+				/* The key of a position is stable. */
+				CHECK(wreck_key(p->x, p->z) == wreck_key(p->x, p->z));
+			}
+			CHECK(here <= 1);
+			found += here;
+		}
+	/* About a third of the sectors, not all in one corner, and not the same car everywhere. */
+	CHECKF(found > sectors / 8 && found < sectors / 2, "%d wrecks in %d sectors", found, sectors);
+	int models = 0;
+	for (int c = 0; c < F3DS_CAR_COUNT; ++c) {
+		int any = 0;
+		for (int b = 0; b < F3DS_BIOME_COUNT; ++b) any += kinds[b][c];
+		models += any > 0;
+	}
+	CHECKF(models >= 4, "%d models", models);
+	/* The same island always has them in the same places; without wrecks there are none. */
+	static F3DSSector again;
+	props_build(&w, 5, 5, &sec);
+	props_build(&w, 5, 5, &again);
+	CHECK(sec.propCount == again.propCount && !memcmp(sec.props, again.props, sizeof(F3DSProp) * sec.propCount));
+	w.wrecks = 0;
+	for (int sz = 0; sz < w.sectors; ++sz)
+		for (int sx = 0; sx < w.sectors; ++sx) {
+			props_build(&w, sx, sz, &sec);
+			for (int k = 0; k < sec.propCount; ++k)
+				CHECK(!(sec.props[k].flags & F3DS_PROP_WRECK));
+		}
+	/* The kind of country decides the car. */
+	for (int c = 0; c < F3DS_CAR_COUNT; ++c) {
+		CHECK(wreck_weight(c, F3DS_BIOME_OCEAN) == 0 && wreck_weight(c, F3DS_BIOME_LAKE) == 0);
+	}
+	CHECK(wreck_car_for_biome(F3DS_BIOME_OCEAN, 0.5f) < 0);
+	int sup = 0;
+	for (int i = 0; i < 100; ++i) {
+		const int c = wreck_car_for_biome(F3DS_BIOME_FOREST, i / 100.0f);
+		CHECK(c >= 0);
+		sup += catalog_visual(c)->style == F3DS_BODY_SUPERCAR;
+	}
+	CHECK(sup == 0);
+	world_free(&w);
 }

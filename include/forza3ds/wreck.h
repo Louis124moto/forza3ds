@@ -1,5 +1,5 @@
-/* Forza3DS - which parked cars are abandoned ones (Progression mode): decided
- * from the position alone, so scenery and discovery always agree. */
+/* Forza3DS - abandoned cars (Progression mode): they are placed by the
+ * scenery (props.c); the key of one, made from its position, names it in the save. */
 #ifndef F3DS_WRECK_H
 #define F3DS_WRECK_H
 
@@ -13,12 +13,6 @@ static inline uint32_t wreck_key(float x, float z)
 	h *= 2246822519u;
 	h ^= h >> 13;
 	return h | 1u;
-}
-
-/* About one parked car in four. */
-static inline bool wreck_is(float x, float z)
-{
-	return ((wreck_key(x, z) >> 7) & 3u) == 0;
 }
 
 #endif

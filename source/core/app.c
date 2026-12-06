@@ -1,5 +1,6 @@
 #include "app.h"
 #include "wreck.h"
+#include "worldcache.h"
 #include "physics.h"
 #include "groundref.h"
 #include "daylight.h"
@@ -279,6 +280,7 @@ void app_init(F3DSApp *app, const char *dataDir)
 	models_load_saved(app);
 	snprintf(app->recordsPath, sizeof(app->recordsPath), "%s/saves/records.bin", dataDir);
 	snprintf(app->careerPath, sizeof(app->careerPath), "%s/saves/career.bin", dataDir);
+	snprintf(app->worldCachePath, sizeof(app->worldCachePath), "%s/saves/island_cache.bin", dataDir);
 	app->careerSave = career_exists(app->careerPath);
 	records_clear(&app->records);
 	records_load(&app->records, app->recordsPath);
@@ -308,10 +310,17 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	for (;; --km) {
 		if (km < WORLD_KM_MIN)
 			return false;
-		if (!world_generate(&app->world, seed, seed, km, progress, user))
+		bool cached = world_cache_load(&app->world, seed, seed, km, app->worldCachePath);
+		if (cached && progress)
+			progress(user, 100, "Île lue depuis la carte SD");
+		if (!cached && !world_generate(&app->world, seed, seed, km, progress, user))
 			continue;
-		if (map_images_build(&app->map, &app->world))
+		if (map_images_build(&app->map, &app->world)) {
+			/* An island that had to be made is kept for the next start. */
+			if (!cached)
+				world_cache_save(&app->world, app->worldCachePath);
 			break;
+		}
 		world_free(&app->world);
 	}
 	if (km != wanted) {

@@ -29,6 +29,8 @@ int main(void)
 	test_race();
 	test_objmodel(dir);
 	test_career(dir);
+	test_worldcache(dir);
+	test_wreck_placement();
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }

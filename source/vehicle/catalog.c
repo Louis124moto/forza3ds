@@ -19,6 +19,22 @@ static const F3DSCarInfo s_info[F3DS_CAR_COUNT] = {
 	{ "Koi Van",       "Fourgon haut, lourd et pataud" },
 	{ "Kame 1200",     "Ancienne propulsion, freins modestes" },
 	{ "Ookami Drift",  "Coupé turbo préparé pour la glisse" },
+	{ "Tora GTI",      "Hot hatch turbo, traction avant" },
+	{ "Hibari Truck", "Mini camionnette, benne minuscule" },
+	{ "Washi V6",      "SUV familial 4 roues motrices" },
+	{ "Kiji Berline",  "Berline raisonnable, traction avant" },
+	{ "Taka Éclair",   "Roadster électrique, couple immédiat" },
+	{ "Fugu Muscle",   "Muscle car V8, queue lâche" },
+	{ "Karasu R",      "Coupé biturbo 4 roues motrices" },
+	{ "Tsuru Retro", "Petite ancienne, légère et fragile" },
+	{ "Usagi Volt",    "Fourgon électrique, silencieux" },
+	{ "Hebi V8",       "Supercar V8 central, agile" },
+	{ "Ushi Pick-up", "Pick-up essence, gros bruit" },
+	{ "Saru Rallye",   "Compacte de rallye, 4 roues motrices" },
+	{ "Hachi Cross",   "Buggy électrique, vif et léger" },
+	{ "Same Break V6", "Break turbo, 4 roues motrices" },
+	{ "Kirin GT",      "Grand tourisme turbo V8" },
+	{ "Nezumi EV",     "Citadine électrique minuscule" },
 };
 
 #define V(hw, hl, fy, by, ry, cf, cr, rf, rr, whw, sx, ey, ez, nd, td, st, tr, paint) \
@@ -65,6 +81,38 @@ static const F3DSCarVisual s_visual[F3DS_CAR_COUNT] = {
 	V(0.92f, 2.18f, 0.24f, 0.82f, 1.34f, 0.58f, -1.32f, 0.02f, -0.82f, 0.14f, -0.38f, 1.14f, -0.34f,
 	  0.13f, 0.02f, F3DS_BODY_COUPE,
 	  F3DS_TRIM_WING | F3DS_TRIM_FLARES | F3DS_TRIM_STRIPES | F3DS_TRIM_SCOOP, 5),
+	V(0.88f, 1.96f, 0.27f, 0.88f, 1.46f, 0.58f, -1.45f, 0.08f, -1.22f, 0.12f, -0.36f, 1.22f, -0.26f,
+	  0.12f, 0.00f, F3DS_BODY_HATCH, F3DS_TRIM_LIP | F3DS_TRIM_STRIPES | F3DS_TRIM_LIGHT_POD, 0),
+	V(0.70f, 1.62f, 0.36f, 0.92f, 1.64f, 0.86f, -0.45f, 0.60f, -0.40f, 0.09f, -0.28f, 1.42f, 0.00f,
+	  0.14f, 0.00f, F3DS_BODY_PICKUP, F3DS_TRIM_TWO_TONE | F3DS_TRIM_ROUND_LIGHTS, 2),
+	V(0.96f, 2.28f, 0.44f, 1.14f, 1.84f, 0.70f, -2.06f, 0.30f, -2.00f, 0.15f, -0.42f, 1.60f, -0.14f,
+	  0.07f, 0.00f, F3DS_BODY_SUV, F3DS_TRIM_ROOF_RACK | F3DS_TRIM_FLARES, 12),
+	V(0.88f, 2.22f, 0.29f, 0.88f, 1.42f, 0.66f, -1.34f, 0.12f, -0.86f, 0.12f, -0.37f, 1.20f, -0.20f,
+	  0.10f, 0.02f, F3DS_BODY_SEDAN, F3DS_TRIM_ROUND_LIGHTS, 13),
+	V(0.86f, 1.92f, 0.24f, 0.76f, 1.18f, 0.46f, -1.02f, 0.02f, -0.28f, 0.12f, -0.34f, 1.06f, -0.40f,
+	  0.14f, 0.05f, F3DS_BODY_ROADSTER, F3DS_TRIM_LIP | F3DS_TRIM_STRIPES, 10),
+	V(1.00f, 2.48f, 0.30f, 0.92f, 1.40f, 0.30f, -1.60f, -0.30f, -1.10f, 0.17f, -0.43f, 1.18f, -0.60f,
+	  0.06f, 0.04f, F3DS_BODY_MUSCLE, F3DS_TRIM_STRIPES | F3DS_TRIM_SCOOP | F3DS_TRIM_WING, 14),
+	V(0.93f, 2.20f, 0.23f, 0.84f, 1.34f, 0.56f, -1.30f, 0.02f, -0.80f, 0.15f, -0.38f, 1.14f, -0.34f,
+	  0.13f, 0.02f, F3DS_BODY_COUPE, F3DS_TRIM_WING | F3DS_TRIM_FLARES | F3DS_TRIM_SCOOP, 12),
+	V(0.78f, 1.86f, 0.35f, 0.90f, 1.50f, 0.46f, -1.15f, 0.10f, -0.90f, 0.09f, -0.32f, 1.24f, -0.34f,
+	  0.05f, 0.04f, F3DS_BODY_CLASSIC, F3DS_TRIM_ROUND_LIGHTS | F3DS_TRIM_LIP, 3),
+	V(0.95f, 2.40f, 0.40f, 1.16f, 2.16f, 1.60f, -2.32f, 1.10f, -2.30f, 0.12f, -0.44f, 1.72f, 0.70f,
+	  0.20f, 0.00f, F3DS_BODY_VAN, F3DS_TRIM_ROOF_RACK | F3DS_TRIM_TWO_TONE, 2),
+	V(1.00f, 2.24f, 0.17f, 0.70f, 1.12f, 0.95f, -0.80f, 0.15f, -0.40f, 0.17f, -0.40f, 0.95f, 0.00f,
+	  0.22f, 0.00f, F3DS_BODY_SUPERCAR, F3DS_TRIM_WING | F3DS_TRIM_FLARES | F3DS_TRIM_STRIPES, 3),
+	V(1.00f, 2.66f, 0.52f, 1.18f, 1.90f, 0.98f, -0.64f, 0.54f, -0.58f, 0.16f, -0.44f, 1.62f, 0.10f,
+	  0.07f, 0.00f, F3DS_BODY_PICKUP, F3DS_TRIM_ROLL_BAR | F3DS_TRIM_LIGHT_POD | F3DS_TRIM_FLARES, 5),
+	V(0.90f, 1.94f, 0.36f, 0.98f, 1.56f, 0.58f, -1.52f, 0.10f, -1.30f, 0.14f, -0.38f, 1.30f, -0.26f,
+	  0.10f, 0.00f, F3DS_BODY_HATCH, F3DS_TRIM_WING | F3DS_TRIM_FLARES | F3DS_TRIM_LIGHT_POD, 1),
+	V(0.84f, 1.66f, 0.46f, 0.80f, 1.62f, 0.52f, -0.82f, 0.16f, -0.60f, 0.17f, -0.32f, 1.32f, -0.30f,
+	  0.12f, 0.00f, F3DS_BODY_BUGGY, F3DS_TRIM_ROLL_BAR | F3DS_TRIM_ROUND_LIGHTS, 4),
+	V(0.92f, 2.40f, 0.31f, 0.92f, 1.50f, 0.72f, -2.18f, 0.16f, -2.06f, 0.14f, -0.38f, 1.27f, -0.20f,
+	  0.10f, 0.00f, F3DS_BODY_WAGON, F3DS_TRIM_ROOF_RACK | F3DS_TRIM_SCOOP | F3DS_TRIM_FLARES, 13),
+	V(0.99f, 2.46f, 0.24f, 0.80f, 1.30f, 0.30f, -1.36f, -0.28f, -0.92f, 0.16f, -0.42f, 1.10f, -0.62f,
+	  0.14f, 0.05f, F3DS_BODY_GT, F3DS_TRIM_LIP | F3DS_TRIM_FLARES, 15),
+	V(0.70f, 1.52f, 0.30f, 0.94f, 1.70f, 0.78f, -1.40f, 0.46f, -1.36f, 0.08f, -0.29f, 1.42f, -0.05f,
+	  0.16f, 0.00f, F3DS_BODY_KEI, F3DS_TRIM_ROUND_LIGHTS, 10),
 };
 
 const F3DSCarInfo *catalog_info(int car)
@@ -248,6 +296,70 @@ static const Spec s_spec[F3DS_CAR_COUNT] = {
 	{ 1270, 0.53f, 0.318f, 2.57f, 1.56f, 0.46f, 0.74f, 0.45f, 15000, 11000,
 	  { 0.11f, 0.11f }, { 46000, 40000 }, { 3900, 3500 }, { 5300, 4800 },
 	  F3DS_TIRE_SPORT, 0.98f, 0.0f, 0.0f, 0.0f, 0.90f, 4.08f, 0.13f, 6, 900, 7600, 262, 4200, 0.6f, 6, 2.5f, F3DS_ENGINE_I6 },
+	/* 16 Tora GTI */
+	{ 1180, 0.61f, 0.310f, 2.50f, 1.52f, 0.50f, 0.58f, 0.40f, 13500, 6000,
+	  { 0.13f, 0.13f }, { 28000, 26000 }, { 2500, 2400 }, { 3500, 3400 },
+	  F3DS_TIRE_SPORT, 1.0f, 1.0f, 0.35f, 0.0f, 0.0f, 4.00f, 0.16f, 6, 850, 7000, 205, 4200, 0.8f, 4, 1.6f, F3DS_ENGINE_I4 },
+	/* 17 Hibari Kei-Truck */
+	{ 720, 0.52f, 0.270f, 2.20f, 1.28f, 0.60f, 0.62f, 0.55f, 8000, 3800,
+	  { 0.17f, 0.17f }, { 19000, 24000 }, { 1600, 2000 }, { 2200, 2800 },
+	  F3DS_TIRE_ROAD, 0.94f, 0.0f, 0.0f, 0.0f, 0.15f, 5.10f, 0.22f, 5, 950, 7000, 85, 3800, 0.5f, 3, 0.66f, F3DS_ENGINE_I3 },
+	/* 18 Washi V6 */
+	{ 1850, 0.54f, 0.360f, 2.78f, 1.64f, 0.70f, 0.58f, 0.60f, 19000, 7800,
+	  { 0.19f, 0.19f }, { 36000, 38000 }, { 3600, 3800 }, { 5000, 5200 },
+	  F3DS_TIRE_ROAD, 1.0f, 0.45f, 0.20f, 0.45f, 0.35f, 3.90f, 0.22f, 6, 750, 6400, 400, 3800, 0, 6, 3.5f, F3DS_ENGINE_V6 },
+	/* 19 Kiji Berline */
+	{ 1250, 0.60f, 0.310f, 2.66f, 1.52f, 0.52f, 0.57f, 0.42f, 13500, 5600,
+	  { 0.14f, 0.14f }, { 27000, 27000 }, { 2400, 2400 }, { 3400, 3400 },
+	  F3DS_TIRE_ROAD, 1.0f, 1.0f, 0.10f, 0.0f, 0.0f, 3.90f, 0.20f, 6, 800, 6600, 180, 4200, 0, 4, 1.8f, F3DS_ENGINE_I4 },
+	/* 20 Taka Eclair */
+	{ 1420, 0.48f, 0.315f, 2.40f, 1.50f, 0.46f, 0.60f, 0.36f, 15000, 6500,
+	  { 0.12f, 0.12f }, { 32000, 32000 }, { 2800, 2800 }, { 3900, 3900 },
+	  F3DS_TIRE_SPORT, 1.0f, 0.0f, 0.0f, 0.0f, 0.30f, 8.00f, 0.05f, 1, 600, 14000, 390, 4800, 0, 0, 0.0f, F3DS_ENGINE_ELECTRIC },
+	/* 21 Fugu Muscle */
+	{ 1790, 0.55f, 0.345f, 2.82f, 1.64f, 0.50f, 0.55f, 0.46f, 18500, 8000,
+	  { 0.14f, 0.14f }, { 40000, 40000 }, { 3800, 3800 }, { 5200, 5200 },
+	  F3DS_TIRE_SPORT, 1.0f, 0.0f, 0.0f, 0.0f, 0.40f, 3.08f, 0.22f, 6, 700, 6200, 560, 4000, 0, 8, 6.2f, F3DS_ENGINE_V8 },
+	/* 22 Karasu R */
+	{ 1620, 0.55f, 0.325f, 2.70f, 1.60f, 0.49f, 0.58f, 0.38f, 19500, 7500,
+	  { 0.12f, 0.12f }, { 46000, 42000 }, { 4000, 3800 }, { 5500, 5200 },
+	  F3DS_TIRE_SPORT, 1.04f, 0.38f, 0.20f, 0.35f, 0.40f, 3.70f, 0.12f, 6, 850, 7400, 330, 3800, 1.2f, 6, 2.6f, F3DS_ENGINE_I6 },
+	/* 23 Tsuru Classique */
+	{ 930, 0.54f, 0.290f, 2.36f, 1.34f, 0.54f, 0.60f, 0.52f, 7400, 3600,
+	  { 0.16f, 0.16f }, { 17500, 19500 }, { 1350, 1450 }, { 1850, 2050 },
+	  F3DS_TIRE_ROAD, 0.88f, 0.0f, 0.0f, 0.0f, 0.05f, 4.20f, 0.30f, 4, 850, 6000, 110, 3400, 0, 4, 1.6f, F3DS_ENGINE_I4 },
+	/* 24 Usagi Volt */
+	{ 2050, 0.52f, 0.340f, 3.18f, 1.65f, 0.86f, 0.60f, 0.78f, 16500, 6500,
+	  { 0.18f, 0.19f }, { 34000, 43000 }, { 3300, 4100 }, { 4500, 5500 },
+	  F3DS_TIRE_ROAD, 0.94f, 0.0f, 0.0f, 0.0f, 0.15f, 9.00f, 0.05f, 1, 600, 12000, 360, 3600, 0, 0, 0.0f, F3DS_ENGINE_ELECTRIC },
+	/* 25 Hebi V8 */
+	{ 1500, 0.43f, 0.340f, 2.62f, 1.68f, 0.40f, 0.52f, 0.36f, 21000, 8000,
+	  { 0.10f, 0.11f }, { 60000, 68000 }, { 5000, 5400 }, { 7000, 7600 },
+	  F3DS_TIRE_SEMISLICK, 1.02f, 0.0f, 0.0f, 0.0f, 0.45f, 3.60f, 0.10f, 7, 900, 8200, 390, 5800, 0.8f, 8, 4.0f, F3DS_ENGINE_V8 },
+	/* 26 Ushi Pick-up V8 */
+	{ 2050, 0.57f, 0.390f, 3.20f, 1.64f, 0.78f, 0.57f, 0.72f, 19500, 8500,
+	  { 0.24f, 0.26f }, { 36000, 50000 }, { 4000, 5000 }, { 5500, 6500 },
+	  F3DS_TIRE_ROAD, 0.98f, 0.0f, 0.0f, 0.0f, 0.60f, 3.70f, 0.28f, 6, 700, 5400, 470, 3200, 0, 8, 5.7f, F3DS_ENGINE_V8 },
+	/* 27 Saru Rallye */
+	{ 1260, 0.58f, 0.320f, 2.52f, 1.54f, 0.54f, 0.60f, 0.46f, 14500, 6500,
+	  { 0.20f, 0.20f }, { 30000, 30000 }, { 3300, 3300 }, { 4400, 4400 },
+	  F3DS_TIRE_RALLY, 1.0f, 0.42f, 0.20f, 0.40f, 0.35f, 4.00f, 0.14f, 6, 850, 7300, 190, 4000, 0.9f, 4, 2.0f, F3DS_ENGINE_BOXER4 },
+	/* 28 Hachi Cross */
+	{ 760, 0.43f, 0.350f, 2.28f, 1.50f, 0.60f, 0.66f, 0.74f, 9000, 5200,
+	  { 0.28f, 0.30f }, { 15500, 19500 }, { 1950, 2350 }, { 2750, 3250 },
+	  F3DS_TIRE_OFFROAD, 1.02f, 0.0f, 0.0f, 0.0f, 0.50f, 7.00f, 0.05f, 1, 600, 12500, 230, 4200, 0, 0, 0.0f, F3DS_ENGINE_ELECTRIC },
+	/* 29 Same Break V6 */
+	{ 1620, 0.56f, 0.325f, 2.76f, 1.58f, 0.52f, 0.58f, 0.44f, 17500, 7000,
+	  { 0.14f, 0.14f }, { 36000, 38000 }, { 3300, 3500 }, { 4600, 4900 },
+	  F3DS_TIRE_ROAD, 1.0f, 0.40f, 0.20f, 0.35f, 0.30f, 3.80f, 0.16f, 6, 850, 6800, 260, 3800, 0.8f, 6, 3.0f, F3DS_ENGINE_V6 },
+	/* 30 Kirin GT */
+	{ 1700, 0.52f, 0.350f, 2.86f, 1.66f, 0.46f, 0.54f, 0.38f, 22000, 8500,
+	  { 0.12f, 0.12f }, { 47000, 49000 }, { 4300, 4500 }, { 5900, 6200 },
+	  F3DS_TIRE_SPORT, 1.04f, 0.0f, 0.0f, 0.0f, 0.38f, 3.40f, 0.12f, 7, 750, 7000, 400, 4200, 1.0f, 8, 4.0f, F3DS_ENGINE_V8 },
+	/* 31 Nezumi EV */
+	{ 1040, 0.55f, 0.285f, 2.28f, 1.40f, 0.52f, 0.62f, 0.50f, 9000, 4200,
+	  { 0.14f, 0.14f }, { 22000, 21000 }, { 1900, 1800 }, { 2700, 2600 },
+	  F3DS_TIRE_ROAD, 0.96f, 1.0f, 0.10f, 0.0f, 0.0f, 8.60f, 0.05f, 1, 600, 11500, 210, 3800, 0, 0, 0.0f, F3DS_ENGINE_ELECTRIC },
 };
 
 void catalog_def(int car, F3DSVehicleDef *d)

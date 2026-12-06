@@ -21,5 +21,7 @@ bool garage_save(const F3DSGarage *g, const char *path);
 size_t garage_blob_size(void);
 bool garage_blob_write(const F3DSGarage *g, void *out, size_t size);
 bool garage_blob_read(F3DSGarage *g, const void *blob, size_t size);
+/* The block of a version written when the catalogue had sixteen cars. */
+bool garage_blob_read_v3(F3DSGarage *g, const void *blob, size_t size);
 
 #endif

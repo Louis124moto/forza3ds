@@ -8,7 +8,7 @@
 #include "meshbuild.h"
 #include "objmodel.h"
 
-#define F3DS_MESH_CAPACITY 72000u
+#define F3DS_MESH_CAPACITY 136000u
 /* Room after the fixed meshes for imported bodies (two large ones). */
 #define F3DS_IMPORT_CAPACITY 24000u
 #define F3DS_MESH_TOTAL (F3DS_MESH_CAPACITY + F3DS_IMPORT_CAPACITY)

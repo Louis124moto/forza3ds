@@ -1,11 +1,11 @@
 /* Forza3DS - built-in car catalogue: identity, visual data and physical data
- * are kept in separate structures. All sixteen cars are fictional. */
+ * are kept in separate structures. All the cars are fictional. */
 #ifndef F3DS_CATALOG_H
 #define F3DS_CATALOG_H
 
 #include "vehicle.h"
 
-#define F3DS_CAR_COUNT 16
+#define F3DS_CAR_COUNT 32
 #define F3DS_PAINT_COUNT 16
 #define F3DS_RIM_COUNT 4
 

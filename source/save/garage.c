@@ -4,7 +4,9 @@
 #include <string.h>
 
 #define GARAGE_MAGIC 0x46334752u /* "F3GR" */
-#define GARAGE_VERSION 3u
+#define GARAGE_VERSION 4u
+/* Versions 2 and 3 held the first sixteen cars of the catalogue. */
+#define GARAGE_V3_CARS 16
 /* Version 2 has the same layout; its record of an electric car is a petrol
  * engine's and is dropped. */
 /* Version 1 held the first four cars of the catalogue. */
@@ -29,6 +31,11 @@ typedef struct {
 	int32_t selected;
 	Record car[F3DS_CAR_COUNT];
 } File;
+
+typedef struct {
+	int32_t selected;
+	Record car[GARAGE_V3_CARS];
+} FileV3;
 
 typedef struct {
 	int32_t selected;
@@ -104,11 +111,18 @@ static bool valid_payload(const void *p)
 	return unpack(f->car, F3DS_CAR_COUNT, f->selected, &tmp, false);
 }
 
+static bool valid_v3(const void *p)
+{
+	const FileV3 *f = p;
+	F3DSGarage tmp;
+	return unpack(f->car, GARAGE_V3_CARS, f->selected, &tmp, false);
+}
+
 static bool valid_v2(const void *p)
 {
-	const File *f = p;
+	const FileV3 *f = p;
 	F3DSGarage tmp;
-	return unpack(f->car, F3DS_CAR_COUNT, f->selected, &tmp, true);
+	return unpack(f->car, GARAGE_V3_CARS, f->selected, &tmp, true);
 }
 
 static bool valid_v1(const void *p)
@@ -124,8 +138,11 @@ bool garage_load(F3DSGarage *g, const char *path)
 	static File f;
 	if (save_read(path, GARAGE_MAGIC, GARAGE_VERSION, &f, sizeof(f), valid_payload))
 		return unpack(f.car, F3DS_CAR_COUNT, f.selected, g, false);
-	if (save_read(path, GARAGE_MAGIC, 2u, &f, sizeof(f), valid_v2))
-		return unpack(f.car, F3DS_CAR_COUNT, f.selected, g, true);
+	FileV3 v3;
+	if (save_read(path, GARAGE_MAGIC, 3u, &v3, sizeof(v3), valid_v3))
+		return unpack(v3.car, GARAGE_V3_CARS, v3.selected, g, false);
+	if (save_read(path, GARAGE_MAGIC, 2u, &v3, sizeof(v3), valid_v2))
+		return unpack(v3.car, GARAGE_V3_CARS, v3.selected, g, true);
 	FileV1 old;
 	return save_read(path, GARAGE_MAGIC, 1u, &old, sizeof(old), valid_v1) &&
 		unpack(old.car, GARAGE_V1_CARS, old.selected, g, true);
@@ -155,6 +172,15 @@ bool garage_save(const F3DSGarage *g, const char *path)
 }
 
 size_t garage_blob_size(void) { return sizeof(File); }
+
+bool garage_blob_read_v3(F3DSGarage *g, const void *blob, size_t size)
+{
+	if (size < sizeof(FileV3))
+		return false;
+	static FileV3 f;
+	memcpy(&f, blob, sizeof(f));
+	return unpack(f.car, GARAGE_V3_CARS, f.selected, g, false);
+}
 
 bool garage_blob_write(const F3DSGarage *g, void *out, size_t size)
 {

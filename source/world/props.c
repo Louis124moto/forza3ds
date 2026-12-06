@@ -9,6 +9,9 @@
 
 #define SALT_PROPS 0x5CE7E417u
 #define SALT_PLANTS 0x71EE5EEDu
+#define SALT_WRECKS 0x3A9C57B1u
+/* Share of the sectors that hold an abandoned car (Progression mode). */
+#define WRECK_CHANCE 0.30f
 /* How far the outline of a biome wanders, so that woods have ragged edges. */
 #define EDGE_WARP 18.0f
 #define EDGE_PROBE 14.0f
@@ -436,11 +439,99 @@ static void around_buildings(const F3DSWorld *w, F3DSSector *s, F3DSRng *r)
 			free = road_clearance(w, px, pz, 14.0f) > 1.4f && !near_building(w, px, pz, 1.1f, b) &&
 				world_water_level(w, px, pz) == WORLD_DRY;
 		}
-		if (free) {
+		if (free)
 			add(s, F3DS_PROP_CAR, x, y, z, b->yaw, 1.0f, model);
-			if (w->wrecks && wreck_is(x, z) && s->propCount > 0)
-				s->props[s->propCount - 1].flags |= F3DS_PROP_WRECK;
-		}
+	}
+}
+
+/* What each body style is likely to be found in: 0 never, 4 very often. Columns:
+ * coast, plain and farm, forest, mountain, village, city, industry. */
+enum { WG_COAST = 0, WG_PLAIN, WG_FOREST, WG_MOUNTAIN, WG_VILLAGE, WG_CITY, WG_INDUSTRY, WG_COUNT };
+static const uint8_t s_affinity[F3DS_BODY_STYLE_COUNT][WG_COUNT] = {
+	/* coast plain forest mountain village city industry */
+	{ 3, 1, 0, 1, 1, 3, 0 }, /* coupe */
+	{ 2, 2, 3, 4, 2, 2, 1 }, /* hatch */
+	{ 1, 2, 0, 0, 0, 2, 3 }, /* muscle */
+	{ 1, 3, 1, 0, 4, 2, 0 }, /* kei */
+	{ 1, 0, 0, 1, 0, 3, 0 }, /* supercar */
+	{ 4, 1, 0, 0, 1, 2, 0 }, /* roadster */
+	{ 1, 2, 4, 4, 1, 1, 2 }, /* suv */
+	{ 1, 4, 3, 3, 2, 0, 4 }, /* pickup */
+	{ 1, 4, 1, 0, 2, 4, 1 }, /* sedan */
+	{ 1, 4, 2, 1, 2, 2, 1 }, /* wagon */
+	{ 2, 1, 0, 2, 0, 4, 0 }, /* gt */
+	{ 4, 1, 4, 3, 0, 0, 1 }, /* buggy */
+	{ 1, 3, 1, 0, 2, 2, 4 }, /* van */
+	{ 3, 2, 1, 0, 4, 1, 1 }, /* classic */
+};
+
+static int wreck_group(F3DSBiome b)
+{
+	switch (b) {
+	case F3DS_BIOME_BEACH: case F3DS_BIOME_COAST: return WG_COAST;
+	case F3DS_BIOME_PLAIN: case F3DS_BIOME_FARM: return WG_PLAIN;
+	case F3DS_BIOME_FOREST: case F3DS_BIOME_BAMBOO: return WG_FOREST;
+	case F3DS_BIOME_HIGHLAND: case F3DS_BIOME_ROCK: case F3DS_BIOME_SNOW: return WG_MOUNTAIN;
+	case F3DS_BIOME_VILLAGE: return WG_VILLAGE;
+	case F3DS_BIOME_CITY: return WG_CITY;
+	case F3DS_BIOME_INDUSTRY: return WG_INDUSTRY;
+	default: return -1;
+	}
+}
+
+int wreck_weight(int car, F3DSBiome biome)
+{
+	const int g = wreck_group(biome);
+	const int style = catalog_visual(car)->style;
+	if (g < 0 || (unsigned)style >= F3DS_BODY_STYLE_COUNT)
+		return 0;
+	return s_affinity[style][g];
+}
+
+int wreck_car_for_biome(F3DSBiome biome, float roll)
+{
+	int total = 0;
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i)
+		total += wreck_weight(i, biome);
+	if (total <= 0)
+		return -1;
+	int pick = (int)(clampf(roll, 0.0f, 0.9999f) * (float)total);
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i) {
+		pick -= wreck_weight(i, biome);
+		if (pick < 0)
+			return i;
+	}
+	return -1;
+}
+
+/* One abandoned car at most in a sector, anywhere on dry ground away from roads
+ * and walls, of a kind that suits the country around it. */
+static void abandoned(const F3DSWorld *w, F3DSSector *s)
+{
+	F3DSRng r = rng_make(hash_2d(hash_seed(hash_seed(w->seed, SALT_WRECKS), w->detail), s->sx, s->sz));
+	if (rng_float(&r) >= WRECK_CHANCE)
+		return;
+	const float x0 = (float)s->sx * WORLD_SECTOR - w->half, z0 = (float)s->sz * WORLD_SECTOR - w->half;
+	for (int attempt = 0; attempt < 6; ++attempt) {
+		const float x = x0 + rng_range(&r, 10.0f, WORLD_SECTOR - 10.0f);
+		const float z = z0 + rng_range(&r, 10.0f, WORLD_SECTOR - 10.0f);
+		const float yaw = rng_range(&r, -F3DS_PI, F3DS_PI), roll = rng_float(&r);
+		const float y = world_terrain_height(w, x, z);
+		if (y < 1.0f || world_water_level(w, x, z) != WORLD_DRY)
+			continue;
+		/* Flat enough to stand on, and clear of the road and of buildings. */
+		if (fabsf(world_terrain_height(w, x + 2.0f, z) - y) > 0.8f ||
+		    fabsf(world_terrain_height(w, x - 2.0f, z) - y) > 0.8f ||
+		    fabsf(world_terrain_height(w, x, z + 2.0f) - y) > 0.8f ||
+		    fabsf(world_terrain_height(w, x, z - 2.0f) - y) > 0.8f ||
+		    road_clearance(w, x, z, 14.0f) < 3.0f || near_building(w, x, z, 3.0f, NULL))
+			continue;
+		const int car = wreck_car_for_biome(world_biome(w, x, z), roll);
+		if (car < 0)
+			continue;
+		if (add(s, F3DS_PROP_CAR, x, y, z, yaw, 1.0f, car))
+			s->props[s->propCount - 1].flags |= F3DS_PROP_WRECK;
+		return;
 	}
 }
 
@@ -450,6 +541,8 @@ static void structures(const F3DSWorld *w, F3DSSector *out)
 	F3DSRng r = rng_make(hash_2d(seed, out->sx, out->sz));
 	roadside(w, out);
 	around_buildings(w, out, &r);
+	if (w->wrecks)
+		abandoned(w, out);
 }
 
 static void build(const F3DSWorld *w, int sx, int sz, F3DSSector *out, bool plants)

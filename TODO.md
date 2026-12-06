@@ -358,3 +358,10 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Textures réalistes : plaques de terre, lichen/rouille, fissures, réparations et taches d'huile sur l'asphalte
 - [ ] Validation visuelle sur console (perf avec Ambiance maximale)
 - [ ] Idées : vignette/étalonnage, brume au sol à l'aube
+
+## Ajouts du 06/12 (après la Progression)
+- [x] Épaves réparties au hasard sur toute l'île (un secteur sur trois environ, hors route, sur sol plat et sec), modèle choisi selon le biome (table d'affinités style de carrosserie / biome). Testé sur PC (test_wreck_placement).
+- [x] Catalogue porté de 16 à 32 voitures ; garage v4 et sauvegarde de progression v2 avec migration depuis les anciens formats (testée). Tampon de maillages porté à 136 000 sommets (≈ 3,1 Mo utilisés). Vérifié dans l'émulateur (liste du garage) ; pas sur console.
+- [x] Cache de l'île sur la carte SD (saves/island_cache.bin) : lu au lieu d'être régénéré si graine, taille, détail et version du générateur sont identiques ; refus si le fichier est abîmé. Testé sur PC ; le gain de temps sur console n'est pas mesuré.
+- [ ] Les maillages des voitures ne sont pas mis en cache sur la SD : ils sont construits par le code en quelques millisecondes ; à revoir si la RAM de l'Old 3DS pose problème.
+- [ ] Les épaves trouvées restent visibles dans le monde (carcasses).

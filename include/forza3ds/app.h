@@ -97,6 +97,7 @@ typedef struct {
 	F3DSCareer career;
 	F3DSGarage freeGarage;     /* the Free garage, put aside while a career is on */
 	char careerPath[128];
+	char worldCachePath[128];   /* the last island made, kept on the SD card */
 	bool careerDirty;          /* changes since the last manual save */
 	bool careerSave;           /* a save file exists */
 	int starter[3];

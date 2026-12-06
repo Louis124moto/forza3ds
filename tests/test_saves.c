@@ -400,14 +400,18 @@ static void garage_v2(const char *dir)
 	if (!f) return;
 	const size_t n = fread(file, 1, sizeof(file), f);
 	fclose(f);
+	/* Versions 2 and 3 held sixteen records. */
+	const size_t record = (n - 16 - 4) / F3DS_CAR_COUNT;
 	uint32_t head[4];
 	memcpy(head, file, sizeof(head));
 	head[1] = 2u;
+	head[2] = (uint32_t)(4 + 16 * record);
+	head[3] = save_crc32(file + 16, head[2]);
 	memcpy(file, head, sizeof(head));
 	f = fopen(path, "wb");
 	CHECK(f != NULL);
 	if (!f) return;
-	CHECK(fwrite(file, 1, n, f) == n);
+	CHECK(fwrite(file, 1, 16 + head[2], f) == 16 + head[2]);
 	fclose(f);
 	garage_defaults(&b);
 	CHECK(garage_load(&b, path));
@@ -416,6 +420,30 @@ static void garage_v2(const char *dir)
 	CHECK(b.selected == 10 && b.paint[10] == 4);
 	CHECK(memcmp(&b.def[10], &stock, sizeof(stock)) == 0 && b.def[10].gearCount == 1);
 	CHECK(b.def[3].maxRpm == 7300.0f); /* other cars keep their tuning */
+	/* The same file as a version 3: nothing is dropped, the new cars are stock. */
+	{
+		uint8_t raw[64 * 1024];
+		FILE *g = fopen(path, "rb");
+		CHECK(g != NULL);
+		if (!g) return;
+		const size_t m = fread(raw, 1, sizeof(raw), g);
+		fclose(g);
+		uint32_t h[4];
+		memcpy(h, raw, sizeof(h));
+		h[1] = 3u;
+		memcpy(raw, h, sizeof(h));
+		g = fopen(path, "wb");
+		if (!g) return;
+		CHECK(fwrite(raw, 1, m, g) == m);
+		fclose(g);
+		F3DSGarage c;
+		garage_defaults(&c);
+		CHECK(garage_load(&c, path));
+		CHECK(c.selected == 10 && c.def[3].maxRpm == 7300.0f);
+		F3DSVehicleDef late;
+		catalog_def(20, &late);
+		CHECK(memcmp(&c.def[20], &late, sizeof(late)) == 0);
+	}
 }
 
 static void garage_files(const char *dir)
