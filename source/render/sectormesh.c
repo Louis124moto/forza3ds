@@ -1346,7 +1346,8 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 				continue;
 			m->parked[m->parkedCount++] = (F3DSParked){ p->x, p->y, p->z, p->yaw,
 				(uint8_t)(p->variant % F3DS_CAR_COUNT),
-				(uint8_t)(hash_2d(5u, (int)p->x, (int)p->z) % F3DS_PAINT_COUNT) };
+				(uint8_t)(hash_2d(5u, (int)p->x, (int)p->z) % F3DS_PAINT_COUNT),
+				(uint8_t)((p->flags & F3DS_PROP_WRECK) != 0) };
 		}
 
 	/* Bounds of each quadrant. */

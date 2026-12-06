@@ -57,7 +57,7 @@ static int next_glyph(const char **text)
 	case 0xE4: return 132; case 0xE0: return 133; case 0xE7: return 135; case 0xEA: return 136;
 	case 0xEB: return 137; case 0xE8: return 138; case 0xEF: return 139; case 0xEE: return 140;
 	case 0xC9: return 144; case 0xF4: return 147; case 0xF6: return 148; case 0xFB: return 150;
-	case 0xF9: return 151; case 0xB0: return 248;
+	case 0xF9: return 151; case 0xB0: return 248; case 0xA5: return 157;
 	case 0xC0: return 'A'; case 0xC8: return 'E'; case 0xCA: return 'E';
 	case 0xC2: return 'A'; case 0xCB: return 'E'; case 0xCE: return 'I'; case 0xCF: return 'I';
 	case 0xD4: return 'O'; case 0xD9: return 'U'; case 0xDB: return 'U';

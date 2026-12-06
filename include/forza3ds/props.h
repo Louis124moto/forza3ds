@@ -34,7 +34,8 @@ typedef enum {
 
 enum {
 	F3DS_PROP_PLANT = 1,  /* grown on the plant grid */
-	F3DS_PROP_DENSE = 2   /* deep inside a wood: drawn the cheap way */
+	F3DS_PROP_DENSE = 2,  /* deep inside a wood: drawn the cheap way */
+	F3DS_PROP_WRECK = 4   /* an abandoned car (Progression mode only) */
 };
 
 typedef struct {
@@ -83,6 +84,8 @@ typedef struct {
 
 void scenery_reset(F3DSScenery *s, const F3DSWorld *w, bool plants);
 const F3DSSector *scenery_sector(F3DSScenery *s, int sx, int sz);
+/* An abandoned car (flag F3DS_PROP_WRECK) within "radius" of (x, z), if the world has any. */
+bool scenery_find_wreck(F3DSScenery *s, float x, float z, float radius, F3DSProp *out);
 /* Obstacles whose footprint may come within "radius" of (x, z). */
 int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollider *out, int max);
 

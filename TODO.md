@@ -119,8 +119,8 @@ Jeu de conduite 3D natif pour New Nintendo 3DS, écrit en C avec devkitARM, libc
 - [x] Mode Libre : autoriser librement les modifications visuelles, mécaniques et les réglages détaillés, puis essayer immédiatement la voiture en conduite libre.
 - [x] Mode Libre : rendre les pièces et possibilités de préparation disponibles sans restriction d'argent ou de progression.
 - [x] Mode Libre : permettre de revenir au choix des voitures et à l'atelier depuis la session de conduite.
-- [ ] Mode Progression : conserver la collection à débloquer/restaurer et l'économie basée sur les récompenses de courses.
-- [ ] Séparer les données et sauvegardes du bac à sable Libre de celles de la Progression afin que les essais libres ne modifient pas la collection ou l'économie de progression.
+- [x] Mode Progression : conserver la collection à débloquer/restaurer et l'économie basée sur les récompenses de courses. Fait le 06/12 : départ avec 1 voiture au choix parmi 3 (offerte, 1 000 ¥), les autres s'achètent à la concession ou se retrouvent en épaves ; pas de niveaux de personnage. Testé sur PC (test_career, test_app career_flow) et vérifié dans l'émulateur.
+- [x] Séparer les données et sauvegardes du bac à sable Libre de celles de la Progression afin que les essais libres ne modifient pas la collection ou l'économie de progression. Fait le 06/12 : la progression a son propre garage (copie), sa propre île et son fichier saves/career.bin ; le garage Libre est mis de côté puis restauré à la sortie. Les records de course et les carrosseries OBJ importées restent communs aux deux modes.
 - [x] Organiser les menus autour des trois fonctions centrales du jeu : choisir une voiture, la modifier/régler et conduire pour ressentir les effets.
 
 ## Première démo jouable — priorité absolue
@@ -252,7 +252,7 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - [ ] Mesurer la mémoire utilisée par secteur et catégorie d'objets.
 
 ## Courses et IA
-Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autre de l'île sur de vraies routes ; trafic réglable en quantité ; 3 niveaux d'IA ; mode Progression pas encore disponible (donc pas de récompense en argent pour l'instant).
+Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autre de l'île sur de vraies routes ; trafic réglable en quantité ; 3 niveaux d'IA ; mode Progression disponible depuis le 06/12 (récompenses en argent versées à l'arrivée).
 - [x] Graphe des routes de l'île et itinéraires les plus rapides entre deux lieux (roadnet, testé sur 3 îles).
 - [x] Générer des parcours sur les routes disponibles : 6 par île, d'un lieu nommé à un autre (courses_build).
 - [x] Vérifier continuité, sens, points de contrôle et faisabilité (route_check, tests).
@@ -264,7 +264,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Adapter le nombre d'adversaires : 1 à 5 au choix, tests de coût CPU sur PC ; à mesurer sur console.
 - [x] Trafic routier (Aucun / Faible / Normal) : conduite à gauche, arrêt derrière les obstacles, collisions avec le joueur, aucun pendant les courses.
 - [x] Menus Course, compte à rebours, portique du prochain point de contrôle, classement, résultats (vérifiés dans l'émulateur New 3DS).
-- [ ] Calculer les récompenses selon classement et performance : attend le mode Progression.
+- [x] Calculer les récompenses selon classement et performance : attend le mode Progression. Fait le 06/12 : gains selon le mode, la place, le niveau de l'IA, la longueur du parcours, un nouveau record et une première course ; versés une fois à l'arrivée et affichés sur l'écran des résultats.
 - [x] Enregistrer les records personnels.
 - [ ] Vérifier sur console réelle : fluidité avec 5 adversaires, trafic Normal, lisibilité du compte à rebours.
 
@@ -272,7 +272,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [ ] Créer un garage 3D avec caméra d'inspection, accessible directement depuis les menus et le mode Libre.
 - [x] Faire de l'atelier de modifications une fonctionnalité centrale, pas un menu secondaire réservé à la fin du jeu.
 - [x] Toute modification appliquée dans l'atelier doit être transmise immédiatement au modèle physique et au système audio, puis vérifiable en conduite.
-- [ ] Gérer la collection de véhicules.
+- [x] Gérer la collection de véhicules. Fait le 06/12 : voitures possédées par bit, concession, épaves.
 - [x] Séparer données visuelles, physiques et mécaniques.
 - [ ] Permettre peintures, roues et modifications visuelles.
 - [x] Prévoir améliorations moteur, transmission, pneus et suspension.
@@ -285,7 +285,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Permettre le réglage individuel des suspensions dans l'atelier : hauteur, raideur des ressorts, compression et détente des amortisseurs, avec des effets réels sur la tenue de route et le comportement.
 - [x] Proposer plusieurs types de pneus (route, sport, semi-slick, slick, rallye et tout-terrain), chacun avec des propriétés physiques distinctes influençant réellement l'adhérence et le comportement du véhicule.
 - [ ] Ajouter découverte et restauration automatique des véhicules abandonnés.
-- [ ] Gérer réparations et pièces récupérées/achetées. Décision du 01/12 : réparation automatique en mode Libre seulement (voiture replacée, voyage rapide, sortie d'eau) ; en Progression les dégâts restent jusqu'à une réparation payante.
+- [x] Gérer réparations et pièces récupérées/achetées. Décision du 01/12 : réparation automatique en mode Libre seulement (voiture replacée, voyage rapide, sortie d'eau) ; en Progression les dégâts restent jusqu'à une réparation payante. Fait le 06/12 : réparation payante (hub et menu pause) selon les dégâts, pièces moteur/transmission/pneus, peintures et jantes payantes à l'atelier, revente de pièces d'une épave déjà possédée ; Libre inchangé.
 - [ ] Ne pas implémenter d'usure générale permanente.
 
 ## Interface, audio et sauvegarde
@@ -304,7 +304,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Adapter la réverbération sonore à l'environnement (tunnels, garages et espaces ouverts).
 - [x] Proposer des réglages de volume indépendants pour le moteur et l'ambiance environnementale.
 - [x] Cycle jour/nuit rapide avec éclairage adapté.
-- [ ] Sauvegarder manuellement la progression (graine, version du générateur, position, garage, assignations, réglages, argent, records et découvertes), avec sauvegarde rapide accessible depuis le menu pause ; une seule sauvegarde de progression. Ne pas sauvegarder automatiquement la progression à la fermeture.
+- [ ] Sauvegarder manuellement la progression (graine, version du générateur, position, garage, assignations, réglages, argent, records et découvertes), avec sauvegarde rapide accessible depuis le menu pause ; une seule sauvegarde de progression. Ne pas sauvegarder automatiquement la progression à la fermeture. Fait le 06/12 : sauvegarde manuelle unique (hub, atelier, menu pause) avec l'île (graine, taille, version du générateur), le garage, l'argent, les pièces et dégâts, la position, les épaves trouvées et les compteurs de courses ; pas d'autosauvegarde à la fermeture ; copie .bak. Les réglages, records et assignations OBJ restent dans leurs fichiers communs : la case reste ouverte pour cela et pour la vérification sur console.
 - [x] Sauvegarder automatiquement les réglages de commandes, caméra et graphismes.
 - [x] Versionner les sauvegardes et gérer les fichiers corrompus sans écraser une sauvegarde valide.
 - [ ] Menu de réglages graphiques : qualité des textures, ombres et distance d'affichage.

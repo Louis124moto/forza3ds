@@ -20,6 +20,7 @@
 #include "traffic.h"
 #include "others.h"
 #include "race.h"
+#include "career.h"
 
 typedef enum {
 	F3DS_SCREEN_MAIN = 0,
@@ -37,10 +38,17 @@ typedef enum {
 	F3DS_SCREEN_RACE_RESULT,
 	F3DS_SCREEN_CONFIRM_QUIT,
 	F3DS_SCREEN_MODELS,       /* imported 3D bodies of the selected car */
-	F3DS_SCREEN_WHEELS        /* wheel placement of an imported body */
+	F3DS_SCREEN_WHEELS,       /* wheel placement of an imported body */
+	F3DS_SCREEN_CAREER,       /* Progression hub */
+	F3DS_SCREEN_STARTER,      /* first car of a new career */
+	F3DS_SCREEN_SHOP,         /* cars to buy */
+	F3DS_SCREEN_CONFIRM_LEAVE /* leaving a career with unsaved changes */
 } F3DSScreen;
 
 enum { MAIN_FREE = 0, MAIN_RACE, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
+enum { PROG_CONTINUE = 0, PROG_NEW, PROG_BACK, PROG_COUNT };
+enum { CAREER_DRIVE = 0, CAREER_RACE, CAREER_GARAGE, CAREER_SHOP, CAREER_REPAIR, CAREER_SAVE, CAREER_LEAVE,
+	CAREER_COUNT };
 enum { RACEMENU_MODE = 0, RACEMENU_COURSE, RACEMENU_OPPONENTS, RACEMENU_LEVEL, RACEMENU_START, RACEMENU_BACK, RACEMENU_COUNT };
 enum { ISLAND_SEED = 0, ISLAND_SIZE, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
@@ -49,7 +57,7 @@ enum {
 };
 enum {
 	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_AIDS, PAUSE_WORKSHOP, PAUSE_CARS,
-	PAUSE_MAIN, PAUSE_COUNT
+	PAUSE_MAIN, PAUSE_REPAIR, PAUSE_SAVE, PAUSE_COUNT /* the last two: Progression only */
 };
 
 typedef struct {
@@ -85,6 +93,18 @@ typedef struct {
 	F3DSRace race;
 	F3DSRecords records;       /* personal bests and their ghosts */
 	char recordsPath[128];
+	/* Progression mode: its own garage, island, money and save. */
+	F3DSCareer career;
+	F3DSGarage freeGarage;     /* the Free garage, put aside while a career is on */
+	char careerPath[128];
+	bool careerDirty;          /* changes since the last manual save */
+	bool careerSave;           /* a save file exists */
+	int starter[3];
+	int previewBack;           /* the car to return to after a preview (starter, shop) */
+	bool freeDirty;            /* the Free garage was unsaved when a career began */
+	int raceReward;            /* paid for the race that just ended */
+	bool rewardPaid;
+	int wreckTick;
 	bool recordsDirty;
 	int raceMode, courseChoice;
 	/* Imported bodies (OBJ packages on the SD card), one per catalogue car. */
@@ -171,6 +191,14 @@ typedef struct {
 	bool cel, outlines;
 	uint8_t antiAlias; /* F3DS_AA_* */
 } F3DSView;
+
+/* The cars of the list on the cars screen: every car in Free mode, the ones
+ * owned in a career. Returns the count. */
+int app_car_rows(const F3DSApp *app, int out[F3DS_CAR_COUNT]);
+/* Cars the shop sells (those not owned). */
+int app_shop_rows(const F3DSApp *app, int out[F3DS_CAR_COUNT]);
+/* Rows of the pause menu: the last two exist in Progression only. */
+int app_pause_count(const F3DSApp *app);
 
 /* dataDir is the folder holding settings.bin and saves/. The island is not
  * built yet: call app_load_world() next. */

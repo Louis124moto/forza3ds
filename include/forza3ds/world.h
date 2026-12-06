@@ -188,6 +188,7 @@ typedef struct {
 
 typedef struct {
 	uint32_t seed, detail, version;
+	uint8_t wrecks;       /* 1: some parked cars are abandoned ones (Progression) */
 	uint8_t vegetation;   /* share of the plants that grow, % (display setting) */
 	/* Dimensions, all derived from "km". */
 	int km;

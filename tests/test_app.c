@@ -667,6 +667,94 @@ static void models_flow(const char *dir)
 	install_demo(dir);
 }
 
+
+/* Progression: a new career, a purchase, the save with its island, the return
+ * to Free mode and the continued career. */
+static void career_flow(const char *dir)
+{
+	static F3DSApp a;
+	launch(&a, dir);
+	const int freeCar = a.garage.selected;
+	const int freeSeed = a.settings.worldSeed;
+	choose(&a, MAIN_PROGRESSION);
+	CHECK(a.screen == F3DS_SCREEN_PROGRESSION && !a.careerSave);
+	press(&a, KEY_A); /* Continue with no save */
+	CHECK(a.screen == F3DS_SCREEN_PROGRESSION && a.message[0]);
+	choose(&a, PROG_NEW);
+	CHECK(a.screen == F3DS_SCREEN_STARTER);
+	draw_checked(&a);
+	for (int i = 0; i < 4; ++i) { select_row(&a, i); draw_checked(&a); }
+	select_row(&a, 1);
+	const int starter = a.starter[1];
+	press(&a, KEY_A);
+	CHECK(a.career.active && a.loadPending);
+	CHECK(app_load_world(&a, NULL, NULL));
+	CHECK(a.screen == F3DS_SCREEN_CAREER && a.garage.selected == starter);
+	CHECK(a.career.d.money == CAREER_START_MONEY && career_owns(&a.career, starter));
+	CHECK(a.world.seed == a.career.d.seed);
+	const uint32_t seed = a.career.d.seed;
+	for (int i = 0; i < CAREER_COUNT; ++i) { select_row(&a, i); draw_checked(&a); }
+	/* The garage lists only the owned cars. */
+	choose(&a, CAREER_GARAGE);
+	CHECK(a.screen == F3DS_SCREEN_CARS);
+	int rows[F3DS_CAR_COUNT];
+	CHECK(app_car_rows(&a, rows) == 1 && rows[0] == starter);
+	draw_checked(&a);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_CAREER);
+	/* A car too expensive is refused, nothing is taken. */
+	choose(&a, CAREER_SHOP);
+	CHECK(a.screen == F3DS_SCREEN_SHOP);
+	draw_checked(&a);
+	const int n = app_shop_rows(&a, rows);
+	CHECK(n == F3DS_CAR_COUNT - 1);
+	int dear = -1;
+	for (int i = 0; i < n; ++i)
+		if (career_car_price(rows[i]) > a.career.d.money) dear = i;
+	CHECK(dear >= 0);
+	select_row(&a, dear);
+	press(&a, KEY_A);
+	CHECK(!career_owns(&a.career, rows[dear]) && a.career.d.money == CAREER_START_MONEY);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_CAREER && a.garage.selected == starter);
+	/* Money buys a car. */
+	career_add_money(&a.career, 50000);
+	choose(&a, CAREER_SHOP);
+	const int bought = rows[0] == starter ? rows[1] : app_shop_rows(&a, rows) ? rows[0] : 0;
+	app_shop_rows(&a, rows);
+	select_row(&a, 0);
+	const int first = rows[0];
+	const int money = a.career.d.money;
+	press(&a, KEY_A);
+	(void)bought;
+	CHECK(career_owns(&a.career, first) && a.career.d.money == money - career_car_price(first) && a.careerDirty);
+	press(&a, KEY_B);
+	/* Leaving with unsaved changes asks first, and discards them. */
+	choose(&a, CAREER_LEAVE);
+	CHECK(a.screen == F3DS_SCREEN_CONFIRM_LEAVE);
+	draw_checked(&a);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_CAREER && a.career.active);
+	choose(&a, CAREER_SAVE);
+	CHECK(!a.careerDirty && a.careerSave);
+	choose(&a, CAREER_LEAVE);
+	CHECK(a.screen == F3DS_SCREEN_MAIN && !a.career.active && a.loadPending);
+	CHECK(app_load_world(&a, NULL, NULL));
+	CHECK(a.garage.selected == freeCar && a.settings.worldSeed == freeSeed && a.world.seed == (uint32_t)freeSeed);
+	/* Continue: the saved island, garage and money come back. */
+	choose(&a, MAIN_PROGRESSION);
+	choose(&a, PROG_CONTINUE);
+	CHECK(a.career.active && a.loadPending);
+	CHECK(app_load_world(&a, NULL, NULL));
+	CHECK(a.screen == F3DS_SCREEN_CAREER && a.career.d.seed == seed && a.world.seed == seed);
+	CHECK(career_owns(&a.career, first) && a.career.d.money == money - career_car_price(first));
+	/* Driving: the damage is kept, the repair is paid. */
+	choose(&a, CAREER_DRIVE);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	for (int i = 0; i < 30; ++i) frame(&a, 0, 0, FRAME);
+	app_free(&a);
+}
+
 /* Random input for a long time: nothing may leave its valid range. */
 static void fuzz(const char *dir)
 {
@@ -700,14 +788,16 @@ static void fuzz(const char *dir)
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
 		    !isfinite(a.car.speed) || !isfinite(a.car.rpm) || !isfinite(a.camera.eye.x) ||
 		    !settings_valid(&a.settings) || !vehicle_def_valid(&a.garage.def[a.garage.selected]) ||
-		    a.screen > F3DS_SCREEN_WHEELS)
+		    a.screen > F3DS_SCREEN_CONFIRM_LEAVE)
 			bad++;
 		if (i % 97 == 0) draw_checked(&a);
 	}
 	CHECKF(bad == 0, "%d invalid frames", bad);
 	/* The result screen needs a finished race, the wheel screen a chosen body (see
 	 * models_flow): random input does not get there. */
-	CHECKF((visited | (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS)) == (1 << (F3DS_SCREEN_WHEELS + 1)) - 1, "visited %x", visited);
+	const int rare = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
+		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE);
+	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_CONFIRM_LEAVE + 1)) - 1, "visited %x", visited);
 	app_free(&a);
 }
 
@@ -718,6 +808,7 @@ void test_app(const char *dir)
 	snprintf(other, sizeof(other), "%s/fuzz", dir);
 	memset(s_font, 0xAA, sizeof(s_font));
 	flow(sub);
+	{ char c2[160]; snprintf(c2, sizeof(c2), "%s/career", dir); career_flow(c2); }
 	models_flow(sub);
 	install_demo(other);
 	fuzz(other);

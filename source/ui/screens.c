@@ -79,17 +79,31 @@ static void draw_main(F3DSCanvas *c, const F3DSApp *app)
 
 static void car_row(const void *ctx, int row, char *out, int size)
 {
-	(void)ctx;
-	if (row < F3DS_CAR_COUNT)
-		snprintf(out, size, "%2d/%d  %s", row + 1, F3DS_CAR_COUNT, catalog_info(row)->name);
+	const F3DSApp *app = ctx;
+	int rows[F3DS_CAR_COUNT];
+	const int n = app_car_rows(app, rows);
+	if (row < n)
+		snprintf(out, size, "%2d/%d  %s", row + 1, n, catalog_info(rows[row])->name);
 	else
 		snprintf(out, size, "Retour");
 }
 
+static void money_line(F3DSCanvas *c, const F3DSApp *app, int y)
+{
+	char buf[32];
+	snprintf(buf, sizeof(buf), "%d ¥", (int)app->career.d.money);
+	canvas_text(c, 310 - canvas_text_width(buf, 1), y, 1, C_YELLOW, buf);
+}
+
 static void draw_cars(F3DSCanvas *c, const F3DSApp *app)
 {
-	frame(c, "Mode Libre - choix de la voiture", "A:atelier  B:retour  < >:page  R:moteur");
-	list(c, F3DS_CAR_COUNT + 1, app->selected, CAR_ROWS, car_row, NULL);
+	int rows[F3DS_CAR_COUNT];
+	const int n = app_car_rows(app, rows);
+	frame(c, app->career.active ? "Progression - garage" : "Mode Libre - choix de la voiture",
+		"A:atelier  B:retour  < >:page  R:moteur");
+	list(c, n + 1, app->selected, CAR_ROWS, car_row, app);
+	if (app->career.active)
+		money_line(c, app, 12);
 	const int car = app->garage.selected;
 	const F3DSVehicleDef *d = &app->garage.def[car];
 	char buf[64];
@@ -203,6 +217,8 @@ static void draw_workshop(F3DSCanvas *c, const F3DSApp *app)
 	snprintf(title, sizeof(title), "Atelier - %s", catalog_info(app->garage.selected)->name);
 	frame(c, title, "A : ouvrir  B : voitures  R : moteur");
 	list(c, HOME_COUNT, app->selected, HOME_COUNT, home_row, app);
+	if (app->career.active)
+		money_line(c, app, 12);
 	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
 	char buf[64];
 	snprintf(buf, sizeof(buf), "%.0f kW  %.0f tr/min  %s", vehicle_peak_power_kw(d), d->maxRpm,
@@ -225,6 +241,8 @@ static void draw_workshop_page(F3DSCanvas *c, const F3DSApp *app)
 	snprintf(title, sizeof(title), "Atelier - %s", workshop_page_name(app->page));
 	frame(c, title, "Gauche/Droite : régler  B : retour");
 	list(c, workshop_item_count(app->page) + 1, app->selected, LIST_ROWS, page_row, app);
+	if (app->career.active)
+		money_line(c, app, 12);
 	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
 	char buf[64];
 	snprintf(buf, sizeof(buf), "Puissance max : %.0f kW", vehicle_peak_power_kw(d));
@@ -237,17 +255,24 @@ static void pause_row(const void *ctx, int row, char *out, int size)
 	static const char *items[PAUSE_COUNT] = {
 		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages",
 		"Aides à la conduite", "Retour à l'atelier",
-		"Changer de voiture", "Menu principal"
+		"Changer de voiture", "Menu principal", "Réparer la voiture", "Sauvegarder la progression"
 	};
-	(void)ctx;
-	snprintf(out, size, "%s", items[row]);
+	const F3DSApp *app = ctx;
+	if (row == PAUSE_REPAIR)
+		snprintf(out, size, "Réparer la voiture : %d ¥", career_repair_cost(&app->car));
+	else if (row == PAUSE_SAVE)
+		snprintf(out, size, "Sauvegarder la progression%s", app->careerDirty ? " *" : "");
+	else
+		snprintf(out, size, "%s", items[row]);
 }
 
 static void draw_pause(F3DSCanvas *c, const F3DSApp *app)
 {
 	frame(c, "Pause", "A : valider   B/START : reprendre");
-	list(c, PAUSE_COUNT, app->selected, PAUSE_COUNT, pause_row, NULL);
-	if (app->garageDirty)
+	list(c, app_pause_count(app), app->selected, 11, pause_row, app);
+	if (app->career.active)
+		money_line(c, app, 12);
+	else if (app->garageDirty)
 		canvas_text(c, 18, 190, 1, C_YELLOW, "Garage modifié non sauvegardé");
 }
 
@@ -537,6 +562,13 @@ static void draw_race_menu(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 18, 206, 1, C_DIM, "pour les adversaires.");
 }
 
+static void draw_race_reward(F3DSCanvas *c, const F3DSApp *app)
+{
+	char buf[48];
+	snprintf(buf, sizeof(buf), "Gains : +%d ¥   Total : %d ¥", app->raceReward, (int)app->career.d.money);
+	canvas_text(c, 18, 190, 1, C_YELLOW, buf);
+}
+
 static void draw_race_result(F3DSCanvas *c, const F3DSApp *app)
 {
 	const F3DSRace *r = &app->race;
@@ -562,12 +594,14 @@ static void draw_race_result(F3DSCanvas *c, const F3DSApp *app)
 		snprintf(buf, sizeof(buf), "Votre temps : %s", t);
 		canvas_text(c, 18, 60 + n * ROW_H + 8, 1, C_TEXT, buf);
 	}
+	if (app->career.active)
+		draw_race_reward(c, app);
 	if (r->newRecord)
-		canvas_text(c, 18, 190, 1, C_GREEN, "NOUVEAU RECORD PERSONNEL !");
+		canvas_text(c, 18, 178, 1, C_GREEN, "NOUVEAU RECORD PERSONNEL !");
 	else if (r->bestBefore >= 0.0f) {
 		format_time(t, sizeof(t), r->bestBefore);
 		snprintf(buf, sizeof(buf), "Record à battre : %s", t);
-		canvas_text(c, 18, 190, 1, C_DIM, buf);
+		canvas_text(c, 18, 178, 1, C_DIM, buf);
 	}
 }
 
@@ -690,6 +724,120 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 200, 208, 1, C_DIM, "START pause");
 }
 
+static void progression_row(const void *ctx, int row, char *out, int size)
+{
+	static const char *items[PROG_COUNT] = { "Continuer la progression", "Nouvelle progression", "Retour" };
+	(void)ctx;
+	snprintf(out, size, "%s", items[row]);
+}
+
+static void draw_progression(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Mode Progression", "A : valider   B : retour");
+	list(c, PROG_COUNT, app->selected, PROG_COUNT, progression_row, NULL);
+	canvas_text(c, 18, 100, 1, C_TEXT, app->careerSave ? "Une progression est sauvegardée" : "Aucune progression sauvegardée");
+	canvas_text(c, 18, 116, 1, C_DIM, "Ile, garage, argent et épaves");
+	canvas_text(c, 18, 128, 1, C_DIM, "sont dans la sauvegarde.");
+	canvas_text(c, 18, 148, 1, C_DIM, "Gagnez des courses, retrouvez des");
+	canvas_text(c, 18, 160, 1, C_DIM, "épaves, achetez et améliorez.");
+}
+
+static void career_row(const void *ctx, int row, char *out, int size)
+{
+	static const char *items[CAREER_COUNT] = { "Rouler", "Course", "Garage", "Concession", "Réparer",
+		"Sauvegarder", "Quitter la progression" };
+	const F3DSApp *app = ctx;
+	if (row == CAREER_REPAIR)
+		snprintf(out, size, "Réparer : %d ¥", career_repair_cost(&app->car));
+	else if (row == CAREER_SAVE)
+		snprintf(out, size, "Sauvegarder%s", app->careerDirty ? " *" : "");
+	else
+		snprintf(out, size, "%s", items[row]);
+}
+
+static void draw_career(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Progression", "A : valider");
+	money_line(c, app, 12);
+	list(c, CAREER_COUNT, app->selected, CAREER_COUNT, career_row, app);
+	char buf[64];
+	int owned = 0;
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i)
+		owned += career_owns(&app->career, i) ? 1 : 0;
+	snprintf(buf, sizeof(buf), "%.20s - %d courses, %d victoires", catalog_info(app->garage.selected)->name,
+		(int)app->career.d.races, (int)app->career.d.wins);
+	canvas_text(c, 18, 150, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "Voitures : %d/%d   Epaves : %d", owned, F3DS_CAR_COUNT, (int)app->career.d.wreckCount);
+	canvas_text(c, 18, 164, 1, C_DIM, buf);
+	snprintf(buf, sizeof(buf), "Ile %u - %d km", (unsigned)app->career.d.seed, (int)app->career.d.islandKm);
+	canvas_text(c, 18, 178, 1, C_DIM, buf);
+}
+
+static void starter_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	if (row < 3)
+		snprintf(out, size, "%-20.20s %.0f kW", catalog_info(app->starter[row])->name,
+			vehicle_peak_power_kw(&app->garage.def[app->starter[row]]));
+	else
+		snprintf(out, size, "Retour");
+}
+
+static void draw_starter(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Votre première voiture", "A : choisir   B : retour");
+	list(c, 4, app->selected, 4, starter_row, app);
+	if (app->selected < 3) {
+		const int car = app->starter[app->selected];
+		const F3DSVehicleDef *d = &app->garage.def[car];
+		char buf[64];
+		canvas_text(c, 18, 112, 1, C_CYAN, catalog_info(car)->summary);
+		snprintf(buf, sizeof(buf), "%.0f kW   %.0f kg", vehicle_peak_power_kw(d), d->mass);
+		canvas_text(c, 18, 128, 1, C_TEXT, buf);
+	}
+	canvas_text(c, 18, 156, 1, C_DIM, "Offerte, avec 1000 ¥ pour débuter.");
+	canvas_text(c, 18, 168, 1, C_DIM, "Les autres : achat ou épaves.");
+}
+
+static void shop_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	int rows[F3DS_CAR_COUNT];
+	const int n = app_shop_rows(app, rows);
+	if (row < n)
+		snprintf(out, size, "%-20.20s %d ¥", catalog_info(rows[row])->name, career_car_price(rows[row]));
+	else
+		snprintf(out, size, "Retour");
+}
+
+static void draw_shop(F3DSCanvas *c, const F3DSApp *app)
+{
+	int rows[F3DS_CAR_COUNT];
+	const int n = app_shop_rows(app, rows);
+	frame(c, "Concession", "A : acheter   B : retour");
+	money_line(c, app, 12);
+	list(c, n + 1, app->selected, CAR_ROWS, shop_row, app);
+	if (app->selected < n) {
+		const int car = rows[app->selected];
+		const F3DSVehicleDef *d = &app->garage.def[car];
+		char buf[64];
+		canvas_text(c, 18, 124, 1, C_CYAN, catalog_info(car)->summary);
+		snprintf(buf, sizeof(buf), "%.0f kW   %.0f kg", vehicle_peak_power_kw(d), d->mass);
+		canvas_text(c, 18, 142, 1, C_TEXT, buf);
+	} else if (n == 0) {
+		canvas_text(c, 18, 124, 1, C_GREEN, "Toutes les voitures sont à vous !");
+	}
+}
+
+static void draw_confirm_leave(F3DSCanvas *c)
+{
+	frame(c, "Quitter la progression ?", "A : quitter   B : retour");
+	canvas_text(c, 18, 70, 1, C_YELLOW, "Changements non sauvegardés.");
+	canvas_text(c, 18, 84, 1, C_YELLOW, "Ils seront perdus.");
+	canvas_text(c, 18, 110, 1, C_TEXT, "Pour les garder : B, puis");
+	canvas_text(c, 18, 124, 1, C_TEXT, "Sauvegarder.");
+}
+
 void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 {
 	if (app->mapVisible) {
@@ -707,13 +855,11 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_PAUSE: draw_pause(c, app); break;
 	case F3DS_SCREEN_SETTINGS: draw_settings(c, app); break;
 	case F3DS_SCREEN_AIDS: draw_aids(c, app); break;
-	case F3DS_SCREEN_PROGRESSION:
-		frame(c, "Mode Progression", "B : retour au menu");
-		canvas_text(c, 18, 60, 1, C_TEXT, "Pas encore disponible.");
-		canvas_text(c, 18, 80, 1, C_DIM, "Collection, découvertes, courses");
-		canvas_text(c, 18, 92, 1, C_DIM, "et économie arrivent à l'étape 11.");
-		canvas_text(c, 18, 116, 1, C_TEXT, "Le Mode Libre est jouable.");
-		break;
+	case F3DS_SCREEN_PROGRESSION: draw_progression(c, app); break;
+	case F3DS_SCREEN_CAREER: draw_career(c, app); break;
+	case F3DS_SCREEN_STARTER: draw_starter(c, app); break;
+	case F3DS_SCREEN_SHOP: draw_shop(c, app); break;
+	case F3DS_SCREEN_CONFIRM_LEAVE: draw_confirm_leave(c); break;
 	case F3DS_SCREEN_TRAVEL: draw_travel(c, app); break;
 	case F3DS_SCREEN_ISLAND: draw_island(c, app); break;
 	case F3DS_SCREEN_RACE_MENU: draw_race_menu(c, app); break;

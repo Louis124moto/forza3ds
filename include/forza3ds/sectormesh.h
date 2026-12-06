@@ -35,7 +35,7 @@ typedef struct {
 	float cx, cy, cz, radius;    /* bounding sphere, sector coordinates */
 } F3DSQuad;
 
-typedef struct { float x, y, z, yaw; uint8_t car, paint; } F3DSParked;
+typedef struct { float x, y, z, yaw; uint8_t car, paint, wreck; } F3DSParked;
 
 /* Vertex positions are relative to (ox, 0, oz); the terrain vertices come
  * first in the buffer. */

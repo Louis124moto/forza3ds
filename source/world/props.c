@@ -4,6 +4,7 @@
 #include "catalog.h"
 #include "noise.h"
 #include "props.h"
+#include "wreck.h"
 #include "rng.h"
 
 #define SALT_PROPS 0x5CE7E417u
@@ -435,8 +436,11 @@ static void around_buildings(const F3DSWorld *w, F3DSSector *s, F3DSRng *r)
 			free = road_clearance(w, px, pz, 14.0f) > 1.4f && !near_building(w, px, pz, 1.1f, b) &&
 				world_water_level(w, px, pz) == WORLD_DRY;
 		}
-		if (free)
+		if (free) {
 			add(s, F3DS_PROP_CAR, x, y, z, b->yaw, 1.0f, model);
+			if (w->wrecks && wreck_is(x, z) && s->propCount > 0)
+				s->props[s->propCount - 1].flags |= F3DS_PROP_WRECK;
+		}
 	}
 }
 
@@ -601,6 +605,31 @@ static int tunnel_walls(const F3DSWorld *w, float x, float z, float radius, F3DS
 		}
 	}
 	return n;
+}
+
+bool scenery_find_wreck(F3DSScenery *s, float x, float z, float radius, F3DSProp *out)
+{
+	const F3DSWorld *w = s->world;
+	if (!w || !w->height || !w->wrecks)
+		return false;
+	const int i0 = (int)floorf((x - radius + w->half) / WORLD_SECTOR), i1 = (int)floorf((x + radius + w->half) / WORLD_SECTOR);
+	const int j0 = (int)floorf((z - radius + w->half) / WORLD_SECTOR), j1 = (int)floorf((z + radius + w->half) / WORLD_SECTOR);
+	for (int j = j0; j <= j1; ++j)
+		for (int i = i0; i <= i1; ++i) {
+			if (i < 0 || j < 0 || i >= w->sectors || j >= w->sectors)
+				continue;
+			const F3DSSector *sec = scenery_sector(s, i, j);
+			for (int k = 0; k < sec->propCount; ++k) {
+				const F3DSProp *p = &sec->props[k];
+				if (p->kind != F3DS_PROP_CAR || !(p->flags & F3DS_PROP_WRECK))
+					continue;
+				if (hypotf(p->x - x, p->z - z) < radius) {
+					*out = *p;
+					return true;
+				}
+			}
+		}
+	return false;
 }
 
 int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollider *out, int max)

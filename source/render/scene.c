@@ -877,10 +877,17 @@ static void add_parked(Ctx *c, const Shown *shown, int count)
 			const F3DSCarMesh *cm = car_mesh(c, p->car);
 			float rgb[3], paint[4];
 			catalog_paint_color(p->paint, rgb);
+			if (p->wreck) { /* rust and dust over the old paint */
+				rgb[0] = rgb[0] * 0.35f + 0.38f * 0.65f;
+				rgb[1] = rgb[1] * 0.35f + 0.24f * 0.65f;
+				rgb[2] = rgb[2] * 0.35f + 0.15f * 0.65f;
+			}
 			tint3(paint, rgb);
 			C3D_Mtx model;
-			place(&model, c, p->x, p->y, p->z);
+			place(&model, c, p->x, p->y - (p->wreck ? 0.05f : 0.0f), p->z);
 			Mtx_RotateY(&model, p->yaw, true);
+			if (p->wreck)
+				Mtx_RotateZ(&model, 0.045f, true);
 			add_static(c, F3DS_MAT_PAINT, cm->paint, &model, paint, 0);
 			add_static(c, F3DS_MAT_TRIM, cm->trim, &model, WHITE, 0);
 			add_static(c, F3DS_MAT_GLASS, cm->glass, &model, WHITE, 0);

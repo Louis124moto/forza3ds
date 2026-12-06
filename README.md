@@ -128,7 +128,7 @@ A successful host test or cross-compilation does **not** prove correct behaviour
 
 ## Known limitations / not implemented
 
-- Mode Progression is currently an information/placeholder screen. The collection, discovery, economy, race rewards and progression save system are not implemented.
+- Mode Progression: start with one car chosen among three, earn yen from races, buy cars, parts, paint and rims, pay for repairs (damage stays until repaired) and restore abandoned cars found by driving close to them. One manual save (hub, workshop or pause menu) holds the island (seed, size, generator version), garage, money, position and finds. Tested on a PC and in an emulator, not on a console. Race records and imported OBJ bodies are shared with Free mode; races other than point to point and discovery of wrecks as husks left in the world are not done.
 - There are no AI opponents or road traffic.
 - Custom car bodies can be imported from OBJ/MTL packages on the SD card (workshop, "Carrosserie 3D (OBJ)"); see docs/ASSET_PIPELINE.md. Textures (map_Kd) are not read, only MTL diffuse colours; scenery models are not importable; the wheels are always drawn by the game. Checked on a PC and in an emulator, not on a console.
 - The island is generated from code; there is no external world editor or user-authored map importer.
