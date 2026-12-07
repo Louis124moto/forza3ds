@@ -190,8 +190,47 @@ static float opponents(const F3DSCourse *course, int level, int count, float *wo
 	return done ? mean / (float)done : 0.0f;
 }
 
+static void ranking(void)
+{
+	F3DSCourse c;
+	memset(&c, 0, sizeof(c));
+	c.length = 3000.0f;
+	c.key = 0x1234abcdu;
+	F3DSRankEntry f[RANK_MAX], g[RANK_MAX];
+	int rank = -1;
+	/* No time: five drivers, none of them the player, fastest first, always the same. */
+	int n = course_ranking(&c, -1.0f, f, &rank);
+	CHECK(n == RANK_RIVALS && rank == 0);
+	for (int i = 0; i < n; i++)
+		CHECK(!f[i].player && f[i].time > 60.0f && f[i].time < 400.0f && (i == 0 || f[i].time >= f[i - 1].time));
+	int rank2;
+	CHECK(course_ranking(&c, 0.0f, g, &rank2) == n && !memcmp(f, g, sizeof(f[0]) * (size_t)n));
+	/* The player slots in by time: first, last and in between. */
+	n = course_ranking(&c, f[0].time - 1.0f, g, &rank);
+	CHECK(n == RANK_MAX && rank == 1 && g[0].player && !strcmp(g[0].name, "Vous"));
+	n = course_ranking(&c, f[RANK_RIVALS - 1].time + 50.0f, g, &rank);
+	CHECK(n == RANK_MAX && rank == RANK_MAX && g[RANK_MAX - 1].player);
+	n = course_ranking(&c, (f[1].time + f[2].time) * 0.5f, g, &rank);
+	CHECK(rank == 3 && g[2].player);
+	for (int i = 1; i < n; i++)
+		CHECK(g[i].time >= g[i - 1].time);
+	/* A longer course takes longer, and another key shifts the times a little. */
+	c.length = 6000.0f;
+	course_ranking(&c, -1.0f, g, &rank);
+	CHECK(g[0].time > f[0].time * 1.8f);
+	c.length = 3000.0f;
+	c.key = 0x9999u;
+	course_ranking(&c, -1.0f, g, &rank);
+	CHECK(fabsf(g[2].time - f[2].time) < f[2].time * 0.09f);
+	/* Strange input does not break it. */
+	CHECK(course_ranking(&c, NAN, g, &rank) == RANK_RIVALS && rank == 0);
+	c.length = 0.0f;
+	CHECK(course_ranking(&c, 10.0f, g, &rank) == RANK_MAX && rank == RANK_MAX);
+}
+
 void test_race(void)
 {
+	ranking();
 	s_records = calloc(1, sizeof(*s_records));
 	memset(&s_world, 0, sizeof(s_world));
 	CHECK(world_generate(&s_world, 4u, 4u, 4, NULL, NULL));

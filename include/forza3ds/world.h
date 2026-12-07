@@ -238,6 +238,8 @@ typedef struct {
 
 	F3DSGarageSpot garage[WORLD_SITE_MAX]; /* found when a career island is made (world_find_garages) */
 	int garageCount;
+	F3DSGarageSpot station[WORLD_SITE_MAX]; /* petrol stations, beside the garages (world_find_stations) */
+	int stationCount;
 
 	float spawnX, spawnZ, spawnYaw;
 

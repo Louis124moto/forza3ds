@@ -791,3 +791,44 @@ int race_standings(const F3DSRace *r, F3DSStanding out[RACE_AI_MAX + 1])
 	}
 	return n;
 }
+
+int course_ranking(const F3DSCourse *course, float playerBest, F3DSRankEntry out[RANK_MAX], int *rank)
+{
+	static const char *const names[RANK_RIVALS] = { "Aoki", "Mori", "Kuroda", "Tanabe", "Ishii" };
+	/* Average speeds of the five, slowest to fastest, m/s. */
+	static const float speed[RANK_RIVALS] = { 15.5f, 18.0f, 20.5f, 23.0f, 25.5f };
+	F3DSRankEntry all[RANK_MAX];
+	int n = 0;
+	const float length = course->length > 1.0f ? course->length : 1.0f;
+	for (int i = 0; i < RANK_RIVALS; ++i) {
+		/* A little spread from one course to the next, always the same. */
+		const float wobble = 1.0f + 0.04f * (float)((int)((course->key >> (i * 4)) & 15u) - 8) / 8.0f;
+		memset(&all[n], 0, sizeof(all[n]));
+		snprintf(all[n].name, sizeof(all[n].name), "%s", names[i]);
+		all[n].time = length / (speed[i] * wobble);
+		++n;
+	}
+	if (playerBest > 0.0f && isfinite(playerBest)) {
+		memset(&all[n], 0, sizeof(all[n]));
+		snprintf(all[n].name, sizeof(all[n].name), "Vous");
+		all[n].time = playerBest;
+		all[n].player = true;
+		++n;
+	}
+	for (int i = 1; i < n; ++i) { /* insertion sort, stable */
+		const F3DSRankEntry v = all[i];
+		int j = i - 1;
+		while (j >= 0 && all[j].time > v.time) {
+			all[j + 1] = all[j];
+			--j;
+		}
+		all[j + 1] = v;
+	}
+	*rank = 0;
+	for (int i = 0; i < n; ++i) {
+		out[i] = all[i];
+		if (all[i].player)
+			*rank = i + 1;
+	}
+	return n;
+}

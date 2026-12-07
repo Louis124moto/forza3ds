@@ -507,7 +507,7 @@ int wreck_car_for_biome(F3DSBiome biome, float roll)
 
 /* ---- garages ------------------------------------------------------------ */
 
-static bool garage_site_ok(const F3DSWorld *w, float cx, float cz, float fx, float fz, float yaw, float *y)
+static bool garage_site_ok(const F3DSWorld *w, float cx, float cz, float fx, float fz, float yaw, float hx, float hz, float *y)
 {
 	const FVec3 f = yaw_forward(yaw), l = yaw_left(yaw);
 	const float base = world_terrain_height(w, cx, cz);
@@ -515,26 +515,28 @@ static bool garage_site_ok(const F3DSWorld *w, float cx, float cz, float fx, flo
 		return false;
 	/* Every corner of the building and the forecourt on one level, and dry. */
 	for (int i = 0; i < 9; ++i) {
-		const float u = (float)(i % 3 - 1) * GARAGE_HX, v = (float)(i / 3 - 1) * GARAGE_HZ;
+		const float u = (float)(i % 3 - 1) * hx, v = (float)(i / 3 - 1) * hz;
 		const float px = cx + l.x * u + f.x * v, pz = cz + l.z * u + f.z * v;
 		if (fabsf(world_terrain_height(w, px, pz) - base) > 1.1f || world_water_level(w, px, pz) != WORLD_DRY)
 			return false;
 	}
 	if (fabsf(world_terrain_height(w, fx, fz) - base) > 1.2f || world_water_level(w, fx, fz) != WORLD_DRY)
 		return false;
-	if (road_clearance(w, cx, cz, 30.0f) < GARAGE_HX + 3.0f || near_building(w, cx, cz, GARAGE_HX + 2.5f, NULL) ||
+	if (road_clearance(w, cx, cz, 30.0f) < hx + 3.0f || near_building(w, cx, cz, hx + 2.5f, NULL) ||
 	    near_building(w, fx, fz, GARAGE_ENTER_RADIUS, NULL))
 		return false;
 	*y = base;
 	return true;
 }
 
-static bool garage_at_site(const F3DSWorld *w, int site, F3DSGarageSpot *out)
+/* "avoid" lists spots (garages) that the new one has to stay "gap" metres away from. */
+static bool spot_at_site(const F3DSWorld *w, int site, float hx, float hz, const F3DSGarageSpot *avoid, int avoidCount,
+	float gap, F3DSGarageSpot *out)
 {
 	const F3DSSite *s = &w->sites[site];
 	const FVec3 along = yaw_forward(s->roadYaw), left = yaw_left(s->roadYaw);
 	/* From the road, outwards: the forecourt first, the building behind it. */
-	const float forecourt = 10.0f, centre = forecourt + 4.5f + GARAGE_HZ;
+	const float forecourt = 10.0f, centre = forecourt + 4.5f + hz;
 	static const float shift[11] = { 0.0f, 16.0f, -16.0f, 32.0f, -32.0f, 48.0f, -48.0f, 70.0f, -70.0f, 100.0f, -100.0f };
 	for (int k = 0; k < 11; ++k)
 		for (int side = 1; side >= -1; side -= 2) {
@@ -547,7 +549,10 @@ static bool garage_at_site(const F3DSWorld *w, int site, F3DSGarageSpot *out)
 			F3DSRoadHit hit;
 			if (!world_road_nearest(w, rx, rz, 12.0f, &hit) || hit.distance > hit.half + 1.5f)
 				continue; /* the shifted point has to be on the road */
-			if (!garage_site_ok(w, cx, cz, fx, fz, yaw, &y))
+			bool clear = true;
+			for (int a = 0; a < avoidCount; ++a)
+				clear &= hypotf(cx - avoid[a].x, cz - avoid[a].z) >= gap && hypotf(fx - avoid[a].doorX, fz - avoid[a].doorZ) >= gap;
+			if (!clear || !garage_site_ok(w, cx, cz, fx, fz, yaw, hx, hz, &y))
 				continue;
 			out->x = cx; out->z = cz; out->y = y; out->yaw = yaw;
 			out->doorX = fx; out->doorZ = fz; out->site = site;
@@ -567,10 +572,22 @@ int world_find_garages(F3DSWorld *w)
 			const bool town = kind == F3DS_SITE_CITY || kind == F3DS_SITE_VILLAGE;
 			if (pass == 0 && !town)
 				continue;
-			if (garage_at_site(w, i, &w->garage[w->garageCount]))
+			if (spot_at_site(w, i, GARAGE_HX, GARAGE_HZ, NULL, 0, 0.0f, &w->garage[w->garageCount]))
 				++w->garageCount;
 		}
 	return w->garageCount;
+}
+
+int world_find_stations(F3DSWorld *w)
+{
+	w->stationCount = 0;
+	if (!w->height)
+		return 0;
+	for (int g = 0; g < w->garageCount && w->stationCount < WORLD_SITE_MAX; ++g)
+		if (spot_at_site(w, w->garage[g].site, STATION_HX, STATION_HZ, w->garage, w->garageCount, 34.0f,
+			    &w->station[w->stationCount]))
+			++w->stationCount;
+	return w->stationCount;
 }
 
 bool world_garage_covers(const F3DSWorld *w, float x, float z, float margin)
@@ -582,6 +599,13 @@ bool world_garage_covers(const F3DSWorld *w, float x, float z, float margin)
 		if (fabsf(dx) > GARAGE_HX + GARAGE_HZ + margin || fabsf(dz) > GARAGE_HX + GARAGE_HZ + margin)
 			continue;
 		if (fabsf(dx * l.x + dz * l.z) < GARAGE_HX + margin && fabsf(dx * f.x + dz * f.z) < GARAGE_HZ + margin)
+			return true;
+	}
+	for (int i = 0; i < w->stationCount; ++i) {
+		const F3DSGarageSpot *g = &w->station[i];
+		const float dx = x - g->x, dz = z - g->z;
+		const FVec3 f = yaw_forward(g->yaw), l = yaw_left(g->yaw);
+		if (fabsf(dx * l.x + dz * l.z) < STATION_HX + margin && fabsf(dx * f.x + dz * f.z) < STATION_HZ + margin)
 			return true;
 	}
 	return false;
@@ -606,7 +630,8 @@ bool props_wreck(const F3DSWorld *w, int sx, int sz, F3DSProp *out)
 		    fabsf(world_terrain_height(w, x - 2.0f, z) - y) > 0.8f ||
 		    fabsf(world_terrain_height(w, x, z + 2.0f) - y) > 0.8f ||
 		    fabsf(world_terrain_height(w, x, z - 2.0f) - y) > 0.8f ||
-		    road_clearance(w, x, z, 14.0f) < 3.0f || near_building(w, x, z, 3.0f, NULL))
+		    road_clearance(w, x, z, 14.0f) < 3.0f || near_building(w, x, z, 3.0f, NULL) ||
+		    world_garage_covers(w, x, z, 8.0f))
 			continue;
 		const int car = wreck_car_for_biome(world_biome(w, x, z), roll);
 		if (car < 0)
@@ -641,6 +666,12 @@ static void structures(const F3DSWorld *w, F3DSSector *out)
 			if ((int)floorf((g->x + w->half) / WORLD_SECTOR) == out->sx &&
 			    (int)floorf((g->z + w->half) / WORLD_SECTOR) == out->sz)
 				add(out, F3DS_PROP_GARAGE, g->x, g->y, g->z, g->yaw, 1.0f, i);
+		}
+		for (int i = 0; i < w->stationCount; ++i) {
+			const F3DSGarageSpot *g = &w->station[i];
+			if ((int)floorf((g->x + w->half) / WORLD_SECTOR) == out->sx &&
+			    (int)floorf((g->z + w->half) / WORLD_SECTOR) == out->sz)
+				add(out, F3DS_PROP_STATION, g->x, g->y, g->z, g->yaw, 1.0f, i);
 		}
 	}
 }
@@ -691,6 +722,7 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	case F3DS_PROP_POLE: radius = 0.20f; height = 8.0f; break;
 	case F3DS_PROP_CAR: break;
 	case F3DS_PROP_GARAGE: break;
+	case F3DS_PROP_STATION: break;
 	default: return false;
 	}
 	out->shape = F3DS_COLLIDER_CIRCLE;
@@ -707,6 +739,14 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 		out->hz = GARAGE_HZ;
 		out->yaw = p->yaw;
 		out->y1 = p->y + GARAGE_HEIGHT;
+		return true;
+	}
+	if (p->kind == F3DS_PROP_STATION) {
+		out->shape = F3DS_COLLIDER_BOX;
+		out->hx = STATION_HX;
+		out->hz = STATION_HZ;
+		out->yaw = p->yaw;
+		out->y1 = p->y + STATION_HEIGHT;
 		return true;
 	}
 	if (p->kind == F3DS_PROP_CAR) {

@@ -703,8 +703,9 @@ static F3DSBuilding garage_building(const F3DSProp *p)
 {
 	F3DSBuilding b;
 	memset(&b, 0, sizeof(b));
-	b.x = p->x; b.z = p->z; b.y = p->y; b.hx = GARAGE_HX; b.hz = GARAGE_HZ;
-	b.height = GARAGE_HEIGHT; b.yaw = p->yaw; b.kind = F3DS_BUILD_SHOP;
+	const bool station = p->kind == F3DS_PROP_STATION;
+	b.x = p->x; b.z = p->z; b.y = p->y; b.hx = station ? STATION_HX : GARAGE_HX; b.hz = station ? STATION_HZ : GARAGE_HZ;
+	b.height = station ? STATION_HEIGHT : GARAGE_HEIGHT; b.yaw = p->yaw; b.kind = F3DS_BUILD_SHOP;
 	return b;
 }
 
@@ -712,15 +713,48 @@ static void for_garages(Build *c, void (*emit)(Build *, const F3DSBuilding *))
 {
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
-		if (p->kind != F3DS_PROP_GARAGE || !in_quad(c, p->x, p->z))
+		if ((p->kind != F3DS_PROP_GARAGE && p->kind != F3DS_PROP_STATION) || !in_quad(c, p->x, p->z))
 			continue;
 		const F3DSBuilding b = garage_building(p);
 		emit(c, &b);
 	}
 }
 
+/* A petrol station: a kiosk, a canopy over the forecourt on four posts, two pumps. */
+static void station(Build *c, const F3DSBuilding *bd)
+{
+	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
+	const float hx = bd->hx, hz = bd->hz, h = bd->height;
+	const F3DSColor wallc = RGBF(0.92f, 0.92f, 0.90f), red = RGBF(0.86f, 0.12f, 0.10f),
+		dark = RGBF(0.14f, 0.15f, 0.17f), glass = RGBF(0.30f, 0.45f, 0.55f), post = RGBF(0.78f, 0.78f, 0.80f);
+	c->b->sun = sector_sun_visibility(c->w, bd->x, bd->y + h * 0.6f, bd->z, c->sun);
+	walls(c, &f, hx, hz, -0.2f, h, F3DS_WALL_PLAIN, wallc);
+	flat_roof(c, &f, hx, hz, h, red);
+	solid_box(c, &f, -hx + 0.6f, hz, hx - 0.6f, hz + 0.1f, 0.9f, 2.5f, glass, F3DS_WALL_PLAIN);
+	/* The canopy over the forecourt, 4.8 m up, with its posts. */
+	const float v0 = hz + 2.2f, v1 = hz + 9.0f, u = 5.2f;
+	solid_box(c, &f, -u, v0, u, v1, 4.5f, 4.9f, red, F3DS_WALL_PLAIN);
+	solid_box(c, &f, -u, v0 + 0.1f, u, v0 + 0.3f, 4.9f, 5.1f, wallc, F3DS_WALL_PLAIN);
+	if (c->lod == SECTOR_LOD0) {
+		for (int i = 0; i < 4; ++i) {
+			const float pu = (i & 1) ? u - 0.5f : -u + 0.5f, pv = (i & 2) ? v1 - 0.4f : v0 + 0.4f;
+			solid_box(c, &f, pu - 0.18f, pv - 0.18f, pu + 0.18f, pv + 0.18f, 0.0f, 4.5f, post, F3DS_WALL_PLAIN);
+		}
+		/* Two pumps, one each side of the lane. */
+		for (int side = -1; side <= 1; side += 2) {
+			const float pu = side * 3.4f, pv = hz + 4.5f;
+			solid_box(c, &f, pu - 0.3f, pv - 0.25f, pu + 0.3f, pv + 0.25f, 0.0f, 1.35f, red, F3DS_WALL_PLAIN);
+			solid_box(c, &f, pu - 0.25f, pv - 0.26f, pu + 0.25f, pv + 0.26f, 0.85f, 1.15f, dark, F3DS_WALL_PLAIN);
+		}
+	}
+}
+
 static void garage(Build *c, const F3DSBuilding *bd)
 {
+	if (fabsf(bd->hx - STATION_HX) < 0.01f) {
+		station(c, bd);
+		return;
+	}
 	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
 	const float hx = bd->hx, hz = bd->hz, h = bd->height;
 	const F3DSColor wallc = RGBF(0.86f, 0.87f, 0.88f), dark = RGBF(0.14f, 0.15f, 0.17f),

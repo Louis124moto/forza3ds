@@ -48,6 +48,22 @@ typedef struct {
  * route does not hold. Returns how many were found. */
 int courses_build(F3DSCourseList *list, const F3DSWorld *world, const F3DSRoadNet *net);
 
+/* ---------------------------------------------------------------- ranking -- */
+
+#define RANK_RIVALS 5
+#define RANK_MAX (RANK_RIVALS + 1)
+typedef struct {
+	char name[16];
+	float time;           /* s */
+	bool player;
+} F3DSRankEntry;
+
+/* The standing of the player's best time (<= 0: none yet) among the fixed
+ * drivers of a course, who always drive it in the same times. Fills "out"
+ * best first and returns how many entries; "rank" gets the player's place
+ * (1-based) or 0 without a time. */
+int course_ranking(const F3DSCourse *course, float playerBest, F3DSRankEntry out[RANK_MAX], int *rank);
+
 /* ---------------------------------------------------------------- records -- */
 
 typedef struct {

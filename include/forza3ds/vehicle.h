@@ -146,6 +146,10 @@ float vehicle_torque_boosted(const F3DSVehicleDef *d, float rpm, float boostBar)
 float vehicle_engine_torque(const F3DSVehicleDef *d, float rpm);
 /* Peak power in kW over the rev range (steady state). */
 float vehicle_peak_power_kw(const F3DSVehicleDef *d);
+/* The curves of a dyno run from idle to the limiter, "points" samples (2..128):
+ * rpm, torque (Nm) and power (kW). The indices of the peaks are returned. */
+int vehicle_power_curve(const F3DSVehicleDef *d, int points, float *rpm, float *torque, float *kw,
+	int *peakTorque, int *peakPower);
 
 float tire_surface_grip(F3DSTireType tire, F3DSSurface surface);
 /* Share of the grip kept on a surface that is wet (0 dry .. 1 soaked). */

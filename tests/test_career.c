@@ -1,5 +1,7 @@
 #include "test.h"
 #include "career.h"
+#include "fuel.h"
+#include <stddef.h>
 #include "wreck.h"
 #include "props.h"
 #include "world.h"
@@ -212,6 +214,26 @@ static void test_wrecks(void)
 	const int money = cr.d.money;
 	r = career_wreck_found(&cr, &gar, key + 2, other);
 	CHECK(r.isNew && !r.gotCar && r.money > 0 && cr.d.money == money + r.money);
+	/* Each new wreck also holds an engine not owned before; none twice. */
+	{
+		fresh(0);
+		int got[F3DS_CAR_COUNT + 2], n = 0;
+		bool dup = false;
+		for (uint32_t k = 0; k < (uint32_t)F3DS_CAR_COUNT + 2 && k < CAREER_WRECKS_MAX; ++k) {
+			const F3DSWreckResult q = career_wreck_found(&cr, &gar, 5000u + k * 977u, 0);
+			if (q.engine >= 0) {
+				for (int i = 0; i < n; i++)
+					dup |= got[i] == q.engine;
+				got[n++] = q.engine;
+				CHECK(career_owns_engine(&cr, q.engine));
+			}
+		}
+		CHECK(n > 5 && !dup);
+		/* Once every engine is owned a wreck holds none. */
+		cr.d.engineOwned = 0xFFFFFFFFu;
+		CHECK(career_wreck_found(&cr, &gar, 99999u, 0).engine == -1);
+		fresh(0);
+	}
 	/* A restored wreck is in stock shape. */
 	CHECK(gar.def[other].intakeLevel == 0 && gar.def[other].tireType == (F3DSTireType)gar.def[other].tireType);
 	/* The list is bounded. */
@@ -353,7 +375,7 @@ static void test_engine_swap(const char *dir)
 
 	/* A version 2 save (no engines) opens, with every car on its own engine. */
 	{
-		const size_t head = sizeof(F3DSCareerData) - sizeof(uint32_t);
+		const size_t head = offsetof(F3DSCareerData, engineOwned);
 		static uint8_t buf[sizeof(F3DSCareerData) + 4 + CAREER_GARAGE_BYTES];
 		memset(buf, 0, sizeof(buf));
 		static F3DSCareer old;
@@ -370,8 +392,95 @@ static void test_engine_swap(const char *dir)
 		CHECK(career_exists(path) && career_load(&lo, &lg, path));
 		CHECK(lo.d.seed == 99u && lo.d.engineOwned == 0 && lg.selected == og.selected);
 		for (int i = 0; i < F3DS_CAR_COUNT; ++i)
-			CHECK(lg.engine[i] == i);
+			CHECK(lg.engine[i] == i && lo.d.fuel[i] == 1.0f);
+		/* A version 3 save (engines, no fuel) opens with full tanks. */
+		const size_t head3 = offsetof(F3DSCareerData, fuel);
+		memcpy(buf, &old.d, head3);
+		old.d.engineOwned = 0x55u;
+		memcpy(buf, &old.d, head3);
+		memcpy(buf + head3, &sel, 4);
+		CHECK(garage_blob_write(&og, buf + head3 + 4, CAREER_GARAGE_BYTES));
+		snprintf(path, sizeof(path), "%s/career_v3.bin", dir);
+		CHECK(save_write(path, 0x41433346u, 3u, buf, head3 + 4 + CAREER_GARAGE_BYTES, NULL));
+		CHECK(career_exists(path) && career_load(&lo, &lg, path));
+		CHECK(lo.d.engineOwned == 0x55u && lo.d.fuel[3] == 1.0f && lg.selected == og.selected);
 	}
+}
+
+static void test_fuel(const char *dir)
+{
+	int s[3];
+	career_starters(s);
+	fresh(s[0]);
+	F3DSVehicleDef d = gar.def[s[0]];
+	/* Tanks: sensible sizes, bigger for stronger cars. */
+	float lo = 1e9f, hi = 0.0f;
+	for (int car = 0; car < F3DS_CAR_COUNT; car++) {
+		F3DSVehicleDef x;
+		catalog_def(car, &x);
+		const float t = fuel_tank_litres(&x);
+		CHECK(t >= 40.0f && t <= 85.0f);
+		lo = fminf(lo, t);
+		hi = fmaxf(hi, t);
+		/* More throttle burns more; idle burns a little; a stopped car does not blow up. */
+		const float idle = fuel_rate(&x, x.idleRpm, 0.0f);
+		const float cruise = fuel_rate(&x, x.maxRpm * 0.4f, 0.3f);
+		const float full = fuel_rate(&x, x.maxRpm * 0.8f, 1.0f);
+		CHECK(idle > 0.0f && cruise > idle && full > cruise);
+		CHECK(fuel_rate(&x, 0.0f, 0.0f) >= 0.0f && fuel_rate(&x, -50.0f, 5.0f) >= 0.0f);
+		/* A tank lasts between a quarter and a few hours of driving. */
+		const float secs = t / cruise;
+		CHECKF(secs > 900.0f && secs < 40000.0f, "car %d: %.0f s at cruise", car, secs);
+		CHECKF(t / full > 240.0f, "car %d: %.0f s flat out", car, t / full);
+	}
+	CHECK(hi > lo + 10.0f);
+	/* Burning and pumping. */
+	CHECK(cr.d.fuel[s[0]] == 1.0f);
+	const float tank = fuel_tank_litres(&d);
+	float left = 1.0f;
+	for (int i = 0; i < 600; i++)
+		left = career_burn(&cr, s[0], &d, d.maxRpm * 0.7f, 0.9f, 1.0f);
+	CHECK(left < 1.0f && left >= 0.0f && left == cr.d.fuel[s[0]]);
+	const float hole = 1.0f - left;
+	cr.d.money = 100000;
+	int paid = 0;
+	float t = 0.0f;
+	while (cr.d.fuel[s[0]] < 1.0f && t < 60.0f) {
+		paid += career_refuel(&cr, s[0], &d, 1.0f / 30.0f);
+		t += 1.0f / 30.0f;
+	}
+	CHECK(cr.d.fuel[s[0]] == 1.0f && 100000 - cr.d.money == paid);
+	CHECK(fabsf((float)paid - hole * tank * FUEL_PRICE) < 3.0f);
+	CHECK(fabsf(t - hole * tank / FUEL_PUMP_RATE) < 0.2f);
+	CHECK(career_refuel(&cr, s[0], &d, 1.0f) == 0); /* full */
+	/* Without money nothing is poured, with a little only that much. */
+	cr.d.fuel[s[0]] = 0.0f;
+	cr.d.money = 0;
+	CHECK(career_refuel(&cr, s[0], &d, 1.0f) == 0 && cr.d.fuel[s[0]] == 0.0f);
+	cr.d.money = 20;
+	for (int i = 0; i < 300; i++)
+		career_refuel(&cr, s[0], &d, 1.0f / 30.0f);
+	CHECK(cr.d.money >= 0 && cr.d.money <= 1 && cr.d.fuel[s[0]] > 0.05f && cr.d.fuel[s[0]] < 0.2f);
+	/* The tow truck. */
+	cr.d.fuel[s[0]] = 0.0f;
+	cr.d.money = 1000;
+	CHECK(career_tow(&cr, s[0]) == CAREER_TOW_FEE && cr.d.money == 1000 - CAREER_TOW_FEE && cr.d.fuel[s[0]] >= 0.2f);
+	cr.d.money = 90;
+	CHECK(career_tow(&cr, s[0]) == 90 && cr.d.money == 0);
+	/* Another car has its own tank, and a new one comes full. */
+	cr.d.fuel[s[0]] = 0.3f;
+	const int other = s[0] == 7 ? 8 : 7;
+	cr.d.money = 1000000;
+	CHECK(career_buy_car(&cr, &gar, other) == 0 && cr.d.fuel[other] == 1.0f && cr.d.fuel[s[0]] == 0.3f);
+	/* Saved and read back; an out-of-range level is refused. */
+	char path[300];
+	snprintf(path, sizeof(path), "%s/career_fuel.bin", dir);
+	CHECK(career_save(&cr, &gar, path));
+	static F3DSCareer r;
+	static F3DSGarage g2;
+	CHECK(career_load(&r, &g2, path) && r.d.fuel[s[0]] == 0.3f && r.d.fuel[other] == 1.0f && r.owed == 0.0f);
+	cr.d.fuel[2] = 1.5f;
+	CHECK(career_save(&cr, &gar, path) == false || career_load(&r, &g2, path) == false);
 }
 
 void test_career(const char *dir)
@@ -384,6 +493,7 @@ void test_career(const char *dir)
 	test_damage();
 	test_rewards();
 	test_wrecks();
+	test_fuel(dir);
 	test_save(dir);
 }
 
@@ -438,6 +548,33 @@ static void test_garages(void)
 				}
 			CHECK(plants == 0);
 		}
+		/* Petrol stations: beside the garages, clear of them, level and dry, and the same each time. */
+		const int ns = world_find_stations(&w);
+		CHECKF(ns >= 1 && ns <= n, "seed %u: %d stations for %d garages", seeds[si], ns, n);
+		for (int i = 0; i < ns; ++i) {
+			const F3DSGarageSpot *t = &w.station[i];
+			CHECK(world_water_level(&w, t->x, t->z) == WORLD_DRY && world_water_level(&w, t->doorX, t->doorZ) == WORLD_DRY);
+			CHECK(fabsf(world_terrain_height(&w, t->doorX, t->doorZ) - t->y) < 1.3f);
+			F3DSRoadHit hit;
+			CHECK(world_road_nearest(&w, t->doorX, t->doorZ, 30.0f, &hit) && hit.distance - hit.half < 9.0f);
+			for (int g = 0; g < n; ++g)
+				CHECK(hypotf(t->x - w.garage[g].x, t->z - w.garage[g].z) >= 34.0f &&
+				      hypotf(t->doorX - w.garage[g].doorX, t->doorZ - w.garage[g].doorZ) >= 34.0f);
+			CHECK(world_garage_covers(&w, t->x, t->z, 0.0f));
+			const int sx = (int)floorf((t->x + w.half) / WORLD_SECTOR), sz = (int)floorf((t->z + w.half) / WORLD_SECTOR);
+			props_build(&w, sx, sz, &sec);
+			int found = 0;
+			for (int k = 0; k < sec.propCount; ++k)
+				if (sec.props[k].kind == F3DS_PROP_STATION && sec.props[k].variant == i) {
+					++found;
+					F3DSCollider c;
+					CHECK(props_collider(&sec.props[k], &c) && c.shape == F3DS_COLLIDER_BOX && c.hx == STATION_HX);
+				}
+			CHECK(found == 1);
+		}
+		static F3DSGarageSpot stationsFirst[WORLD_SITE_MAX];
+		memcpy(stationsFirst, w.station, sizeof(stationsFirst[0]) * (size_t)ns);
+		CHECK(world_find_stations(&w) == ns && !memcmp(stationsFirst, w.station, sizeof(stationsFirst[0]) * (size_t)ns));
 		/* Without a career there are none; the same island gives the same places. */
 		static F3DSGarageSpot first[WORLD_SITE_MAX];
 		memcpy(first, w.garage, sizeof(first[0]) * (size_t)n);
@@ -448,7 +585,7 @@ static void test_garages(void)
 			for (int sx = 0; sx < w.sectors; ++sx) {
 				props_build(&w, sx, sz, &sec);
 				for (int k = 0; k < sec.propCount; ++k)
-					CHECK(sec.props[k].kind != F3DS_PROP_GARAGE);
+					CHECK(sec.props[k].kind != F3DS_PROP_GARAGE && sec.props[k].kind != F3DS_PROP_STATION);
 			}
 		world_free(&w);
 	}

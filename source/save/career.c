@@ -2,11 +2,13 @@
 #include "save_io.h"
 #include "wreck.h"
 #include "world.h"
+#include "fuel.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
 #define CAREER_MAGIC 0x41433346u /* "F3CA" */
-#define CAREER_VERSION 3u
+#define CAREER_VERSION 4u
 /* Version 1: sixteen cars and sixty-four finds. */
 #define V1_CARS 16
 #define V1_WRECKS 64
@@ -32,6 +34,45 @@ typedef struct {
 	float posX, posZ, yaw;
 	int32_t races, wins;
 } DataV1;
+
+/* Version 3: engines to swap, no fuel. */
+typedef struct {
+	uint32_t seed, genVersion;
+	int32_t islandKm;
+	int32_t money;
+	uint32_t ownedCars, paintOwned, rimOwned, turboOwned;
+	uint32_t tireOwned[F3DS_CAR_COUNT];
+	int32_t partLevel[F3DS_CAR_COUNT][CAREER_PARTS];
+	float statMax[F3DS_CAR_COUNT][CAREER_STATS];
+	F3DSCareerDamage damage[F3DS_CAR_COUNT];
+	uint32_t wreck[CAREER_WRECKS_MAX];
+	int32_t wreckCount;
+	int32_t hasPos;
+	float posX, posZ, yaw;
+	int32_t races, wins;
+	uint32_t engineOwned;
+} DataV3;
+
+typedef struct {
+	DataV3 d;
+	int32_t selected;
+	uint8_t garage[CAREER_GARAGE_BYTES];
+} FileV3;
+
+static void full_tanks(File *f)
+{
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i)
+		f->d.fuel[i] = 1.0f;
+}
+
+static void from_v3(const FileV3 *o, File *f)
+{
+	memset(f, 0, sizeof(*f));
+	memcpy(&f->d, &o->d, sizeof(o->d)); /* same leading layout */
+	full_tanks(f);
+	f->selected = o->selected;
+	memcpy(f->garage, o->garage, sizeof(f->garage));
+}
 
 /* Version 2: thirty-two cars, no engines to swap. */
 typedef struct {
@@ -60,6 +101,7 @@ static void from_v2(const FileV2 *o, File *f)
 {
 	memset(f, 0, sizeof(*f));
 	memcpy(&f->d, &o->d, sizeof(o->d)); /* same leading layout, engineOwned stays 0 */
+	full_tanks(f);
 	f->selected = o->selected;
 	memcpy(f->garage, o->garage, sizeof(f->garage));
 }
@@ -85,6 +127,7 @@ static void from_v1(const FileV1 *o, File *f)
 	memcpy(d->wreck, v->wreck, sizeof(v->wreck));
 	d->wreckCount = v->wreckCount; d->hasPos = v->hasPos; d->posX = v->posX; d->posZ = v->posZ;
 	d->yaw = v->yaw; d->races = v->races; d->wins = v->wins;
+	full_tanks(f);
 	f->selected = o->selected;
 	memcpy(f->garage, o->garage, sizeof(f->garage));
 }
@@ -182,6 +225,7 @@ static void own(F3DSCareer *c, F3DSGarage *g, int car)
 	c->d.statMax[car][2] = d->turboBoostBar;
 	c->d.statMax[car][3] = d->tireGrip;
 	memset(&c->d.damage[car], 0, sizeof(c->d.damage[car]));
+	c->d.fuel[car] = 1.0f;
 }
 
 void career_new(F3DSCareer *c, F3DSGarage *g, uint32_t seed, int km, int starter)
@@ -414,7 +458,7 @@ bool career_wreck_known(const F3DSCareer *c, uint32_t key)
 
 F3DSWreckResult career_wreck_found(F3DSCareer *c, F3DSGarage *g, uint32_t key, int car)
 {
-	F3DSWreckResult r = { false, false, 0 };
+	F3DSWreckResult r = { false, false, 0, -1 };
 	if (career_wreck_known(c, key) || c->d.wreckCount >= CAREER_WRECKS_MAX)
 		return r;
 	c->d.wreck[c->d.wreckCount++] = key;
@@ -425,6 +469,16 @@ F3DSWreckResult career_wreck_found(F3DSCareer *c, F3DSGarage *g, uint32_t key, i
 	} else {
 		r.money = round_to((float)career_car_price(car) * 0.08f, 10);
 		career_add_money(c, r.money);
+	}
+	/* Under the bonnet: an engine from another car, chosen by the place of the
+	 * wreck, the first one not owned yet from there on. */
+	for (int i = 0; i < F3DS_CAR_COUNT; i++) {
+		const int e = (int)((key * 2654435761u >> 7) + (uint32_t)i) % F3DS_CAR_COUNT;
+		if (!career_owns_engine(c, e)) {
+			c->d.engineOwned |= 1u << e;
+			r.engine = e;
+			break;
+		}
 	}
 	return r;
 }
@@ -447,6 +501,8 @@ static bool valid(const void *p)
 		for (int k = 0; k < CAREER_STATS; ++k)
 			if (!isfinite(d->statMax[i][k]) || d->statMax[i][k] < 0.0f)
 				return false;
+		if (!isfinite(d->fuel[i]) || d->fuel[i] < 0.0f || d->fuel[i] > 1.0f)
+			return false;
 		if (d->damage[i].dentCount < 0 || d->damage[i].dentCount > F3DS_DENTS ||
 		    d->tireOwned[i] >> F3DS_TIRE_COUNT != 0)
 			return false;
@@ -486,6 +542,15 @@ static bool read_v1(File *f, const char *path)
 	return garage_blob_write(&g, f->garage, sizeof(f->garage)) && valid(f);
 }
 
+static bool read_v3(File *f, const char *path)
+{
+	static FileV3 o;
+	if (!save_read(path, CAREER_MAGIC, 3u, &o, sizeof(o), NULL))
+		return false;
+	from_v3(&o, f);
+	return valid(f);
+}
+
 static bool read_v2(File *f, const char *path)
 {
 	static FileV2 o;
@@ -498,8 +563,8 @@ static bool read_v2(File *f, const char *path)
 bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 {
 	static File f;
-	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) && !read_v2(&f, path) &&
-	    !read_v1(&f, path))
+	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) && !read_v3(&f, path) &&
+	    !read_v2(&f, path) && !read_v1(&f, path))
 		return false;
 	static F3DSGarage tmp;
 	if (!garage_blob_read(&tmp, f.garage, sizeof(f.garage)))
@@ -514,6 +579,49 @@ bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 bool career_exists(const char *path)
 {
 	static File f;
-	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) || read_v2(&f, path) ||
+	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) || read_v3(&f, path) || read_v2(&f, path) ||
 	       read_v1(&f, path);
+}
+
+float career_burn(F3DSCareer *c, int car, const F3DSVehicleDef *d, float rpm, float load, float dt)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT)
+		return 0.0f;
+	const float tank = fuel_tank_litres(d);
+	float *f = &c->d.fuel[car];
+	*f = clampf(*f - fuel_rate(d, rpm, load) * dt / tank, 0.0f, 1.0f);
+	return *f;
+}
+
+int career_refuel(F3DSCareer *c, int car, const F3DSVehicleDef *d, float dt)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT || c->d.fuel[car] >= 1.0f || c->d.money <= 0)
+		return 0;
+	const float tank = fuel_tank_litres(d);
+	float litres = FUEL_PUMP_RATE * dt;
+	litres = fminf(litres, (1.0f - c->d.fuel[car]) * tank);
+	/* Never pour what cannot be paid. */
+	const float afford = ((float)c->d.money - c->owed) / FUEL_PRICE;
+	if (afford <= 0.0f)
+		return 0;
+	litres = fminf(litres, afford);
+	c->d.fuel[car] = fminf(c->d.fuel[car] + litres / tank, 1.0f);
+	c->owed += litres * FUEL_PRICE;
+	const int whole = (int)c->owed;
+	if (whole > 0) {
+		c->owed -= (float)whole;
+		c->d.money -= whole;
+	}
+	return whole;
+}
+
+int career_tow(F3DSCareer *c, int car)
+{
+	if ((unsigned)car >= F3DS_CAR_COUNT)
+		return 0;
+	const int fee = c->d.money < CAREER_TOW_FEE ? (c->d.money > 0 ? c->d.money : 0) : CAREER_TOW_FEE;
+	c->d.money -= fee;
+	if (c->d.fuel[car] < 0.2f)
+		c->d.fuel[car] = 0.2f;
+	return fee;
 }

@@ -1,5 +1,6 @@
 #include "app.h"
 #include "wreck.h"
+#include "fuel.h"
 #include "worldcache.h"
 #include "physics.h"
 #include "groundref.h"
@@ -69,6 +70,8 @@ int app_pause_rows(const F3DSApp *app, int out[PAUSE_COUNT])
 		out[n++] = PAUSE_MAP;
 		out[n++] = PAUSE_SETTINGS;
 		out[n++] = PAUSE_AIDS;
+		if (!app->race.active && app->career.d.fuel[app->garage.selected] <= 0.005f)
+			out[n++] = PAUSE_TOW;
 		out[n++] = PAUSE_MAIN;
 		return n;
 	}
@@ -152,6 +155,21 @@ static int nearest_garage(const F3DSApp *app, float x, float z)
 }
 
 /* The car stands on the forecourt of a garage, facing the road. */
+/* The station whose door is closest to (x, z), -1 when the island has none. */
+static int nearest_station(const F3DSApp *app, float x, float z, float *distance)
+{
+	int best = -1;
+	float bd = 1.0e30f;
+	for (int i = 0; i < app->world.stationCount; ++i) {
+		const F3DSGarageSpot *g = &app->world.station[i];
+		const float d = hypotf(g->doorX - x, g->doorZ - z);
+		if (d < bd) { bd = d; best = i; }
+	}
+	if (distance)
+		*distance = bd;
+	return best;
+}
+
 static void garage_place(F3DSApp *app, int i)
 {
 	const F3DSGarageSpot *g = &app->world.garage[i];
@@ -387,8 +405,11 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	app->world.vegetation = (uint8_t)app->settings.vegetation;
 	app->world.wrecks = app->career.active ? 1 : 0;
 	app->world.garageCount = 0;
-	if (app->career.active)
+	app->world.stationCount = 0;
+	if (app->career.active) {
 		world_find_garages(&app->world);
+		world_find_stations(&app->world);
+	}
 	scenery_reset(&app->scenery, &app->world, false);
 	roadnet_free(&app->net);
 	app->netReady = roadnet_build(&app->net, &app->world);
@@ -751,6 +772,46 @@ static void refresh_wreck_marks(F3DSApp *app)
 	touch(app);
 }
 
+/* Fuel: burnt while driving, poured at a pump when stopped beside one. */
+static void career_fuel_tick(F3DSApp *app, float dt)
+{
+	if (!app->career.active || !app->worldReady || dt <= 0.0f)
+		return;
+	const int car = app->garage.selected;
+	const F3DSVehicleDef *d = current_def(app);
+	app->refuelling = false;
+	float dist;
+	const int st = nearest_station(app, app->car.pos.x, app->car.pos.z, &dist);
+	if (st >= 0 && dist <= STATION_SERVE_RADIUS && fabsf(app->car.speed) < 2.5f && !app->race.active &&
+	    app->career.d.fuel[car] < 1.0f && app->career.d.money > 0) {
+		app->refuelling = true;
+		app->refuelPaid += career_refuel(&app->career, car, d, dt);
+		app->careerDirty = true;
+		if (app->career.d.fuel[car] >= 1.0f) {
+			char text[64];
+			snprintf(text, sizeof(text), "Plein fait : -%d ¥", app->refuelPaid);
+			notify(app, text);
+		}
+		return;
+	}
+	if (!app->refuelling && app->career.d.fuel[car] >= 1.0f)
+		app->refuelPaid = 0;
+	if (app->race.active)
+		return;
+	const float before = app->career.d.fuel[car];
+	const float left = career_burn(&app->career, car, d, app->car.rpm, app->car.engineLoad, dt);
+	if (before > 0.0f && left <= 0.0f)
+		notify(app, "Panne sèche ! Pause : dépanneuse");
+	else if (left > FUEL_LOW)
+		app->fuelWarned = false;
+	else if (!app->fuelWarned) {
+		app->fuelWarned = true;
+		notify(app, "Réservoir presque vide : stations sur la carte");
+	}
+	if (before != left)
+		app->careerDirty = true;
+}
+
 /* Driving onto the forecourt of a garage, slowly, goes in. */
 static void career_check_garage(F3DSApp *app)
 {
@@ -794,7 +855,15 @@ static void career_check_wrecks(F3DSApp *app)
 		snprintf(text, sizeof(text), "Épave trouvée : %.20s restaurée !", catalog_info(car)->name);
 	else
 		snprintf(text, sizeof(text), "Épave : pièces revendues +%d ¥", r.money);
-	notify(app, text);
+	if (r.engine >= 0) {
+		char eng[40];
+		catalog_engine_label(r.engine, eng, sizeof(eng));
+		char more[92];
+		snprintf(more, sizeof(more), "%.40s + moteur %.28s", text, eng);
+		notify(app, more);
+	} else {
+		notify(app, text);
+	}
 	app->messageTime = 6.0f;
 	app->careerDirty = true;
 	app->wreckMarkStale = true;
@@ -906,6 +975,13 @@ static void update_career(F3DSApp *app)
 		if (app->courseChoice >= app->courses.count)
 			app->courseChoice = 0;
 		go(app, F3DS_SCREEN_RACE_MENU, RACEMENU_START);
+		break;
+	case CAREER_BOARD:
+		if (app->courses.count == 0) {
+			notify(app, "Aucun parcours sur cette île");
+			break;
+		}
+		go(app, F3DS_SCREEN_BOARD, 0);
 		break;
 	case CAREER_GARAGE:
 		go_cars(app);
@@ -1202,6 +1278,9 @@ static void update_workshop(F3DSApp *app)
 	case HOME_SWAP:
 		go(app, F3DS_SCREEN_ENGINES, app->garage.engine[app->garage.selected]);
 		break;
+	case HOME_DYNO:
+		go(app, F3DS_SCREEN_DYNO, 0);
+		break;
 	case HOME_MODEL:
 		open_models(app);
 		break;
@@ -1213,6 +1292,59 @@ static void update_workshop(F3DSApp *app)
 		go(app, F3DS_SCREEN_WORKSHOP_PAGE, 0);
 		break;
 	}
+}
+
+int app_board_rows(const F3DSApp *app, int out[BOARD_ROWS])
+{
+	if (!app->worldReady || app->courses.count <= 0)
+		return 0;
+	float px = app->car.pos.x, pz = app->car.pos.z;
+	if (app->garageAt >= 0 && app->garageAt < app->world.garageCount) {
+		px = app->world.garage[app->garageAt].doorX;
+		pz = app->world.garage[app->garageAt].doorZ;
+	}
+	float dist[BOARD_ROWS];
+	int n = 0;
+	for (int i = 0; i < app->courses.count; ++i) {
+		const F3DSSite *s = &app->world.sites[app->courses.course[i].startSite];
+		const float d = hypotf(s->x - px, s->z - pz);
+		int at = n < BOARD_ROWS ? n : BOARD_ROWS;
+		while (at > 0 && dist[at - 1] > d)
+			--at;
+		if (at >= BOARD_ROWS)
+			continue;
+		const int last = n < BOARD_ROWS ? n : BOARD_ROWS - 1;
+		for (int j = last; j > at; --j) {
+			dist[j] = dist[j - 1];
+			out[j] = out[j - 1];
+		}
+		dist[at] = d;
+		out[at] = i;
+		if (n < BOARD_ROWS)
+			++n;
+	}
+	return n;
+}
+
+static void update_board(F3DSApp *app)
+{
+	int rows[BOARD_ROWS];
+	const int n = app_board_rows(app, rows);
+	move_selection(app, n + 1);
+	if (app->input.menuBack || (app->input.menuConfirm && app->selected >= n)) {
+		go(app, F3DS_SCREEN_CAREER, CAREER_BOARD);
+		return;
+	}
+	if (app->input.menuConfirm) {
+		app->courseChoice = rows[app->selected];
+		go(app, F3DS_SCREEN_RACE_MENU, RACEMENU_START);
+	}
+}
+
+static void update_dyno(F3DSApp *app)
+{
+	if (app->input.menuBack || app->input.menuConfirm)
+		go(app, F3DS_SCREEN_WORKSHOP, HOME_DYNO);
 }
 
 static void update_engines(F3DSApp *app)
@@ -1316,6 +1448,21 @@ static void update_pause(F3DSApp *app)
 			go(app, F3DS_SCREEN_TRAVEL, 0);
 		}
 		break;
+	case PAUSE_TOW: {
+		const int g = nearest_garage(app, app->car.pos.x, app->car.pos.z);
+		if (g < 0)
+			break;
+		const int fee = career_tow(&app->career, app->garage.selected);
+		career_store_damage(&app->career, app->garage.selected, &app->car);
+		garage_place(app, g);
+		app->garageLatch = true;
+		app->careerDirty = true;
+		go(app, F3DS_SCREEN_CAREER, CAREER_DRIVE);
+		char text[48];
+		snprintf(text, sizeof(text), "Dépanneuse : -%d ¥, 20 %% d'essence", fee);
+		notify(app, text);
+		break;
+	}
 	case PAUSE_MAP: app->mapVisible = true; touch(app); break;
 	case PAUSE_SETTINGS: open_settings(app); break;
 	case PAUSE_AIDS: open_aids(app); break;
@@ -1411,6 +1558,8 @@ static void update_drive(F3DSApp *app, int steps)
 		step.gearDown = app->pendingGearDown;
 		if (app->race.active)
 			race_player_input(&app->race, &step);
+		else if (app->career.active && app->career.d.fuel[app->garage.selected] <= 0.0f)
+			step.throttle = 0.0f; /* dry */
 		app->pendingGearUp = app->pendingGearDown = 0;
 		app->prevPos = app->car.pos;
 		app->prevYaw = app->car.yaw;
@@ -1450,6 +1599,7 @@ static void update_drive(F3DSApp *app, int steps)
 		app->career.d.posX = app->car.pos.x;
 		app->career.d.posZ = app->car.pos.z;
 		app->career.d.yaw = app->car.yaw;
+		career_fuel_tick(app, steps * app->loop.dt);
 		career_check_wrecks(app);
 		career_check_garage(app);
 	}
@@ -1574,6 +1724,8 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	case F3DS_SCREEN_STARTER: update_starter(app); break;
 	case F3DS_SCREEN_SHOP: update_shop(app); break;
 	case F3DS_SCREEN_ENGINES: update_engines(app); break;
+	case F3DS_SCREEN_DYNO: update_dyno(app); break;
+	case F3DS_SCREEN_BOARD: update_board(app); break;
 	case F3DS_SCREEN_CONFIRM_LEAVE: update_confirm_leave(app); break;
 	case F3DS_SCREEN_CONFIRM_QUIT:
 		if (app->input.menuConfirm) app->quit = true;

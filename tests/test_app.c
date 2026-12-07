@@ -841,6 +841,103 @@ static void wreck_marks_flow(const char *dir)
 }
 
 /* Random input for a long time: nothing may leave its valid range. */
+/* Fuel: burnt on the road, poured at a pump, dry, towed. */
+static void fuel_flow(const char *dir)
+{
+	static F3DSApp a;
+	launch(&a, dir);
+	choose(&a, MAIN_PROGRESSION);
+	choose(&a, PROG_NEW);
+	press(&a, KEY_A);
+	CHECK(app_load_world(&a, NULL, NULL));
+	CHECK(a.world.stationCount >= 1 && a.world.stationCount <= a.world.garageCount);
+	/* The board of the garage: the closest starts first, each row can be raced. */
+	{
+		int rows[BOARD_ROWS];
+		const int n = app_board_rows(&a, rows);
+		CHECK(n >= 1 && n <= BOARD_ROWS);
+		const F3DSGarageSpot *gs = &a.world.garage[a.garageAt];
+		float last = -1.0f;
+		for (int i = 0; i < n; ++i) {
+			const F3DSSite *s = &a.world.sites[a.courses.course[rows[i]].startSite];
+			const float d = hypotf(s->x - gs->doorX, s->z - gs->doorZ);
+			CHECK(d >= last);
+			last = d;
+			for (int j = 0; j < i; ++j)
+				CHECK(rows[j] != rows[i]);
+		}
+		choose(&a, CAREER_BOARD);
+		CHECK(a.screen == F3DS_SCREEN_BOARD);
+		for (int i = 0; i <= n; ++i) { select_row(&a, i); draw_checked(&a); }
+		press(&a, KEY_B);
+		CHECK(a.screen == F3DS_SCREEN_CAREER && a.selected == CAREER_BOARD);
+		choose(&a, CAREER_BOARD);
+		choose(&a, n - 1);
+		CHECK(a.screen == F3DS_SCREEN_RACE_MENU && a.courseChoice == rows[n - 1]);
+		press(&a, KEY_B);
+		while (a.screen != F3DS_SCREEN_CAREER && a.screen != F3DS_SCREEN_DRIVE)
+			press(&a, KEY_B);
+		CHECK(a.screen == F3DS_SCREEN_CAREER);
+	}
+	choose(&a, CAREER_DRIVE);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	const int car = a.garage.selected;
+	CHECK(a.career.d.fuel[car] > 0.999f);
+	for (int i = 0; i < 60; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.career.d.fuel[car] < 1.0f && a.career.d.fuel[car] > 0.99f);
+	draw_checked(&a);
+	/* Dry: the pedal does nothing, the pause menu offers the tow truck. */
+	a.car.vx = a.car.vz = a.car.speed = 0.0f;
+	a.career.d.fuel[car] = 0.0f;
+	a.career.d.money = 1000;
+	for (int i = 0; i < 60; ++i) frame(&a, 0, KEY_A, FRAME);
+	CHECK(fabsf(a.car.speed) < 1.5f && a.career.d.fuel[car] == 0.0f);
+	/* The same pedal with fuel moves the car. */
+	a.career.d.fuel[car] = 0.5f;
+	for (int i = 0; i < 150; ++i) frame(&a, 0, KEY_A, FRAME);
+	CHECKF(fabsf(a.car.speed) > 2.5f, "speed %.2f", a.car.speed);
+	a.career.d.fuel[car] = 0.0f;
+	a.car.vx = a.car.vz = a.car.speed = 0.0f;
+	draw_checked(&a);
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE);
+	int rows[PAUSE_COUNT];
+	const int n = app_pause_rows(&a, rows);
+	CHECK(rows[n - 2] == PAUSE_TOW && rows[n - 1] == PAUSE_MAIN);
+	draw_checked(&a);
+	select_row(&a, n - 2);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_CAREER);
+	CHECK(a.career.d.fuel[car] >= 0.2f && a.career.d.money == 1000 - CAREER_TOW_FEE);
+	/* With fuel left the offer is not there. */
+	choose(&a, CAREER_DRIVE);
+	press(&a, KEY_START);
+	const int n2 = app_pause_rows(&a, rows);
+	CHECK(rows[n2 - 1] == PAUSE_MAIN && (n2 < 2 || rows[n2 - 2] != PAUSE_TOW));
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	/* At a pump, stopped: the tank fills and the money goes. */
+	if (a.world.stationCount > 0) {
+		const F3DSGarageSpot *st = &a.world.station[0];
+		a.career.d.fuel[car] = 0.4f;
+		a.career.d.money = 5000;
+		a.car.pos.x = st->doorX;
+		a.car.pos.z = st->doorZ;
+		a.car.vx = a.car.vz = a.car.speed = 0.0f;
+		for (int i = 0; i < 30; ++i) frame(&a, 0, 0, FRAME);
+		CHECK(a.refuelling && a.career.d.fuel[car] > 0.4f && a.career.d.money < 5000);
+		draw_checked(&a);
+		for (int i = 0; i < 30 * 12 && a.career.d.fuel[car] < 1.0f; ++i) frame(&a, 0, 0, FRAME);
+		CHECK(a.career.d.fuel[car] == 1.0f && a.career.d.money < 5000 && a.career.d.money > 4500);
+		/* Driving past does not pour: it is the stop that counts. */
+		a.car.vx = 12.0f; a.car.speed = 12.0f;
+		a.career.d.fuel[car] = 0.5f;
+		frame(&a, 0, 0, FRAME);
+		CHECK(!a.refuelling);
+	}
+	app_free(&a);
+}
+
 static void fuzz(const char *dir)
 {
 	static F3DSApp a;
@@ -873,7 +970,7 @@ static void fuzz(const char *dir)
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
 		    !isfinite(a.car.speed) || !isfinite(a.car.rpm) || !isfinite(a.camera.eye.x) ||
 		    !settings_valid(&a.settings) || !vehicle_def_valid(&a.garage.def[a.garage.selected]) ||
-		    a.screen > F3DS_SCREEN_ENGINES)
+		    a.screen > F3DS_SCREEN_BOARD)
 			bad++;
 		if (i % 97 == 0) draw_checked(&a);
 	}
@@ -881,8 +978,8 @@ static void fuzz(const char *dir)
 	/* The result screen needs a finished race, the wheel screen a chosen body (see
 	 * models_flow): random input does not get there. */
 	const int rare = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
-		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES);
-	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_ENGINES + 1)) - 1, "visited %x", visited);
+		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) | (1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD);
+	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_BOARD + 1)) - 1, "visited %x", visited);
 	app_free(&a);
 }
 
@@ -895,6 +992,7 @@ void test_app(const char *dir)
 	flow(sub);
 	{ char c2[160]; snprintf(c2, sizeof(c2), "%s/career", dir); career_flow(c2); }
 	{ char c3[160]; snprintf(c3, sizeof(c3), "%s/marks", dir); wreck_marks_flow(c3); }
+	{ char c4[160]; snprintf(c4, sizeof(c4), "%s/fuel", dir); fuel_flow(c4); }
 	models_flow(sub);
 	install_demo(other);
 	fuzz(other);

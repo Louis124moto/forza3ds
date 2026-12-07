@@ -506,7 +506,7 @@ static void check_props(F3DSWorld *w)
 	CHECKF(mostRails < PROPS_RAIL_MAX, "%d", mostRails);
 	CHECK(rails > 200);
 	for (int k = 0; k < F3DS_PROP_COUNT; ++k)
-		if (k != F3DS_PROP_GARAGE) /* only on a career island, see test_garages */
+		if (k != F3DS_PROP_GARAGE && k != F3DS_PROP_STATION) /* only on a career island, see test_garages */
 			CHECKF(kinds[k] > 0, "prop kind %d", k);
 	CHECKF(blocked == 0, "%d obstacles on a road", blocked);
 

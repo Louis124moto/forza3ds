@@ -22,6 +22,7 @@
 #include "race.h"
 #include "career.h"
 
+#define BOARD_ROWS 8
 #define WRECK_MARKS 16
 #define WRECK_MARK_RADIUS 300.0f
 
@@ -46,22 +47,24 @@ typedef enum {
 	F3DS_SCREEN_STARTER,      /* first car of a new career */
 	F3DS_SCREEN_SHOP,         /* cars to buy */
 	F3DS_SCREEN_CONFIRM_LEAVE, /* leaving a career with unsaved changes */
-	F3DS_SCREEN_ENGINES       /* engine swap */
+	F3DS_SCREEN_ENGINES,      /* engine swap */
+	F3DS_SCREEN_DYNO,         /* power and torque curves */
+	F3DS_SCREEN_BOARD         /* courses near this garage and the standings */
 } F3DSScreen;
 
 enum { MAIN_FREE = 0, MAIN_RACE, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
 enum { PROG_CONTINUE = 0, PROG_NEW, PROG_BACK, PROG_COUNT };
-enum { CAREER_DRIVE = 0, CAREER_RACE, CAREER_GARAGE, CAREER_SHOP, CAREER_REPAIR, CAREER_SAVE, CAREER_LEAVE,
+enum { CAREER_DRIVE = 0, CAREER_RACE, CAREER_BOARD, CAREER_GARAGE, CAREER_SHOP, CAREER_REPAIR, CAREER_SAVE, CAREER_LEAVE,
 	CAREER_COUNT };
 enum { RACEMENU_MODE = 0, RACEMENU_COURSE, RACEMENU_OPPONENTS, RACEMENU_LEVEL, RACEMENU_START, RACEMENU_BACK, RACEMENU_COUNT };
 enum { ISLAND_SEED = 0, ISLAND_SIZE, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
-	HOME_ENGINE = 0, HOME_GEARBOX, HOME_DIFF, HOME_SUSPENSION, HOME_TIRES, HOME_LOOK, HOME_SWAP,
+	HOME_ENGINE = 0, HOME_GEARBOX, HOME_DIFF, HOME_SUSPENSION, HOME_TIRES, HOME_LOOK, HOME_SWAP, HOME_DYNO,
 	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_MODEL, HOME_CARS, HOME_COUNT
 };
 enum {
 	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_AIDS, PAUSE_WORKSHOP, PAUSE_CARS,
-	PAUSE_MAIN, PAUSE_COUNT
+	PAUSE_MAIN, PAUSE_TOW, PAUSE_COUNT /* PAUSE_TOW: Progression only, out of fuel; listed before PAUSE_MAIN */
 };
 
 typedef struct {
@@ -81,7 +84,7 @@ typedef struct {
 	bool garageDirty;
 	char settingsPath[128];
 	char garagePath[128];
-	char message[64];
+	char message[96];
 	float messageTime;
 
 	F3DSWorld world;
@@ -119,6 +122,9 @@ typedef struct {
 	int wreckMarkCount;
 	float wreckMarkAt[2];      /* where the list was made */
 	bool wreckMarkStale;
+	bool fuelWarned;           /* the low-fuel notice has been shown */
+	bool refuelling;           /* standing at a pump and pouring */
+	int refuelPaid;            /* yen of the present stop */
 	bool recordsDirty;
 	int raceMode, courseChoice;
 	/* Imported bodies (OBJ packages on the SD card), one per catalogue car. */
@@ -214,6 +220,9 @@ int app_shop_rows(const F3DSApp *app, int out[F3DS_CAR_COUNT]);
 /* Rows of the pause menu: the last two exist in Progression only. */
 /* The actions of the pause menu, in order (PAUSE_*); returns how many. */
 int app_pause_rows(const F3DSApp *app, int out[PAUSE_COUNT]);
+/* The courses of the board of the garage the player is in: the closest starts first;
+ * returns how many (at most BOARD_ROWS), as indices of app->courses. */
+int app_board_rows(const F3DSApp *app, int out[BOARD_ROWS]);
 int app_pause_count(const F3DSApp *app);
 
 /* dataDir is the folder holding settings.bin and saves/. The island is not

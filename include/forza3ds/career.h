@@ -40,11 +40,13 @@ typedef struct {
 	float posX, posZ, yaw;
 	int32_t races, wins;
 	uint32_t engineOwned;      /* bit per engine (named by the car it comes from) */
+	float fuel[F3DS_CAR_COUNT]; /* share of the tank, 0..1, of every car */
 } F3DSCareerData;
 
 typedef struct {
 	F3DSCareerData d;
 	bool active;
+	float owed;                /* yen of fuel poured and not yet taken from the money */
 } F3DSCareer;
 
 /* --- prices ------------------------------------------------------------- */
@@ -69,6 +71,15 @@ int career_buy_engine(F3DSCareer *c, int engine);
 /* Fits an owned engine in a car of the garage; the money side of the tune is
  * re-based on the new engine. False when the engine is not owned. */
 bool career_fit_engine(F3DSCareer *c, F3DSGarage *g, int car, int engine);
+/* Burns fuel for "dt" seconds of driving; returns the share left. */
+float career_burn(F3DSCareer *c, int car, const F3DSVehicleDef *d, float rpm, float load, float dt);
+/* Pours fuel for "dt" seconds at a pump, paid from the money as it goes; returns
+ * the yen taken. Stops when the tank is full or the money is out. */
+int career_refuel(F3DSCareer *c, int car, const F3DSVehicleDef *d, float dt);
+/* The tow truck: pays what it can (a fixed fee, or all the money if less), puts
+ * a fifth of a tank in. Returns the fee taken. */
+#define CAREER_TOW_FEE 250
+int career_tow(F3DSCareer *c, int car);
 bool career_owns(const F3DSCareer *c, int car);
 /* 0 bought, 1 already owned, 2 too expensive. */
 int career_buy_car(F3DSCareer *c, F3DSGarage *garage, int car);
@@ -92,7 +103,7 @@ void career_add_money(F3DSCareer *c, int amount);
 
 /* --- abandoned cars ----------------------------------------------------- */
 bool career_wreck_known(const F3DSCareer *c, uint32_t key);
-typedef struct { bool isNew; bool gotCar; int money; } F3DSWreckResult;
+typedef struct { bool isNew; bool gotCar; int money; int engine; /* engine pulled from the wreck, -1 none */ } F3DSWreckResult;
 /* Records the find. The car is owned from now on, restored; a car already
  * owned brings the value of its parts instead. */
 F3DSWreckResult career_wreck_found(F3DSCareer *c, F3DSGarage *garage, uint32_t key, int car);

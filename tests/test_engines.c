@@ -178,8 +178,39 @@ static void firing_orders(void)
 	CHECK(fabsf(synth_firing_hz(&p, 3000.0f) - 200.0f) < 0.01f);
 }
 
+static void dyno_curves(void)
+{
+	float rpm[64], tq[64], kw[64];
+	for (int car = 0; car < F3DS_CAR_COUNT; car++) {
+		F3DSVehicleDef d;
+		catalog_def(car, &d);
+		int pt = -1, pp = -1;
+		CHECK(vehicle_power_curve(&d, 64, rpm, tq, kw, &pt, &pp) == 64);
+		CHECK(fabsf(rpm[0] - d.idleRpm) < 0.01f && fabsf(rpm[63] - d.maxRpm) < 0.5f);
+		CHECK(pt >= 0 && pt < 64 && pp >= 0 && pp < 64);
+		bool ok = true;
+		for (int i = 0; i < 64; i++)
+			ok &= tq[i] > 0.0f && kw[i] > 0.0f && kw[i] <= kw[pp] && tq[i] <= tq[pt];
+		CHECK(ok);
+		/* The same peak as the one shown in the workshop (sampled finer there). */
+		CHECK(kw[pp] <= vehicle_peak_power_kw(&d) * 1.001f && kw[pp] > vehicle_peak_power_kw(&d) * 0.9f);
+		/* Out of range asks are clamped. */
+		CHECK(vehicle_power_curve(&d, 1, rpm, tq, kw, NULL, NULL) == 2);
+	}
+	/* Another engine in the same car shows another curve. */
+	F3DSVehicleDef a, b;
+	catalog_def_engine(0, 0, &a);
+	catalog_def_engine(0, 12, &b);
+	float r2[64], t2[64], k2[64];
+	int pa, pb;
+	vehicle_power_curve(&a, 64, rpm, tq, kw, &pa, &pa);
+	vehicle_power_curve(&b, 64, r2, t2, k2, &pb, &pb);
+	CHECK(fabsf(kw[pa] - k2[pb]) > 1.0f || fabsf(rpm[pa] - r2[pb]) > 100.0f);
+}
+
 void test_engines(void)
 {
+	dyno_curves();
 	firing_orders();
 	kinds();
 	catalogue();

@@ -1,5 +1,6 @@
 #include "engines.h"
 #include "screens.h"
+#include "fuel.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -203,6 +204,7 @@ static void home_row(const void *ctx, int row, char *out, int size)
 	}
 	switch (row) {
 	case HOME_SWAP: snprintf(out, size, "Changer de moteur"); break;
+	case HOME_DYNO: snprintf(out, size, "Banc de puissance"); break;
 	case HOME_DRIVE: snprintf(out, size, "ESSAYER EN CONDUITE"); break;
 	case HOME_SAVE: snprintf(out, size, "Sauvegarder le garage%s", app->garageDirty ? " *" : ""); break;
 	case HOME_RESTORE: snprintf(out, size, "Restaurer le réglage d'origine"); break;
@@ -256,7 +258,7 @@ static void pause_row(const void *ctx, int row, char *out, int size)
 	static const char *items[PAUSE_COUNT] = {
 		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages",
 		"Aides à la conduite", "Retour à l'atelier",
-		"Changer de voiture", "Menu principal"
+		"Changer de voiture", "Menu principal", "Appeler la dépanneuse"
 	};
 	const F3DSApp *app = ctx;
 	int rows[PAUSE_COUNT];
@@ -365,6 +367,13 @@ static void garage_mark(F3DSCanvas *c, float x, float y)
 	canvas_fill(c, (int)x - 2, (int)y - 2, 5, 5, C_TEXT);
 }
 
+/* A petrol station: a red square. */
+static void station_mark(F3DSCanvas *c, float x, float y)
+{
+	canvas_fill(c, (int)x - 3, (int)y - 3, 7, 7, C_BLACK);
+	canvas_fill(c, (int)x - 2, (int)y - 2, 5, 5, C_ACCENT);
+}
+
 /* A "?" : somewhere around here lies an abandoned car. */
 static void wreck_mark(F3DSCanvas *c, float x, float y)
 {
@@ -394,6 +403,9 @@ static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 	for (int i = 0; i < app->world.garageCount; ++i)
 		garage_mark(c, MAP_X + (half - app->world.garage[i].doorX) * scale,
 			MAP_Y + (half - app->world.garage[i].doorZ) * scale);
+	for (int i = 0; i < app->world.stationCount; ++i)
+		station_mark(c, MAP_X + (half - app->world.station[i].doorX) * scale,
+			MAP_Y + (half - app->world.station[i].doorZ) * scale);
 	for (int i = 0; i < app->wreckMarkCount; ++i)
 		wreck_mark(c, MAP_X + (half - app->wreckMark[i][0]) * scale, MAP_Y + (half - app->wreckMark[i][1]) * scale);
 	car_marker(c, MAP_X + (half - app->car.pos.x) * scale,
@@ -735,6 +747,12 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 			if (mx > 202.0f && mx < 310.0f && my > 14.0f && my < 122.0f)
 				garage_mark(c, mx, my);
 		}
+		for (int i = 0; i < app->world.stationCount; ++i) {
+			const float mx = 256.0f + zoom * ((app->world.half - app->world.station[i].doorX) / metres - u);
+			const float my = 68.0f + zoom * ((app->world.half - app->world.station[i].doorZ) / metres - v);
+			if (mx > 202.0f && mx < 310.0f && my > 14.0f && my < 122.0f)
+				station_mark(c, mx, my);
+		}
 		for (int i = 0; i < app->wreckMarkCount; ++i) {
 			const float mx = 256.0f + zoom * ((app->world.half - app->wreckMark[i][0]) / metres - u);
 			const float my = 68.0f + zoom * ((app->world.half - app->wreckMark[i][1]) / metres - v);
@@ -753,6 +771,23 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 200, 148, 1, car->surface == F3DS_SURFACE_ASPHALT ? C_GREEN : C_YELLOW,
 		surface_name(car->surface));
 	canvas_text(c, 200, 162, 1, C_DIM, catalog_info(app->garage.selected)->name);
+	if (app->career.active) {
+		const float fuel = app->career.d.fuel[app->garage.selected];
+		const bool low = fuel <= FUEL_LOW, blink = low && ((int)(app->loop.simTime * 3.0f) & 1);
+		canvas_fill(c, 200, 176, 112, 7, C_ROW);
+		canvas_fill(c, 200, 176, (int)(112.0f * fuel), 7, low ? C_ACCENT : C_GREEN);
+		if (fuel <= 0.0f)
+			snprintf(buf, sizeof(buf), "PANNE SECHE");
+		else if (app->refuelling)
+		{
+			snprintf(buf, sizeof(buf), "-%d ¥", app->refuelPaid);
+			canvas_text(c, 200, 198, 1, C_YELLOW, buf);
+			snprintf(buf, sizeof(buf), "Plein %d %%", (int)(fuel * 100.0f));
+		}
+		else
+			snprintf(buf, sizeof(buf), "Essence %d %%", (int)(fuel * 100.0f));
+		canvas_text(c, 200, 186, 1, blink ? C_TEXT : low ? C_ACCENT : C_DIM, buf);
+	}
 	const int minutes = (int)(app->hour * 60.0f) % (24 * 60);
 	snprintf(buf, sizeof(buf), "%02d:%02d", minutes / 60, minutes % 60);
 	canvas_text(c, 200, 176, 1, C_TEXT, buf);
@@ -784,7 +819,7 @@ static void draw_progression(F3DSCanvas *c, const F3DSApp *app)
 
 static void career_row(const void *ctx, int row, char *out, int size)
 {
-	static const char *items[CAREER_COUNT] = { "Sortir du garage", "Course", "Voitures et atelier", "Concession", "Réparer",
+	static const char *items[CAREER_COUNT] = { "Sortir du garage", "Course", "Classements", "Voitures et atelier", "Concession", "Réparer",
 		"Sauvegarder", "Quitter la progression" };
 	const F3DSApp *app = ctx;
 	if (row == CAREER_REPAIR)
@@ -809,11 +844,11 @@ static void draw_career(F3DSCanvas *c, const F3DSApp *app)
 		owned += career_owns(&app->career, i) ? 1 : 0;
 	snprintf(buf, sizeof(buf), "%.20s - %d courses, %d victoires", catalog_info(app->garage.selected)->name,
 		(int)app->career.d.races, (int)app->career.d.wins);
-	canvas_text(c, 18, 150, 1, C_TEXT, buf);
+	canvas_text(c, 18, 166, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "Voitures : %d/%d   Epaves : %d", owned, F3DS_CAR_COUNT, (int)app->career.d.wreckCount);
-	canvas_text(c, 18, 164, 1, C_DIM, buf);
+	canvas_text(c, 18, 180, 1, C_DIM, buf);
 	snprintf(buf, sizeof(buf), "Ile %u - %d km", (unsigned)app->career.d.seed, (int)app->career.d.islandKm);
-	canvas_text(c, 18, 178, 1, C_DIM, buf);
+	canvas_text(c, 18, 194, 1, C_DIM, buf);
 }
 
 static void starter_row(const void *ctx, int row, char *out, int size)
@@ -890,6 +925,93 @@ static void engine_row(const void *ctx, int row, char *out, int size)
 	snprintf(out, size, "%-26.26s%s%s", lab, mark, tail);
 }
 
+static void board_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	int rows[BOARD_ROWS];
+	const int n = app_board_rows(app, rows);
+	if (row >= n) {
+		snprintf(out, size, "Retour");
+		return;
+	}
+	const F3DSCourse *course = &app->courses.course[rows[row]];
+	const F3DSRecord *best = records_find(&app->records, course->key);
+	F3DSRankEntry field[RANK_MAX];
+	int rank;
+	const int count = course_ranking(course, best ? best->best : -1.0f, field, &rank);
+	char place[16];
+	if (rank > 0)
+		snprintf(place, sizeof(place), "%d/%d", rank % 100, count % 10);
+	else
+		snprintf(place, sizeof(place), "--");
+	snprintf(out, size, "%.19s>%.8s %4.1f km %s", app->world.sites[course->startSite].name,
+		app->world.sites[course->endSite].name, course->length / 1000.0f, place);
+}
+
+static void draw_board(F3DSCanvas *c, const F3DSApp *app)
+{
+	char title[64] = "Classements";
+	if (app->garageAt >= 0 && app->garageAt < app->world.garageCount)
+		snprintf(title, sizeof(title), "Classements - %.20s",
+			app->world.sites[app->world.garage[app->garageAt].site].name);
+	frame(c, title, "A : courir   B : retour");
+	int rows[BOARD_ROWS];
+	const int n = app_board_rows(app, rows);
+	list(c, n + 1, app->selected, 6, board_row, app);
+	if (app->selected >= n)
+		return;
+	const F3DSCourse *course = &app->courses.course[rows[app->selected]];
+	const F3DSRecord *best = records_find(&app->records, course->key);
+	F3DSRankEntry field[RANK_MAX];
+	int rank;
+	const int count = course_ranking(course, best ? best->best : -1.0f, field, &rank);
+	for (int i = 0; i < count; ++i) {
+		char t[16], buf[48];
+		format_time(t, sizeof(t), field[i].time);
+		snprintf(buf, sizeof(buf), "%d. %-8.8s %s", i + 1, field[i].name, t);
+		canvas_text(c, 18, 134 + i * 11, 1, field[i].player ? C_YELLOW : C_DIM, buf);
+	}
+	if (rank == 0)
+		canvas_text(c, 18, 134 + count * 11, 1, C_CYAN, "Pas encore de temps : courez !");
+}
+
+static void draw_dyno(F3DSCanvas *c, const F3DSApp *app)
+{
+	char title[64];
+	snprintf(title, sizeof(title), "Banc - %.20s", catalog_info(app->garage.selected)->name);
+	frame(c, title, "A ou B : retour");
+	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
+	enum { N = 64, GX = 34, GY = 52, GW = 268, GH = 128 };
+	float rpm[N], tq[N], kw[N];
+	int pt, pp;
+	vehicle_power_curve(d, N, rpm, tq, kw, &pt, &pp);
+	const float tMax = fmaxf(tq[pt] * 1.1f, 1.0f), kMax = fmaxf(kw[pp] * 1.1f, 1.0f);
+	canvas_fill(c, GX, GY, GW, GH, C_ROW);
+	for (int i = 1; i < 4; i++) {
+		canvas_fill(c, GX, GY + GH * i / 4, GW, 1, C_LINE);
+		canvas_fill(c, GX + GW * i / 4, GY, 1, GH, C_LINE);
+	}
+	for (int i = 1; i < N; i++) {
+		const float x0 = GX + GW * (float)(i - 1) / (N - 1), x1 = GX + GW * (float)i / (N - 1);
+		canvas_line(c, x0, GY + GH * (1.0f - tq[i - 1] / tMax), x1, GY + GH * (1.0f - tq[i] / tMax), 1, C_YELLOW);
+		canvas_line(c, x0, GY + GH * (1.0f - kw[i - 1] / kMax), x1, GY + GH * (1.0f - kw[i] / kMax), 1, C_CYAN);
+	}
+	canvas_disc(c, GX + GW * (float)pp / (N - 1), GY + GH * (1.0f - kw[pp] / kMax), 2.5f, C_TEXT);
+	canvas_disc(c, GX + GW * (float)pt / (N - 1), GY + GH * (1.0f - tq[pt] / tMax), 2.5f, C_TEXT);
+	char buf[80];
+	snprintf(buf, sizeof(buf), "%.0f kW à %.0f tr/min", kw[pp], rpm[pp]);
+	canvas_text(c, 18, 32, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "%.0f Nm à %.0f", tq[pt], rpm[pt]);
+	canvas_text(c, 190, 32, 1, C_YELLOW, buf);
+	snprintf(buf, sizeof(buf), "%.0f", rpm[0]);
+	canvas_text(c, GX, GY + GH + 4, 1, C_DIM, buf);
+	snprintf(buf, sizeof(buf), "%.0f tr/min", rpm[N - 1]);
+	canvas_text(c, GX + GW - 52, GY + GH + 4, 1, C_DIM, buf);
+	char eng[48];
+	catalog_engine_label(app->garage.engine[app->garage.selected], eng, sizeof(eng));
+	canvas_text(c, 18, 194, 1, C_TEXT, eng);
+}
+
 static void draw_engines(F3DSCanvas *c, const F3DSApp *app)
 {
 	frame(c, "Changer de moteur", "A : monter   B : retour");
@@ -937,6 +1059,8 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_STARTER: draw_starter(c, app); break;
 	case F3DS_SCREEN_SHOP: draw_shop(c, app); break;
 	case F3DS_SCREEN_ENGINES: draw_engines(c, app); break;
+	case F3DS_SCREEN_DYNO: draw_dyno(c, app); break;
+	case F3DS_SCREEN_BOARD: draw_board(c, app); break;
 	case F3DS_SCREEN_CONFIRM_LEAVE: draw_confirm_leave(c); break;
 	case F3DS_SCREEN_TRAVEL: draw_travel(c, app); break;
 	case F3DS_SCREEN_ISLAND: draw_island(c, app); break;

@@ -30,6 +30,7 @@ typedef enum {
 	F3DS_PROP_CAR,        /* variant: catalogue car */
 	F3DS_PROP_OAK,
 	F3DS_PROP_GARAGE,     /* a garage of Progression; yaw faces the road */
+	F3DS_PROP_STATION,    /* a petrol station of Progression; yaw faces the road */
 	F3DS_PROP_COUNT
 } F3DSPropKind;
 
@@ -78,6 +79,14 @@ int wreck_car_for_biome(F3DSBiome biome, float roll);
  * beside its road and fills w->garage. Cities and villages come first; an
  * island without any gets one at another site. Returns the number found. */
 int world_find_garages(F3DSWorld *w);
+/* Petrol station: the kiosk (half width, half depth, height); the pumps stand
+ * on the forecourt under a canopy, and a stopped car at its door is served. */
+#define STATION_HX 4.0f
+#define STATION_HZ 2.6f
+#define STATION_HEIGHT 3.4f
+#define STATION_SERVE_RADIUS 5.0f
+/* One station by each garage, on the same road, clear of it. Returns how many. */
+int world_find_stations(F3DSWorld *w);
 /* True when (x, z) lies within "margin" of a garage building. */
 bool world_garage_covers(const F3DSWorld *w, float x, float z, float margin);
 

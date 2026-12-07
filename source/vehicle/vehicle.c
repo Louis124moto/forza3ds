@@ -57,6 +57,26 @@ float vehicle_engine_torque(const F3DSVehicleDef *d, float rpm)
 	return vehicle_torque_boosted(d, rpm, d->turboBoostBar);
 }
 
+int vehicle_power_curve(const F3DSVehicleDef *d, int points, float *rpm, float *torque, float *kw,
+	int *peakTorque, int *peakPower)
+{
+	if (points < 2) points = 2;
+	if (points > 128) points = 128;
+	int bt = 0, bp = 0;
+	for (int i = 0; i < points; i++) {
+		const float r = d->idleRpm + (d->maxRpm - d->idleRpm) * (float)i / (float)(points - 1);
+		const float t = vehicle_engine_torque(d, r);
+		rpm[i] = r;
+		torque[i] = t;
+		kw[i] = t * r * (2.0f * F3DS_PI / 60.0f) / 1000.0f;
+		if (t > torque[bt]) bt = i;
+		if (kw[i] > kw[bp]) bp = i;
+	}
+	if (peakTorque) *peakTorque = bt;
+	if (peakPower) *peakPower = bp;
+	return points;
+}
+
 float vehicle_peak_power_kw(const F3DSVehicleDef *d)
 {
 	float best = 0.0f;
