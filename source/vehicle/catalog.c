@@ -1,6 +1,7 @@
 #include "catalog.h"
 #include "engines.h"
 #include <string.h>
+#include <stdio.h>
 
 static const F3DSCarInfo s_info[F3DS_CAR_COUNT] = {
 	{ "Kitsune S",     "Coupé sport propulsion, équilibré" },
@@ -362,16 +363,35 @@ static const Spec s_spec[F3DS_CAR_COUNT] = {
 	  F3DS_TIRE_ROAD, 0.96f, 1.0f, 0.10f, 0.0f, 0.0f, 8.60f, 0.05f, 1, 600, 11500, 210, 3800, 0, 0, 0.0f, F3DS_ENGINE_ELECTRIC },
 };
 
-void catalog_def(int car, F3DSVehicleDef *d)
+/* Weight of an engine and what hangs on it. */
+static float engine_mass(const Spec *e)
 {
-	const Spec *s = &s_spec[(unsigned)car < F3DS_CAR_COUNT ? car : 0];
+	if (e->engine == F3DS_ENGINE_ELECTRIC)
+		return 90.0f + e->torque * 0.18f;
+	float m = 55.0f + 26.0f * e->litres + (e->cylinders >= 8 ? 25.0f : e->cylinders >= 6 ? 12.0f : 0.0f) +
+		(e->boost > 0.0f ? 18.0f : 0.0f);
+	if (e->engine == F3DS_ENGINE_DIESEL)
+		m += 35.0f;
+	if (e->engine == F3DS_ENGINE_ROTARY)
+		m = 70.0f;
+	return m;
+}
+
+/* A chassis with an engine: the car's own body, brakes and suspension, the engine's
+ * power, weight and voice. The gearbox follows the engine's kind. */
+static void build_def(const Spec *s, const Spec *e, F3DSVehicleDef *d)
+{
 	memset(d, 0, sizeof(*d));
-	d->mass = s->mass; d->weightFront = s->weightFront; d->wheelRadius = s->wheelRadius;
+	const float delta = engine_mass(e) - engine_mass(s);
+	d->mass = s->mass + delta;
+	/* The engine sits over the front axle, or behind the driver in mid-engined cars. */
+	d->weightFront = (s->weightFront * s->mass + (s->weightFront >= 0.5f ? 0.85f : 0.15f) * delta) / d->mass;
+	d->wheelRadius = s->wheelRadius;
 	d->wheelBase = s->wheelBase; d->trackWidth = s->trackWidth; d->cgHeight = s->cgHeight;
 	d->maxSteerAngle = s->maxSteer;
 	d->steerRate = s->maxSteer > 0.65f ? 4.2f : 3.2f;
-	d->drag = s->drag; d->rollResist = 13.0f * s->mass / 1280.0f;
-	d->brakeForce = s->brake; d->brakeBiasFront = s->weightFront < 0.46f ? 0.58f : 0.64f;
+	d->drag = s->drag; d->rollResist = 13.0f * d->mass / 1280.0f;
+	d->brakeForce = s->brake; d->brakeBiasFront = d->weightFront < 0.46f ? 0.58f : 0.64f;
 	d->handbrakeForce = s->handbrake;
 	for (int a = 0; a < 2; ++a) {
 		d->rideHeight[a] = s->ride[a];
@@ -382,8 +402,14 @@ void catalog_def(int car, F3DSVehicleDef *d)
 	d->tireType = s->tire; d->tireGrip = s->grip;
 	d->frontTorqueShare = s->frontShare; d->diffFrontLock = s->lockFront;
 	d->diffCenterLock = s->lockCenter; d->diffRearLock = s->lockRear;
-	d->finalDrive = s->finalDrive; d->gearRatioR = -3.25f; d->drivetrainEff = 0.88f;
-	d->shiftTime = s->shiftTime; d->gearCount = s->gears;
+	d->gearRatioR = -3.25f; d->drivetrainEff = 0.88f;
+	d->shiftTime = s->shiftTime;
+	/* Gearbox: the chassis' own, unless an electric motor goes into a petrol car
+	 * or the other way round. */
+	const bool eElec = e->engine == F3DS_ENGINE_ELECTRIC, sElec = s->engine == F3DS_ENGINE_ELECTRIC;
+	const Spec *g = (eElec == sElec) ? s : e;
+	d->finalDrive = g->finalDrive;
+	d->gearCount = g->gears;
 	/* Close ratios for the sporty 7-speed boxes, wide ones for old 4-speeds. */
 	static const float six[F3DS_MAX_GEARS] = {
 		3.55f, 2.18f, 1.52f, 1.18f, 0.94f, 0.78f, 0.66f, 0.58f, 0.52f, 0.47f
@@ -394,17 +420,55 @@ void catalog_def(int car, F3DSVehicleDef *d)
 	static const float four[F3DS_MAX_GEARS] = {
 		3.60f, 2.10f, 1.40f, 1.00f, 0.82f, 0.70f, 0.61f, 0.55f, 0.50f, 0.46f
 	};
-	memcpy(d->gearRatios, s->gears == 7 ? seven : s->gears == 4 ? four : six, sizeof(six));
-	d->idleRpm = s->idle; d->maxRpm = s->max;
-	d->torqueBase = s->torque; d->torquePeakRpm = s->peak;
-	d->turboInstalled = s->boost > 0.0f; d->turboBoostBar = s->boost;
-	d->cylinders = s->cylinders; d->displacementLitres = s->litres;
-	d->engineType = s->engine;
-	if (s->engine == F3DS_ENGINE_ELECTRIC) {
+	memcpy(d->gearRatios, g->gears == 7 ? seven : g->gears == 4 ? four : six, sizeof(six));
+	d->idleRpm = e->idle; d->maxRpm = e->max;
+	d->torqueBase = e->torque; d->torquePeakRpm = e->peak;
+	d->turboInstalled = e->boost > 0.0f; d->turboBoostBar = e->boost;
+	d->cylinders = e->cylinders; d->displacementLitres = e->litres;
+	d->engineType = e->engine;
+	if (eElec) {
 		/* One fixed ratio, and a gentler reverse to match. */
 		d->gearRatios[0] = 1.0f;
 		d->gearRatioR = -1.0f;
 	}
+}
+
+void catalog_def(int car, F3DSVehicleDef *d)
+{
+	const Spec *s = &s_spec[(unsigned)car < F3DS_CAR_COUNT ? car : 0];
+	build_def(s, s, d);
+}
+
+void catalog_def_engine(int car, int engine, F3DSVehicleDef *d)
+{
+	const Spec *s = &s_spec[(unsigned)car < F3DS_CAR_COUNT ? car : 0];
+	const Spec *e = &s_spec[(unsigned)engine < F3DS_CAR_COUNT ? engine : (unsigned)car < F3DS_CAR_COUNT ? car : 0];
+	build_def(s, e, d);
+}
+
+void catalog_engine_info(int id, F3DSEngineInfo *out)
+{
+	const Spec *e = &s_spec[(unsigned)id < F3DS_CAR_COUNT ? id : 0];
+	F3DSVehicleDef d;
+	build_def(e, e, &d);
+	out->type = e->engine;
+	out->cylinders = e->cylinders;
+	out->litres = e->litres;
+	out->boost = e->boost;
+	out->mass = engine_mass(e);
+	out->peakKw = vehicle_peak_power_kw(&d);
+	out->maxRpm = e->max;
+	out->torque = e->torque;
+}
+
+void catalog_engine_label(int id, char *out, int size)
+{
+	F3DSEngineInfo i;
+	catalog_engine_info(id, &i);
+	if (engine_is_electric(i.type))
+		snprintf(out, (size_t)size, "Electrique %.0f kW", i.peakKw);
+	else
+		snprintf(out, (size_t)size, "%s %.1f L%s", engine_name(i.type), i.litres, i.boost > 0.0f ? " turbo" : "");
 }
 
 static const char *s_paintNames[F3DS_PAINT_COUNT] = {

@@ -3,6 +3,9 @@
 #include "wreck.h"
 #include "props.h"
 #include "world.h"
+#include "save_io.h"
+#include "catalog.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -264,8 +267,116 @@ static void test_save(const char *dir)
 	CHECK(garage_blob_size() <= CAREER_GARAGE_BYTES);
 }
 
+/* Engines as parts: any engine in any car. */
+static void test_engine_swap(const char *dir)
+{
+	/* Every pairing is a valid vehicle, and the engine decides the character. */
+	int bad = 0;
+	for (int c = 0; c < F3DS_CAR_COUNT; ++c)
+		for (int e = 0; e < F3DS_CAR_COUNT; ++e) {
+			F3DSVehicleDef d, stock, donor;
+			catalog_def_engine(c, e, &d);
+			catalog_def(c, &stock);
+			catalog_def(e, &donor);
+			if (!vehicle_def_valid(&d) || d.engineType != donor.engineType || d.maxRpm != donor.maxRpm ||
+			    d.cylinders != donor.cylinders || d.wheelBase != stock.wheelBase)
+				++bad;
+			if (c == e && memcmp(&d, &stock, sizeof(d)) != 0)
+				++bad;
+		}
+	CHECK(bad == 0);
+	/* A heavy engine makes the car heavier and moves the weight. */
+	int heavy = 0, light = 0;
+	for (int e = 0; e < F3DS_CAR_COUNT; ++e) {
+		F3DSEngineInfo i, j;
+		catalog_engine_info(e, &i);
+		catalog_engine_info(light, &j);
+		if (i.mass < j.mass) light = e;
+		catalog_engine_info(heavy, &j);
+		if (i.mass > j.mass) heavy = e;
+	}
+	int target = 0;
+	while (target == heavy || target == light)
+		++target;
+	F3DSVehicleDef a, b, st;
+	catalog_def(target, &st);
+	catalog_def_engine(target, light, &a);
+	catalog_def_engine(target, heavy, &b);
+	CHECK(b.mass > a.mass);
+	CHECK(a.weightFront > 0.2f && a.weightFront < 0.8f && b.weightFront > 0.2f && b.weightFront < 0.8f);
+	char lab[40];
+	catalog_engine_label(3, lab, sizeof(lab));
+	CHECK(lab[0] != '\0');
+
+	/* Garage: mounting keeps the brakes and tyres, restoring brings the stock engine back. */
+	static F3DSGarage g;
+	garage_defaults(&g);
+	CHECK(g.engine[4] == 4);
+	g.def[4].brakeForce *= 1.25f;
+	const float brake = g.def[4].brakeForce;
+	garage_set_engine(&g, 4, 9);
+	CHECK(g.engine[4] == 9 && g.def[4].brakeForce == brake);
+	garage_restore_car(&g, 4);
+	CHECK(g.engine[4] == 4);
+
+	/* Career: an engine is bought once, then mounted at will; the stock engine of an owned car is free. */
+	int s[3];
+	career_starters(s);
+	fresh(s[0]);
+	const int other = s[0] == 7 ? 8 : 7;
+	CHECK(career_owns_engine(&cr, s[0]) && !career_owns_engine(&cr, other));
+	CHECK(!career_fit_engine(&cr, &gar, s[0], other));
+	const int price = career_engine_price(other);
+	CHECK(price >= 500 && price % 50 == 0);
+	cr.d.money = price - 1;
+	CHECK(career_buy_engine(&cr, other) == 2 && !career_owns_engine(&cr, other) && cr.d.money == price - 1);
+	cr.d.money = price + 10;
+	CHECK(career_buy_engine(&cr, other) == 0 && cr.d.money == 10 && career_owns_engine(&cr, other));
+	CHECK(career_buy_engine(&cr, other) == 1 && career_buy_engine(&cr, s[0]) == 1);
+	CHECK(career_fit_engine(&cr, &gar, s[0], other) && gar.engine[s[0]] == other);
+	CHECK(career_fit_engine(&cr, &gar, s[0], s[0]) && gar.engine[s[0]] == s[0]);
+	CHECK(career_fit_engine(&cr, &gar, s[0], other));
+	CHECK(!career_fit_engine(&cr, &gar, s[0] == 0 ? 1 : 0, other)); /* a car not owned */
+	CHECK(career_engine_price(-1) == career_engine_price(0) && career_owns_engine(&cr, -3) == false);
+	/* The tune restarts from the fitted engine. */
+	CHECK(cr.d.statMax[s[0]][1] == gar.def[s[0]].maxRpm);
+
+	/* It all survives a save, in the garage block too. */
+	char path[300];
+	snprintf(path, sizeof(path), "%s/career_engine.bin", dir);
+	CHECK(career_save(&cr, &gar, path));
+	static F3DSCareer r;
+	static F3DSGarage g2;
+	CHECK(career_load(&r, &g2, path));
+	CHECK(r.d.engineOwned == cr.d.engineOwned && g2.engine[s[0]] == other);
+	CHECK(g2.def[s[0]].engineType == gar.def[s[0]].engineType && g2.def[s[0]].mass == gar.def[s[0]].mass);
+
+	/* A version 2 save (no engines) opens, with every car on its own engine. */
+	{
+		const size_t head = sizeof(F3DSCareerData) - sizeof(uint32_t);
+		static uint8_t buf[sizeof(F3DSCareerData) + 4 + CAREER_GARAGE_BYTES];
+		memset(buf, 0, sizeof(buf));
+		static F3DSCareer old;
+		static F3DSGarage og;
+		career_new(&old, &og, 99u, 6, s[0]);
+		memcpy(buf, &old.d, head);
+		const int32_t sel = og.selected;
+		memcpy(buf + head, &sel, 4);
+		CHECK(garage_blob_write(&og, buf + head + 4, CAREER_GARAGE_BYTES));
+		snprintf(path, sizeof(path), "%s/career_v2.bin", dir);
+		CHECK(save_write(path, 0x41433346u, 2u, buf, head + 4 + CAREER_GARAGE_BYTES, NULL));
+		static F3DSCareer lo;
+		static F3DSGarage lg;
+		CHECK(career_exists(path) && career_load(&lo, &lg, path));
+		CHECK(lo.d.seed == 99u && lo.d.engineOwned == 0 && lg.selected == og.selected);
+		for (int i = 0; i < F3DS_CAR_COUNT; ++i)
+			CHECK(lg.engine[i] == i);
+	}
+}
+
 void test_career(const char *dir)
 {
+	test_engine_swap(dir);
 	test_prices();
 	test_new_and_buy();
 	test_adjust();
@@ -276,9 +387,77 @@ void test_career(const char *dir)
 	test_save(dir);
 }
 
+/* Garages: one beside the road of each town and village, on free flat ground. */
+static void test_garages(void)
+{
+	static const uint32_t seeds[4] = { 31337u, 7u, 2027u, 99u };
+	static F3DSWorld w;
+	static F3DSSector sec;
+	for (int si = 0; si < 4; ++si) {
+		CHECK(world_generate(&w, seeds[si], seeds[si], 4, NULL, NULL));
+		w.wrecks = 1;
+		const int n = world_find_garages(&w);
+		int towns = 0;
+		for (int i = 0; i < w.siteCount; ++i)
+			towns += w.sites[i].kind == F3DS_SITE_CITY || w.sites[i].kind == F3DS_SITE_VILLAGE;
+		CHECKF(n >= 1 && n <= WORLD_SITE_MAX, "seed %u: %d garages", seeds[si], n);
+		CHECKF(n * 2 >= towns, "seed %u: %d garages for %d towns", seeds[si], n, towns);
+		for (int i = 0; i < n; ++i) {
+			const F3DSGarageSpot *g = &w.garage[i];
+			CHECK(world_water_level(&w, g->x, g->z) == WORLD_DRY && world_water_level(&w, g->doorX, g->doorZ) == WORLD_DRY);
+			CHECK(fabsf(world_terrain_height(&w, g->doorX, g->doorZ) - g->y) < 1.3f);
+			/* The forecourt is on the road side of the building, a short way from the road. */
+			F3DSRoadHit hit;
+			CHECK(world_road_nearest(&w, g->doorX, g->doorZ, 30.0f, &hit) && hit.distance - hit.half < 9.0f);
+			CHECK(hypotf(g->doorX - g->x, g->doorZ - g->z) > GARAGE_HZ);
+			/* Nothing else stands where it does. */
+			for (int b = 0; b < w.buildingCount; ++b) {
+				const F3DSBuilding *bd = &w.buildings[b];
+				if (bd->kind == F3DS_BUILD_TORII || fabsf(bd->x - g->x) > 60.0f || fabsf(bd->z - g->z) > 60.0f)
+					continue;
+				CHECK(hypotf(bd->x - g->x, bd->z - g->z) > GARAGE_HX + 2.0f);
+			}
+			/* It is among the props of its sector, as an obstacle, and no plant grows in it. */
+			const int sx = (int)floorf((g->x + w.half) / WORLD_SECTOR), sz = (int)floorf((g->z + w.half) / WORLD_SECTOR);
+			props_build(&w, sx, sz, &sec);
+			int found = 0;
+			for (int k = 0; k < sec.propCount; ++k)
+				if (sec.props[k].kind == F3DS_PROP_GARAGE && sec.props[k].variant == i) {
+					++found;
+					F3DSCollider c;
+					CHECK(props_collider(&sec.props[k], &c) && c.shape == F3DS_COLLIDER_BOX && c.hx == GARAGE_HX);
+				}
+			CHECK(found == 1);
+			int plants = 0;
+			const int gi = (int)floorf((g->x + w.half) / PLANT_STEP), gj = (int)floorf((g->z + w.half) / PLANT_STEP);
+			for (int dj = -3; dj <= 3; ++dj)
+				for (int di = -3; di <= 3; ++di) {
+					F3DSProp p;
+					if (props_plant(&w, gi + di, gj + dj, &p) && world_garage_covers(&w, p.x, p.z, 0.0f))
+						++plants;
+				}
+			CHECK(plants == 0);
+		}
+		/* Without a career there are none; the same island gives the same places. */
+		static F3DSGarageSpot first[WORLD_SITE_MAX];
+		memcpy(first, w.garage, sizeof(first[0]) * (size_t)n);
+		CHECK(world_find_garages(&w) == n && !memcmp(first, w.garage, sizeof(first[0]) * (size_t)n));
+		w.wrecks = 0;
+		w.garageCount = 0;
+		for (int sz = 0; sz < w.sectors; ++sz)
+			for (int sx = 0; sx < w.sectors; ++sx) {
+				props_build(&w, sx, sz, &sec);
+				for (int k = 0; k < sec.propCount; ++k)
+					CHECK(sec.props[k].kind != F3DS_PROP_GARAGE);
+			}
+		world_free(&w);
+	}
+}
+
 /* Abandoned cars: spread over the island, fitting the biome. */
 void test_wreck_placement(void)
 {
+	test_garages();
 	static F3DSWorld w;
 	CHECK(world_generate(&w, 31337u, 31337u, 4, NULL, NULL));
 	w.wrecks = 1;

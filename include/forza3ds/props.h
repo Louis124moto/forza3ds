@@ -29,6 +29,7 @@ typedef enum {
 	F3DS_PROP_BOAT,
 	F3DS_PROP_CAR,        /* variant: catalogue car */
 	F3DS_PROP_OAK,
+	F3DS_PROP_GARAGE,     /* a garage of Progression; yaw faces the road */
 	F3DS_PROP_COUNT
 } F3DSPropKind;
 
@@ -66,6 +67,22 @@ typedef struct {
  * and the car picked for a roll between 0 and 1 (-1 where none lives). */
 int wreck_weight(int car, F3DSBiome biome);
 int wreck_car_for_biome(F3DSBiome biome, float roll);
+
+/* Garage building: half width across the front, half depth, height. The
+ * forecourt in front of it is where the car goes in. */
+#define GARAGE_HX 7.0f
+#define GARAGE_HZ 5.5f
+#define GARAGE_HEIGHT 5.2f
+#define GARAGE_ENTER_RADIUS 4.5f
+/* Looks, for every town and village of the island, for a flat free place
+ * beside its road and fills w->garage. Cities and villages come first; an
+ * island without any gets one at another site. Returns the number found. */
+int world_find_garages(F3DSWorld *w);
+/* True when (x, z) lies within "margin" of a garage building. */
+bool world_garage_covers(const F3DSWorld *w, float x, float z, float margin);
+
+/* The abandoned car of one sector, if it has one (same answer as props_build). */
+bool props_wreck(const F3DSWorld *w, int sx, int sz, F3DSProp *out);
 
 /* Everything standing in one sector. */
 void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out);

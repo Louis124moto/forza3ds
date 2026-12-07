@@ -151,6 +151,15 @@ typedef struct {
 	float roadX, roadZ, roadYaw;
 } F3DSSite;
 
+/* A garage of Progression: a workshop beside the road of a town or village.
+ * The car drives onto the forecourt (doorX, doorZ) to go in. "yaw" turns the
+ * front of the building towards the road. */
+typedef struct {
+	float x, z, y, yaw;
+	float doorX, doorZ;
+	int site;
+} F3DSGarageSpot;
+
 typedef enum {
 	F3DS_BUILD_HOUSE = 0,   /* traditional house with a tiled roof */
 	F3DS_BUILD_SHOP,
@@ -226,6 +235,9 @@ typedef struct {
 	int rampCount;
 	F3DSTunnel tunnels[WORLD_TUNNEL_MAX];
 	int tunnelCount;
+
+	F3DSGarageSpot garage[WORLD_SITE_MAX]; /* found when a career island is made (world_find_garages) */
+	int garageCount;
 
 	float spawnX, spawnZ, spawnYaw;
 

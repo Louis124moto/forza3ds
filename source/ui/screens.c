@@ -202,6 +202,7 @@ static void home_row(const void *ctx, int row, char *out, int size)
 		return;
 	}
 	switch (row) {
+	case HOME_SWAP: snprintf(out, size, "Changer de moteur"); break;
 	case HOME_DRIVE: snprintf(out, size, "ESSAYER EN CONDUITE"); break;
 	case HOME_SAVE: snprintf(out, size, "Sauvegarder le garage%s", app->garageDirty ? " *" : ""); break;
 	case HOME_RESTORE: snprintf(out, size, "Restaurer le réglage d'origine"); break;
@@ -216,7 +217,7 @@ static void draw_workshop(F3DSCanvas *c, const F3DSApp *app)
 	char title[64];
 	snprintf(title, sizeof(title), "Atelier - %s", catalog_info(app->garage.selected)->name);
 	frame(c, title, "A : ouvrir  B : voitures  R : moteur");
-	list(c, HOME_COUNT, app->selected, HOME_COUNT, home_row, app);
+	list(c, HOME_COUNT, app->selected, LIST_ROWS, home_row, app);
 	if (app->career.active)
 		money_line(c, app, 12);
 	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
@@ -255,21 +256,23 @@ static void pause_row(const void *ctx, int row, char *out, int size)
 	static const char *items[PAUSE_COUNT] = {
 		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages",
 		"Aides à la conduite", "Retour à l'atelier",
-		"Changer de voiture", "Menu principal", "Réparer la voiture", "Sauvegarder la progression"
+		"Changer de voiture", "Menu principal"
 	};
 	const F3DSApp *app = ctx;
-	if (row == PAUSE_REPAIR)
-		snprintf(out, size, "Réparer la voiture : %d ¥", career_repair_cost(&app->car));
-	else if (row == PAUSE_SAVE)
-		snprintf(out, size, "Sauvegarder la progression%s", app->careerDirty ? " *" : "");
+	int rows[PAUSE_COUNT];
+	const int action = app_pause_rows(app, rows) > row ? rows[row] : PAUSE_RESUME;
+	if (action == PAUSE_TRAVEL && app->race.active)
+		snprintf(out, size, "Abandonner la course");
+	else if (action == PAUSE_MAIN && app->career.active)
+		snprintf(out, size, "Quitter la progression%s", app->careerDirty ? " *" : "");
 	else
-		snprintf(out, size, "%s", items[row]);
+		snprintf(out, size, "%s", items[action]);
 }
 
 static void draw_pause(F3DSCanvas *c, const F3DSApp *app)
 {
 	frame(c, "Pause", "A : valider   B/START : reprendre");
-	list(c, app_pause_count(app), app->selected, 11, pause_row, app);
+	list(c, app_pause_count(app), app->selected, LIST_ROWS, pause_row, app);
 	if (app->career.active)
 		money_line(c, app, 12);
 	else if (app->garageDirty)
@@ -355,6 +358,20 @@ static void car_marker(F3DSCanvas *c, float x, float y, float yaw, float length)
 #define MAP_Y 35
 
 /* The whole island with its places, ramps and the car. */
+/* A garage: a white square. */
+static void garage_mark(F3DSCanvas *c, float x, float y)
+{
+	canvas_fill(c, (int)x - 3, (int)y - 3, 7, 7, C_BLACK);
+	canvas_fill(c, (int)x - 2, (int)y - 2, 5, 5, C_TEXT);
+}
+
+/* A "?" : somewhere around here lies an abandoned car. */
+static void wreck_mark(F3DSCanvas *c, float x, float y)
+{
+	canvas_disc(c, x, y, 5.0f, C_BLACK);
+	canvas_text(c, (int)x - 2, (int)y - 3, 1, C_YELLOW, "?");
+}
+
 static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 {
 	if (!app->worldReady)
@@ -374,6 +391,11 @@ static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 		canvas_disc(c, x, y, i == highlight ? 6.0f : 2.5f, C_BLACK);
 		canvas_disc(c, x, y, i == highlight ? 4.5f : 1.5f, i == highlight ? C_YELLOW : C_SITE);
 	}
+	for (int i = 0; i < app->world.garageCount; ++i)
+		garage_mark(c, MAP_X + (half - app->world.garage[i].doorX) * scale,
+			MAP_Y + (half - app->world.garage[i].doorZ) * scale);
+	for (int i = 0; i < app->wreckMarkCount; ++i)
+		wreck_mark(c, MAP_X + (half - app->wreckMark[i][0]) * scale, MAP_Y + (half - app->wreckMark[i][1]) * scale);
 	car_marker(c, MAP_X + (half - app->car.pos.x) * scale,
 		MAP_Y + (half - app->car.pos.z) * scale, app->car.yaw, 10.0f);
 }
@@ -398,9 +420,15 @@ static void draw_map(F3DSCanvas *c, const F3DSApp *app)
 	canvas_fill(c, 200, 148, 5, 5, C_YELLOW);
 	canvas_text(c, 210, 147, 1, C_DIM, "Route");
 	canvas_text(c, 210, 157, 1, C_DIM, "principale");
+	if (app->career.active) {
+		canvas_text(c, 200, 168, 1, C_YELLOW, "?");
+		canvas_text(c, 210, 168, 1, C_DIM, "Épave");
+		canvas_fill(c, 200, 180, 5, 5, C_TEXT);
+		canvas_text(c, 210, 180, 1, C_DIM, "Garage");
+	}
 	if (app->worldReady) {
-		canvas_text(c, 200, 180, 1, C_TEXT, "Ici :");
-		canvas_text(c, 200, 192, 1, C_GREEN,
+		canvas_text(c, 200, 194, 1, C_TEXT, "Ici :");
+		canvas_text(c, 200, 206, 1, C_GREEN,
 			world_biome_name(world_biome(&app->world, app->car.pos.x, app->car.pos.z)));
 	}
 }
@@ -701,6 +729,18 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		const float v = (app->world.half - car->pos.z) / metres;
 		canvas_fill(c, 195, 7, 122, 122, C_LINE);
 		blit_map(c, app->map.detail, MAP_DETAIL, u, v, zoom, 196, 8, 120, 120);
+		for (int i = 0; i < app->world.garageCount; ++i) {
+			const float mx = 256.0f + zoom * ((app->world.half - app->world.garage[i].doorX) / metres - u);
+			const float my = 68.0f + zoom * ((app->world.half - app->world.garage[i].doorZ) / metres - v);
+			if (mx > 202.0f && mx < 310.0f && my > 14.0f && my < 122.0f)
+				garage_mark(c, mx, my);
+		}
+		for (int i = 0; i < app->wreckMarkCount; ++i) {
+			const float mx = 256.0f + zoom * ((app->world.half - app->wreckMark[i][0]) / metres - u);
+			const float my = 68.0f + zoom * ((app->world.half - app->wreckMark[i][1]) / metres - v);
+			if (mx > 202.0f && mx < 310.0f && my > 14.0f && my < 122.0f)
+				wreck_mark(c, mx, my);
+		}
 		car_marker(c, 256.0f + zoom * (u - floorf(u)), 68.0f + zoom * (v - floorf(v)), car->yaw, 11.0f);
 		if (!app->race.active)
 			canvas_text(c, 200, 134, 1, C_CYAN,
@@ -744,7 +784,7 @@ static void draw_progression(F3DSCanvas *c, const F3DSApp *app)
 
 static void career_row(const void *ctx, int row, char *out, int size)
 {
-	static const char *items[CAREER_COUNT] = { "Rouler", "Course", "Garage", "Concession", "Réparer",
+	static const char *items[CAREER_COUNT] = { "Sortir du garage", "Course", "Voitures et atelier", "Concession", "Réparer",
 		"Sauvegarder", "Quitter la progression" };
 	const F3DSApp *app = ctx;
 	if (row == CAREER_REPAIR)
@@ -757,7 +797,10 @@ static void career_row(const void *ctx, int row, char *out, int size)
 
 static void draw_career(F3DSCanvas *c, const F3DSApp *app)
 {
-	frame(c, "Progression", "A : valider");
+	char title[64] = "Garage";
+	if (app->garageAt >= 0 && app->garageAt < app->world.garageCount)
+		snprintf(title, sizeof(title), "Garage - %.28s", app->world.sites[app->world.garage[app->garageAt].site].name);
+	frame(c, title, "A : valider");
 	money_line(c, app, 12);
 	list(c, CAREER_COUNT, app->selected, CAREER_COUNT, career_row, app);
 	char buf[64];
@@ -829,6 +872,40 @@ static void draw_shop(F3DSCanvas *c, const F3DSApp *app)
 	}
 }
 
+static void engine_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	if (row >= F3DS_CAR_COUNT) {
+		snprintf(out, size, "Retour");
+		return;
+	}
+	char lab[40];
+	catalog_engine_label(row, lab, sizeof(lab));
+	const char *mark = "";
+	char tail[16] = "";
+	if (row == app->garage.engine[app->garage.selected])
+		mark = " *";
+	else if (app->career.active && !career_owns_engine(&app->career, row))
+		snprintf(tail, sizeof(tail), " %d", career_engine_price(row));
+	snprintf(out, size, "%-26.26s%s%s", lab, mark, tail);
+}
+
+static void draw_engines(F3DSCanvas *c, const F3DSApp *app)
+{
+	frame(c, "Changer de moteur", "A : monter   B : retour");
+	if (app->career.active)
+		money_line(c, app, 12);
+	list(c, F3DS_CAR_COUNT + 1, app->selected, LIST_ROWS, engine_row, app);
+	if (app->selected < F3DS_CAR_COUNT) {
+		F3DSEngineInfo e;
+		catalog_engine_info(app->selected, &e);
+		char buf[64];
+		snprintf(buf, sizeof(buf), "%.0f kW  %.0f Nm  %.0f kg  %.0f tr/min", e.peakKw, e.torque, e.mass, e.maxRpm);
+		canvas_text(c, 18, 196, 1, C_CYAN, buf);
+		canvas_text(c, 18, 209, 1, C_DIM, "R : faire monter en régime");
+	}
+}
+
 static void draw_confirm_leave(F3DSCanvas *c)
 {
 	frame(c, "Quitter la progression ?", "A : quitter   B : retour");
@@ -859,6 +936,7 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_CAREER: draw_career(c, app); break;
 	case F3DS_SCREEN_STARTER: draw_starter(c, app); break;
 	case F3DS_SCREEN_SHOP: draw_shop(c, app); break;
+	case F3DS_SCREEN_ENGINES: draw_engines(c, app); break;
 	case F3DS_SCREEN_CONFIRM_LEAVE: draw_confirm_leave(c); break;
 	case F3DS_SCREEN_TRAVEL: draw_travel(c, app); break;
 	case F3DS_SCREEN_ISLAND: draw_island(c, app); break;

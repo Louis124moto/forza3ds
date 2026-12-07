@@ -356,8 +356,8 @@ static void garage_v1(const char *dir)
 	if (!f) return;
 	const size_t n = fread(file, 1, sizeof(file), f);
 	fclose(f);
-	const size_t record = (n - 16 - 4) / F3DS_CAR_COUNT;
-	CHECK(record * F3DS_CAR_COUNT + 20 == n);
+	const size_t record = (n - 16 - 4 - 4 * F3DS_CAR_COUNT) / F3DS_CAR_COUNT; /* v5: engines follow the records */
+	CHECK(record * F3DS_CAR_COUNT + 20 + 4 * F3DS_CAR_COUNT == n);
 	uint32_t head[4];
 	memcpy(head, file, sizeof(head));
 	head[1] = 1u;
@@ -401,7 +401,7 @@ static void garage_v2(const char *dir)
 	const size_t n = fread(file, 1, sizeof(file), f);
 	fclose(f);
 	/* Versions 2 and 3 held sixteen records. */
-	const size_t record = (n - 16 - 4) / F3DS_CAR_COUNT;
+	const size_t record = (n - 16 - 4 - 4 * F3DS_CAR_COUNT) / F3DS_CAR_COUNT;
 	uint32_t head[4];
 	memcpy(head, file, sizeof(head));
 	head[1] = 2u;
@@ -481,10 +481,52 @@ static void garage_files(const char *dir)
 	CHECK(save_crc32("123456789", 9) == 0xCBF43926u);
 }
 
+/* Fitted engines survive a save; a version 4 file (no engines) reads as stock. */
+static void garage_v5(const char *dir)
+{
+	char path[160];
+	snprintf(path, sizeof(path), "%s/mig/v5.bin", dir);
+	static F3DSGarage a, b;
+	garage_defaults(&a);
+	a.paint[2] = 5;
+	garage_set_engine(&a, 2, 7);
+	a.def[2].torqueBase *= 0.9f;
+	CHECK(garage_save(&a, path));
+	garage_defaults(&b);
+	CHECK(garage_load(&b, path));
+	CHECK(b.engine[2] == 7 && b.engine[3] == 3 && b.paint[2] == 5);
+	CHECK(memcmp(&b.def[2], &a.def[2], sizeof(a.def[2])) == 0);
+	/* The same file as version 4: the engine block is simply not there. */
+	static uint8_t file[64 * 1024];
+	FILE *f = fopen(path, "rb");
+	CHECK(f != NULL);
+	if (!f) return;
+	const size_t n = fread(file, 1, sizeof(file), f);
+	fclose(f);
+	uint32_t head[4];
+	memcpy(head, file, sizeof(head));
+	head[1] = 4u;
+	head[2] -= (uint32_t)(4 * F3DS_CAR_COUNT);
+	head[3] = save_crc32(file + 16, head[2]);
+	memcpy(file, head, sizeof(head));
+	(void)n;
+	f = fopen(path, "wb");
+	CHECK(f != NULL);
+	if (!f) return;
+	CHECK(fwrite(file, 1, 16 + head[2], f) == 16 + head[2]);
+	fclose(f);
+	garage_defaults(&b);
+	CHECK(garage_load(&b, path));
+	CHECK(b.paint[2] == 5 && b.engine[2] == 2);
+	for (int i = 0; i < F3DS_CAR_COUNT; ++i)
+		CHECK(b.engine[i] == i);
+}
+
 void test_saves(const char *dir)
 {
 	settings_files(dir);
 	garage_files(dir);
 	garage_v1(dir);
 	garage_v2(dir);
+	garage_v5(dir);
 }

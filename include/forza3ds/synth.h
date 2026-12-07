@@ -27,6 +27,11 @@ typedef struct {
 } F3DSSynthParams;
 
 typedef struct {
+	float crank;             /* position in the four-stroke cycle, 0..1 */
+	float exc[2];            /* pressure of the last combustions, per exhaust bank */
+	float pipe[2][2];        /* exhaust resonators */
+	float intakeExc, intakeRes[2];
+	float tick, knock;
 	float phase, subPhase, lopePhase, turboPhase, squealPhase, beatPhase, crackle;
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float splash, lpSplash;  /* spray and the hiss of a wet skid */

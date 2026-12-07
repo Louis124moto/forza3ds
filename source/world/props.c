@@ -171,7 +171,8 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 	const float yaw = rng_range(r, 0.0f, 2.0f * F3DS_PI), thin = rng_float(r) * 100.0f;
 	const F3DSBiome biome = plant_biome(w, x, z);
 	/* Nothing roots in the masonry of a tunnel mouth. */
-	if (biome == F3DS_BIOME_OCEAN || world_portal_at(w, x, z, 2.5f, NULL, NULL) >= 0)
+	if (biome == F3DS_BIOME_OCEAN || world_portal_at(w, x, z, 2.5f, NULL, NULL) >= 0 ||
+	    (w->garageCount > 0 && world_garage_covers(w, x, z, 3.0f)))
 		return false;
 	const float cover = cover_of(w, biome, x, z);
 	float density = 0.0f;
@@ -504,14 +505,95 @@ int wreck_car_for_biome(F3DSBiome biome, float roll)
 	return -1;
 }
 
-/* One abandoned car at most in a sector, anywhere on dry ground away from roads
- * and walls, of a kind that suits the country around it. */
-static void abandoned(const F3DSWorld *w, F3DSSector *s)
+/* ---- garages ------------------------------------------------------------ */
+
+static bool garage_site_ok(const F3DSWorld *w, float cx, float cz, float fx, float fz, float yaw, float *y)
 {
-	F3DSRng r = rng_make(hash_2d(hash_seed(hash_seed(w->seed, SALT_WRECKS), w->detail), s->sx, s->sz));
+	const FVec3 f = yaw_forward(yaw), l = yaw_left(yaw);
+	const float base = world_terrain_height(w, cx, cz);
+	if (base < 1.0f || world_water_level(w, cx, cz) != WORLD_DRY)
+		return false;
+	/* Every corner of the building and the forecourt on one level, and dry. */
+	for (int i = 0; i < 9; ++i) {
+		const float u = (float)(i % 3 - 1) * GARAGE_HX, v = (float)(i / 3 - 1) * GARAGE_HZ;
+		const float px = cx + l.x * u + f.x * v, pz = cz + l.z * u + f.z * v;
+		if (fabsf(world_terrain_height(w, px, pz) - base) > 1.1f || world_water_level(w, px, pz) != WORLD_DRY)
+			return false;
+	}
+	if (fabsf(world_terrain_height(w, fx, fz) - base) > 1.2f || world_water_level(w, fx, fz) != WORLD_DRY)
+		return false;
+	if (road_clearance(w, cx, cz, 30.0f) < GARAGE_HX + 3.0f || near_building(w, cx, cz, GARAGE_HX + 2.5f, NULL) ||
+	    near_building(w, fx, fz, GARAGE_ENTER_RADIUS, NULL))
+		return false;
+	*y = base;
+	return true;
+}
+
+static bool garage_at_site(const F3DSWorld *w, int site, F3DSGarageSpot *out)
+{
+	const F3DSSite *s = &w->sites[site];
+	const FVec3 along = yaw_forward(s->roadYaw), left = yaw_left(s->roadYaw);
+	/* From the road, outwards: the forecourt first, the building behind it. */
+	const float forecourt = 10.0f, centre = forecourt + 4.5f + GARAGE_HZ;
+	static const float shift[11] = { 0.0f, 16.0f, -16.0f, 32.0f, -32.0f, 48.0f, -48.0f, 70.0f, -70.0f, 100.0f, -100.0f };
+	for (int k = 0; k < 11; ++k)
+		for (int side = 1; side >= -1; side -= 2) {
+			const float rx = s->roadX + along.x * shift[k], rz = s->roadZ + along.z * shift[k];
+			const float nx = left.x * (float)side, nz = left.z * (float)side;
+			const float cx = rx + nx * centre, cz = rz + nz * centre;
+			const float fx = rx + nx * forecourt, fz = rz + nz * forecourt;
+			const float yaw = atan2f(-nx, -nz); /* the front looks at the road */
+			float y;
+			F3DSRoadHit hit;
+			if (!world_road_nearest(w, rx, rz, 12.0f, &hit) || hit.distance > hit.half + 1.5f)
+				continue; /* the shifted point has to be on the road */
+			if (!garage_site_ok(w, cx, cz, fx, fz, yaw, &y))
+				continue;
+			out->x = cx; out->z = cz; out->y = y; out->yaw = yaw;
+			out->doorX = fx; out->doorZ = fz; out->site = site;
+			return true;
+		}
+	return false;
+}
+
+int world_find_garages(F3DSWorld *w)
+{
+	w->garageCount = 0;
+	if (!w->height)
+		return 0;
+	for (int pass = 0; pass < 2 && w->garageCount == 0; ++pass)
+		for (int i = 0; i < w->siteCount && w->garageCount < WORLD_SITE_MAX; ++i) {
+			const int kind = w->sites[i].kind;
+			const bool town = kind == F3DS_SITE_CITY || kind == F3DS_SITE_VILLAGE;
+			if (pass == 0 && !town)
+				continue;
+			if (garage_at_site(w, i, &w->garage[w->garageCount]))
+				++w->garageCount;
+		}
+	return w->garageCount;
+}
+
+bool world_garage_covers(const F3DSWorld *w, float x, float z, float margin)
+{
+	for (int i = 0; i < w->garageCount; ++i) {
+		const F3DSGarageSpot *g = &w->garage[i];
+		const float dx = x - g->x, dz = z - g->z;
+		const FVec3 f = yaw_forward(g->yaw), l = yaw_left(g->yaw);
+		if (fabsf(dx) > GARAGE_HX + GARAGE_HZ + margin || fabsf(dz) > GARAGE_HX + GARAGE_HZ + margin)
+			continue;
+		if (fabsf(dx * l.x + dz * l.z) < GARAGE_HX + margin && fabsf(dx * f.x + dz * f.z) < GARAGE_HZ + margin)
+			return true;
+	}
+	return false;
+}
+
+/* Where the abandoned car of sector (sx, sz) stands, if the sector has one. */
+bool props_wreck(const F3DSWorld *w, int sx, int sz, F3DSProp *out)
+{
+	F3DSRng r = rng_make(hash_2d(hash_seed(hash_seed(w->seed, SALT_WRECKS), w->detail), sx, sz));
 	if (rng_float(&r) >= WRECK_CHANCE)
-		return;
-	const float x0 = (float)s->sx * WORLD_SECTOR - w->half, z0 = (float)s->sz * WORLD_SECTOR - w->half;
+		return false;
+	const float x0 = (float)sx * WORLD_SECTOR - w->half, z0 = (float)sz * WORLD_SECTOR - w->half;
 	for (int attempt = 0; attempt < 6; ++attempt) {
 		const float x = x0 + rng_range(&r, 10.0f, WORLD_SECTOR - 10.0f);
 		const float z = z0 + rng_range(&r, 10.0f, WORLD_SECTOR - 10.0f);
@@ -529,10 +611,21 @@ static void abandoned(const F3DSWorld *w, F3DSSector *s)
 		const int car = wreck_car_for_biome(world_biome(w, x, z), roll);
 		if (car < 0)
 			continue;
-		if (add(s, F3DS_PROP_CAR, x, y, z, yaw, 1.0f, car))
-			s->props[s->propCount - 1].flags |= F3DS_PROP_WRECK;
-		return;
+		memset(out, 0, sizeof(*out));
+		out->x = x; out->y = y; out->z = z; out->yaw = yaw; out->scale = 1.0f;
+		out->kind = F3DS_PROP_CAR; out->variant = (uint8_t)car; out->flags = F3DS_PROP_WRECK;
+		return true;
 	}
+	return false;
+}
+
+/* One abandoned car at most in a sector, anywhere on dry ground away from roads
+ * and buildings; its model depends on the biome. */
+static void abandoned(const F3DSWorld *w, F3DSSector *s)
+{
+	F3DSProp p;
+	if (props_wreck(w, s->sx, s->sz, &p) && add(s, F3DS_PROP_CAR, p.x, p.y, p.z, p.yaw, 1.0f, p.variant))
+		s->props[s->propCount - 1].flags |= F3DS_PROP_WRECK;
 }
 
 static void structures(const F3DSWorld *w, F3DSSector *out)
@@ -541,8 +634,15 @@ static void structures(const F3DSWorld *w, F3DSSector *out)
 	F3DSRng r = rng_make(hash_2d(seed, out->sx, out->sz));
 	roadside(w, out);
 	around_buildings(w, out, &r);
-	if (w->wrecks)
+	if (w->wrecks) {
 		abandoned(w, out);
+		for (int i = 0; i < w->garageCount; ++i) {
+			const F3DSGarageSpot *g = &w->garage[i];
+			if ((int)floorf((g->x + w->half) / WORLD_SECTOR) == out->sx &&
+			    (int)floorf((g->z + w->half) / WORLD_SECTOR) == out->sz)
+				add(out, F3DS_PROP_GARAGE, g->x, g->y, g->z, g->yaw, 1.0f, i);
+		}
+	}
 }
 
 static void build(const F3DSWorld *w, int sx, int sz, F3DSSector *out, bool plants)
@@ -590,6 +690,7 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	case F3DS_PROP_LAMP: radius = 0.18f; height = 7.0f; break;
 	case F3DS_PROP_POLE: radius = 0.20f; height = 8.0f; break;
 	case F3DS_PROP_CAR: break;
+	case F3DS_PROP_GARAGE: break;
 	default: return false;
 	}
 	out->shape = F3DS_COLLIDER_CIRCLE;
@@ -600,6 +701,14 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	out->yaw = 0.0f;
 	out->y0 = p->y - 1.0f;
 	out->y1 = p->y + height;
+	if (p->kind == F3DS_PROP_GARAGE) {
+		out->shape = F3DS_COLLIDER_BOX;
+		out->hx = GARAGE_HX;
+		out->hz = GARAGE_HZ;
+		out->yaw = p->yaw;
+		out->y1 = p->y + GARAGE_HEIGHT;
+		return true;
+	}
 	if (p->kind == F3DS_PROP_CAR) {
 		const F3DSCarVisual *v = catalog_visual(p->variant);
 		out->shape = F3DS_COLLIDER_BOX;

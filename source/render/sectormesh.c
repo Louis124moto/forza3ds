@@ -698,7 +698,50 @@ static void for_buildings(Build *c, void (*emit)(Build *, const F3DSBuilding *))
 			emit(c, &w->buildings[k]);
 }
 
-static void part_building(Build *c) { for_buildings(c, building); }
+/* The garages of Progression stand as props; drawn like a shop. */
+static F3DSBuilding garage_building(const F3DSProp *p)
+{
+	F3DSBuilding b;
+	memset(&b, 0, sizeof(b));
+	b.x = p->x; b.z = p->z; b.y = p->y; b.hx = GARAGE_HX; b.hz = GARAGE_HZ;
+	b.height = GARAGE_HEIGHT; b.yaw = p->yaw; b.kind = F3DS_BUILD_SHOP;
+	return b;
+}
+
+static void for_garages(Build *c, void (*emit)(Build *, const F3DSBuilding *))
+{
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		if (p->kind != F3DS_PROP_GARAGE || !in_quad(c, p->x, p->z))
+			continue;
+		const F3DSBuilding b = garage_building(p);
+		emit(c, &b);
+	}
+}
+
+static void garage(Build *c, const F3DSBuilding *bd)
+{
+	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
+	const float hx = bd->hx, hz = bd->hz, h = bd->height;
+	const F3DSColor wallc = RGBF(0.86f, 0.87f, 0.88f), dark = RGBF(0.14f, 0.15f, 0.17f),
+		sign = RGBF(0.95f, 0.48f, 0.08f), paint = RGBF(0.96f, 0.82f, 0.10f);
+	c->b->sun = sector_sun_visibility(c->w, bd->x, bd->y + h * 0.6f, bd->z, c->sun);
+	walls(c, &f, hx, hz, -0.2f, h, F3DS_WALL_WAREHOUSE, wallc);
+	flat_roof(c, &f, hx, hz, h, RGBF(0.40f, 0.42f, 0.46f));
+	/* Two bays, a sign above them, and the painted forecourt. */
+	for (int side = -1; side <= 1; side += 2)
+		solid_box(c, &f, side * 3.3f - 2.7f, hz, side * 3.3f + 2.7f, hz + 0.12f, 0.0f, 3.6f, dark, F3DS_WALL_PLAIN);
+	solid_box(c, &f, -hx + 0.4f, hz, hx - 0.4f, hz + 0.45f, 3.9f, 4.9f, sign, F3DS_WALL_PLAIN);
+	if (c->lod == SECTOR_LOD0) {
+		const float v0 = hz + 4.5f, v1 = hz + 13.0f;
+		solid_box(c, &f, -5.0f, v0, 5.0f, v0 + 0.30f, 0.0f, 0.05f, paint, F3DS_WALL_PLAIN);
+		solid_box(c, &f, -5.0f, v1 - 0.30f, 5.0f, v1, 0.0f, 0.05f, paint, F3DS_WALL_PLAIN);
+		solid_box(c, &f, -5.0f, v0, -4.7f, v1, 0.0f, 0.05f, paint, F3DS_WALL_PLAIN);
+		solid_box(c, &f, 4.7f, v0, 5.0f, v1, 0.0f, 0.05f, paint, F3DS_WALL_PLAIN);
+	}
+}
+
+static void part_building(Build *c) { for_buildings(c, building); for_garages(c, garage); }
 
 /* ------------------------------------------------------------- outlines -- */
 
@@ -810,8 +853,10 @@ static void building_outline(Build *c, const F3DSBuilding *bd)
 
 static void part_outline(Build *c)
 {
-	if (c->lod == SECTOR_LOD0)
+	if (c->lod == SECTOR_LOD0) {
 		for_buildings(c, building_outline);
+		for_garages(c, building_outline);
+	}
 }
 
 /* -------------------------------------------------------------- scenery -- */
@@ -1181,6 +1226,7 @@ static void part_shadow(Build *c)
 	if (c->lod != SECTOR_LOD0)
 		return;
 	for_buildings(c, building_shadow);
+	for_garages(c, building_shadow);
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
 		if (!in_quad(c, p->x, p->z))

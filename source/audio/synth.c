@@ -136,6 +136,33 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	if (p->impact > 1.0f)
 		s->thump = fmaxf(s->thump, clampf(p->impact / 15.0f, 0.1f, 0.9f));
 
+	/* Firing order and the rings of the exhaust and intake for this engine. */
+	float angle[ENGINE_PULSES_MAX];
+	uint8_t bank[ENGINE_PULSES_MAX];
+	const int pulses = engine_firing(p->engineType, p->cylinders, angle, bank);
+	const float pulseDecay = expf(-1.0f / (rate * (0.0009f + 0.0007f * size)));
+	const float tickDecay = expf(-1.0f / (rate * 0.0004f)), knockDecay = expf(-1.0f / (rate * 0.0012f));
+	const float intakeDecay = expf(-1.0f / (rate * 0.0010f));
+	const float pipeHz = clampf(175.0f / sqrtf(size + 0.05f) * (1.0f - 0.08f * exhaust), 90.0f, 420.0f);
+	const float detune = p->engineType == F3DS_ENGINE_BOXER4 ? 1.14f : p->engineType == F3DS_ENGINE_V8 ? 1.06f : 1.02f;
+	float pipeA1[2], pipeA2[2], pipeIn[2];
+	for (int b = 0; b < 2; ++b) {
+		const float f = pipeHz * (b ? detune : 1.0f);
+		const float bw = f * (0.62f - 0.28f * exhaust);
+		const float r = expf(-F3DS_PI * bw / rate);
+		pipeA1[b] = 2.0f * r * cosf(2.0f * F3DS_PI * f / rate);
+		pipeA2[b] = -r * r;
+		pipeIn[b] = (1.0f - r) * 2.4f;
+	}
+	/* The pulse sum grows with the revs and with the number of cylinders; keep the
+	 * overall level close to what it always was. */
+	const float level = 0.76f * powf(fmaxf(p->rpm, 600.0f) / 900.0f, -0.95f) * sqrtf(4.0f / (float)(pulses > 0 ? pulses : 4));
+	const float bankGain[2] = { 1.0f, p->engineType == F3DS_ENGINE_BOXER4 ? 0.8f : 1.0f };
+	const float inHz = clampf(520.0f - 160.0f * size + 260.0f * intake, 300.0f, 900.0f);
+	const float inR = expf(-F3DS_PI * inHz * 0.5f / rate);
+	const float inA1 = 2.0f * inR * cosf(2.0f * F3DS_PI * inHz / rate), inA2 = -inR * inR;
+	const float inIn = (1.0f - inR) * 2.0f;
+
 	const float engineVol = clampf(p->engineVolume, 0.0f, 1.0f);
 	const float ambienceVol = clampf(p->ambienceVolume, 0.0f, 1.0f);
 
@@ -146,6 +173,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		const float load = clampf(s->load, 0.0f, 1.0f);
 		const float revN = clampf((s->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.2f);
 		const float firing = synth_firing_hz(p, s->rpm);
+		const float idleness = clampf(1.0f - revN * 3.0f, 0.0f, 1.0f);
+		const float jitter = (0.05f + (0.05f + 0.45f * cam) * idleness) * (0.6f + 0.6f * kind->uneven + 0.4f * kind->beat + 0.5f * kind->sub * 0.3f);
 
 		float e;
 		const float n = noise(s);
@@ -156,28 +185,61 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				osc(s->phase * 3.0f) * 0.07f * (0.3f + load) + osc(s->phase * 0.25f) * 0.05f;
 			e = e * drive + n * 0.012f * drive;
 		} else {
-			/* Exhaust note: harmonic series of the firing frequency. */
-			e = osc(s->phase) * (0.50f + 0.14f * size) * kind->harm[0];
-			e += osc(s->phase * 2.0f) * (0.20f + 0.22f * exhaust) * kind->harm[1];
-			e += osc(s->phase * 3.0f) * (0.08f + 0.16f * exhaust + 0.06f * load) * kind->harm[2];
-			e += osc(s->phase * 4.0f) * (0.03f + 0.14f * pistons) * kind->harm[3];
-			e += osc(s->phase * 5.0f) * (0.02f + 0.12f * pistons + 0.05f * revN) * kind->harm[4];
-			/* Crankshaft half orders give large engines their weight. */
-			e += osc(s->subPhase) * (0.10f + 0.30f * size) * kind->sub;
-			e += osc(s->subPhase * 3.0f) * 0.18f * kind->uneven;
-			/* Two banks slightly out of tune beat against each other. */
-			e += osc(s->beatPhase) * 0.34f * kind->beat * (0.4f + 0.6f * load);
-			/* Combustion roughness and intake roar. */
-			const float pulse = 0.5f + 0.5f * osc(s->phase);
-			e += n * pulse * pulse * (0.06f + load * (0.07f + 0.50f * intake));
-			e += n * kind->rasp * revN * revN * (0.12f + 0.25f * load);
-			/* Induction honk of a freer intake. */
-			e += osc(s->phase * 1.5f) * 0.24f * intake * load;
-			/* Injector tick, and the diesel's knock at every stroke. */
-			if (injectors > 0.0f && s->phase - (float)(int)s->phase < 0.10f)
-				e += n * 0.90f * injectors;
-			if (kind->clatter > 0.0f && s->phase - (float)(int)s->phase < 0.03f)
-				e += n * 3.2f * kind->clatter * (0.45f + 0.55f * load);
+			/* Every cylinder fires at its own crank angle and blows a pulse of
+			 * pressure into its exhaust bank, which rings like a pipe. */
+			const float c0 = s->crank, adv = s->rpm / 120.0f / rate;
+			float c1 = c0 + adv;
+			const bool wrapped = c1 >= 1.0f;
+			if (wrapped)
+				c1 -= 1.0f;
+			for (int j = 0; j < pulses; ++j) {
+				const float at = angle[j];
+				const bool fire = wrapped ? (at > c0 || at <= c1) : (at > c0 && at <= c1);
+				float in = at + 0.5f;
+				if (in >= 1.0f)
+					in -= 1.0f;
+				const bool breathe = wrapped ? (in > c0 || in <= c1) : (in > c0 && in <= c1);
+				if (fire) {
+					const float amp = (0.30f + 0.70f * load) * (1.0f + 0.35f * pistons) * (1.0f + jitter * n);
+					s->exc[bank[j]] += amp * bankGain[bank[j]];
+					s->tick = 1.0f;
+					if (kind->clatter > 0.0f)
+						s->knock = 1.0f;
+				}
+				if (breathe)
+					s->intakeExc += (0.20f + load) * (0.25f + intake * 1.3f) * (1.0f + 0.5f * jitter * n);
+			}
+			s->crank = c1;
+			const float x0 = s->exc[0], x1 = s->exc[1];
+			s->exc[0] *= pulseDecay;
+			s->exc[1] *= pulseDecay;
+			float ring[2];
+			for (int b = 0; b < 2; ++b) {
+				const float x = b ? x1 : x0;
+				const float y = pipeA1[b] * s->pipe[b][0] + pipeA2[b] * s->pipe[b][1] + pipeIn[b] * x;
+				s->pipe[b][1] = s->pipe[b][0];
+				s->pipe[b][0] = y;
+				ring[b] = y;
+			}
+			e = (ring[0] + ring[1]) * (0.75f + 0.5f * size) + (x0 + x1) * (0.40f + 0.25f * exhaust);
+			/* Induction: the engine breathing through the intake, a roar when open. */
+			const float iy = inA1 * s->intakeRes[0] + inA2 * s->intakeRes[1] + inIn * s->intakeExc;
+			s->intakeRes[1] = s->intakeRes[0];
+			s->intakeRes[0] = iy;
+			s->intakeExc *= intakeDecay;
+			e += iy * (0.10f + 0.9f * intake) * (0.25f + 0.75f * load);
+			/* Combustion roughness. */
+			e += n * (x0 + x1) * (0.05f + load * (0.06f + 0.45f * intake));
+			e += n * (kind->rasp * revN * revN + 0.5f * pistons) * (x0 + x1 + 0.05f) * (0.55f + 0.9f * load);
+			/* Injector and valve tick, and the diesel's knock at every stroke. */
+			if (s->tick > 0.001f) {
+				e += n * s->tick * (0.03f + 9.0f * injectors) * (0.5f + revN);
+				s->tick *= tickDecay;
+			}
+			if (s->knock > 0.001f) {
+				e += n * s->knock * 6.0f * kind->clatter * (0.45f + 0.55f * load);
+				s->knock *= knockDecay;
+			}
 			/* Lifting off at speed: unburnt fuel crackles in the exhaust. */
 			if (kind->pop > 0.0f && load < 0.10f && revN > 0.30f && (s->rng & 2047u) == 0u)
 				s->crackle = 1.0f;
@@ -185,6 +247,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				e += n * s->crackle * kind->pop * 1.6f;
 				s->crackle *= 1.0f - 70.0f / rate;
 			}
+			e *= level;
 		}
 		/* A wild camshaft makes the idle lope. */
 		const float lope = 1.0f - (0.08f + 0.55f * cam) * clampf(1.0f - revN * 3.0f, 0.0f, 1.0f) *

@@ -9,11 +9,15 @@ typedef struct {
 	F3DSVehicleDef def[F3DS_CAR_COUNT];
 	int32_t paint[F3DS_CAR_COUNT];
 	int32_t rim[F3DS_CAR_COUNT];
+	int32_t engine[F3DS_CAR_COUNT];   /* which car's engine is fitted; the car's own by default */
 	int32_t selected;
 } F3DSGarage;
 
 void garage_defaults(F3DSGarage *g);
 void garage_restore_car(F3DSGarage *g, int car);
+/* Fits an engine (named by the car it comes from) in a car. The new engine comes in
+ * stock tune; brakes, suspension, tyres and differentials keep their settings. */
+void garage_set_engine(F3DSGarage *g, int car, int engine);
 bool garage_load(F3DSGarage *g, const char *path);
 bool garage_save(const F3DSGarage *g, const char *path);
 

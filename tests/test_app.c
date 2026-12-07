@@ -6,6 +6,9 @@
 #include "app.h"
 #include "screens.h"
 #include "workshop.h"
+#include "props.h"
+#include "wreck.h"
+#include "career.h"
 #define WHEEL_RADIUS_ROW 4
 #define WHEEL_DONE_ROW 7
 
@@ -749,9 +752,91 @@ static void career_flow(const char *dir)
 	CHECK(a.screen == F3DS_SCREEN_CAREER && a.career.d.seed == seed && a.world.seed == seed);
 	CHECK(career_owns(&a.career, first) && a.career.d.money == money - career_car_price(first));
 	/* Driving: the damage is kept, the repair is paid. */
+	CHECK(a.world.garageCount >= 1 && a.garageAt >= 0);
+	const F3DSGarageSpot gs = a.world.garage[a.garageAt];
+	CHECK(hypotf(a.car.pos.x - gs.doorX, a.car.pos.z - gs.doorZ) < 1.5f); /* the career resumes in a garage */
 	choose(&a, CAREER_DRIVE);
 	CHECK(a.screen == F3DS_SCREEN_DRIVE);
 	for (int i = 0; i < 30; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE); /* leaving does not go straight back in */
+	/* On the road: no fast travel, no workshop, no repair; only leaving. */
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE);
+	{
+		int pr[PAUSE_COUNT];
+		const int pn = app_pause_rows(&a, pr);
+		bool travel = false, workshop = false, cars = false;
+		for (int i = 0; i < pn; ++i) {
+			travel |= pr[i] == PAUSE_TRAVEL;
+			workshop |= pr[i] == PAUSE_WORKSHOP;
+			cars |= pr[i] == PAUSE_CARS;
+		}
+		CHECK(pn >= 5 && !travel && !workshop && !cars && pr[pn - 1] == PAUSE_MAIN);
+		for (int i = 0; i < pn; ++i) { select_row(&a, i); draw_checked(&a); }
+	}
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	/* Away from the garage, then back onto its forecourt: the garage opens. */
+	a.car.pos.x = gs.doorX + 60.0f * cosf(gs.yaw);
+	a.car.pos.z = gs.doorZ - 60.0f * sinf(gs.yaw);
+	for (int i = 0; i < 40; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE && !a.garageLatch);
+	a.car.pos.x = gs.doorX;
+	a.car.pos.z = gs.doorZ;
+	a.car.speed = 0.0f;
+	for (int i = 0; i < 40 && a.screen == F3DS_SCREEN_DRIVE; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.screen == F3DS_SCREEN_CAREER && hypotf(a.car.pos.x - gs.doorX, a.car.pos.z - gs.doorZ) < 1.5f);
+	draw_checked(&a);
+	/* The map shows the garages and what may be abandoned nearby. */
+	a.mapVisible = true;
+	draw_checked(&a);
+	a.mapVisible = false;
+	app_free(&a);
+}
+
+/* The "?" of the map: where an abandoned car lies, never which one. */
+static void wreck_marks_flow(const char *dir)
+{
+	static F3DSApp a;
+	launch(&a, dir);
+	choose(&a, MAIN_PROGRESSION);
+	choose(&a, PROG_NEW);
+	press(&a, KEY_A);
+	CHECK(app_load_world(&a, NULL, NULL));
+	F3DSProp w;
+	bool have = false;
+	for (int sz = 0; sz < a.world.sectors && !have; ++sz)
+		for (int sx = 0; sx < a.world.sectors && !have; ++sx)
+			have = props_wreck(&a.world, sx, sz, &w);
+	CHECK(have);
+	if (have) {
+		choose(&a, CAREER_DRIVE);
+		CHECK(a.screen == F3DS_SCREEN_DRIVE);
+		a.car.pos.x = w.x + 120.0f;
+		a.car.pos.z = w.z;
+		for (int i = 0; i < 40; ++i) frame(&a, 0, 0, FRAME);
+		bool seen = false;
+		for (int i = 0; i < a.wreckMarkCount; ++i)
+			seen |= a.wreckMark[i][0] == w.x && a.wreckMark[i][1] == w.z;
+		CHECKF(seen, "%d marks", a.wreckMarkCount);
+		draw_checked(&a);
+		a.mapVisible = true;
+		draw_checked(&a);
+		a.mapVisible = false;
+		/* Found: the mark goes. */
+		career_wreck_found(&a.career, &a.garage, wreck_key(w.x, w.z), w.variant);
+		a.wreckMarkStale = true;
+		for (int i = 0; i < 40; ++i) frame(&a, 0, 0, FRAME);
+		seen = false;
+		for (int i = 0; i < a.wreckMarkCount; ++i)
+			seen |= a.wreckMark[i][0] == w.x && a.wreckMark[i][1] == w.z;
+		CHECK(!seen);
+		/* Far from it nothing is marked. */
+		a.car.pos.x = w.x + 1000.0f;
+		for (int i = 0; i < 40; ++i) frame(&a, 0, 0, FRAME);
+		for (int i = 0; i < a.wreckMarkCount; ++i)
+			CHECK(hypotf(a.wreckMark[i][0] - a.car.pos.x, a.wreckMark[i][1] - a.car.pos.z) <= WRECK_MARK_RADIUS + 1.0f);
+	}
 	app_free(&a);
 }
 
@@ -788,7 +873,7 @@ static void fuzz(const char *dir)
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
 		    !isfinite(a.car.speed) || !isfinite(a.car.rpm) || !isfinite(a.camera.eye.x) ||
 		    !settings_valid(&a.settings) || !vehicle_def_valid(&a.garage.def[a.garage.selected]) ||
-		    a.screen > F3DS_SCREEN_CONFIRM_LEAVE)
+		    a.screen > F3DS_SCREEN_ENGINES)
 			bad++;
 		if (i % 97 == 0) draw_checked(&a);
 	}
@@ -796,8 +881,8 @@ static void fuzz(const char *dir)
 	/* The result screen needs a finished race, the wheel screen a chosen body (see
 	 * models_flow): random input does not get there. */
 	const int rare = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
-		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE);
-	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_CONFIRM_LEAVE + 1)) - 1, "visited %x", visited);
+		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES);
+	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_ENGINES + 1)) - 1, "visited %x", visited);
 	app_free(&a);
 }
 
@@ -809,6 +894,7 @@ void test_app(const char *dir)
 	memset(s_font, 0xAA, sizeof(s_font));
 	flow(sub);
 	{ char c2[160]; snprintf(c2, sizeof(c2), "%s/career", dir); career_flow(c2); }
+	{ char c3[160]; snprintf(c3, sizeof(c3), "%s/marks", dir); wreck_marks_flow(c3); }
 	models_flow(sub);
 	install_demo(other);
 	fuzz(other);

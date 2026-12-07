@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define CAREER_MAGIC 0x41433346u /* "F3CA" */
-#define CAREER_VERSION 2u
+#define CAREER_VERSION 3u
 /* Version 1: sixteen cars and sixty-four finds. */
 #define V1_CARS 16
 #define V1_WRECKS 64
@@ -32,6 +32,37 @@ typedef struct {
 	float posX, posZ, yaw;
 	int32_t races, wins;
 } DataV1;
+
+/* Version 2: thirty-two cars, no engines to swap. */
+typedef struct {
+	uint32_t seed, genVersion;
+	int32_t islandKm;
+	int32_t money;
+	uint32_t ownedCars, paintOwned, rimOwned, turboOwned;
+	uint32_t tireOwned[F3DS_CAR_COUNT];
+	int32_t partLevel[F3DS_CAR_COUNT][CAREER_PARTS];
+	float statMax[F3DS_CAR_COUNT][CAREER_STATS];
+	F3DSCareerDamage damage[F3DS_CAR_COUNT];
+	uint32_t wreck[CAREER_WRECKS_MAX];
+	int32_t wreckCount;
+	int32_t hasPos;
+	float posX, posZ, yaw;
+	int32_t races, wins;
+} DataV2;
+
+typedef struct {
+	DataV2 d;
+	int32_t selected;
+	uint8_t garage[CAREER_GARAGE_BYTES];
+} FileV2;
+
+static void from_v2(const FileV2 *o, File *f)
+{
+	memset(f, 0, sizeof(*f));
+	memcpy(&f->d, &o->d, sizeof(o->d)); /* same leading layout, engineOwned stays 0 */
+	f->selected = o->selected;
+	memcpy(f->garage, o->garage, sizeof(f->garage));
+}
 
 typedef struct {
 	DataV1 d;
@@ -109,6 +140,15 @@ int career_stat_price(int stat, float from, float to)
 	return v > 1.0e8f ? 100000000 : (int)(v + 0.5f);
 }
 
+/* An engine is priced from what it delivers; the stock engine of a car that is
+ * owned never has to be bought. */
+int career_engine_price(int engine)
+{
+	F3DSEngineInfo e;
+	catalog_engine_info((unsigned)engine < F3DS_CAR_COUNT ? engine : 0, &e);
+	return round_to(500.0f + e.peakKw * 12.0f + e.peakKw * e.peakKw * 0.02f + (e.boost > 0.0f ? 500.0f : 0.0f), 50);
+}
+
 int career_turbo_price(void) { return 2500; }
 int career_tire_price(int type) { return (unsigned)type < F3DS_TIRE_COUNT ? TIRE_PRICE[type] : 0; }
 int career_paint_price(void) { return 150; }
@@ -174,6 +214,48 @@ int career_buy_car(F3DSCareer *c, F3DSGarage *g, int car)
 	career_add_money(c, -price);
 	own(c, g, car);
 	return 0;
+}
+
+bool career_owns_engine(const F3DSCareer *c, int engine)
+{
+	if ((unsigned)engine >= F3DS_CAR_COUNT)
+		return false;
+	return (c->d.engineOwned >> engine & 1u) || career_owns(c, engine);
+}
+
+int career_buy_engine(F3DSCareer *c, int engine)
+{
+	if ((unsigned)engine >= F3DS_CAR_COUNT || career_owns_engine(c, engine))
+		return 1;
+	const int price = career_engine_price(engine);
+	if (c->d.money < price)
+		return 2;
+	career_add_money(c, -price);
+	c->d.engineOwned |= 1u << engine;
+	return 0;
+}
+
+bool career_fit_engine(F3DSCareer *c, F3DSGarage *g, int car, int engine)
+{
+	if (!career_owns(c, car) || !career_owns_engine(c, engine))
+		return false;
+	garage_set_engine(g, car, engine);
+	const F3DSVehicleDef *d = &g->def[car];
+	/* The tune belongs to the engine: what was paid for the old one does not
+	 * follow, the new one starts from its own stock values. */
+	c->d.partLevel[car][0] = d->intakeLevel;
+	c->d.partLevel[car][1] = d->exhaustLevel;
+	c->d.partLevel[car][2] = d->camshaftLevel;
+	c->d.partLevel[car][3] = d->injectorLevel;
+	c->d.partLevel[car][4] = d->pistonLevel;
+	c->d.statMax[car][0] = d->torqueBase;
+	c->d.statMax[car][1] = d->maxRpm;
+	c->d.statMax[car][2] = d->turboBoostBar;
+	if (d->turboInstalled)
+		c->d.turboOwned |= 1u << car;
+	else
+		c->d.turboOwned &= ~(1u << car);
+	return true;
 }
 
 /* Cost of going from one setup to another, and the ownership it creates. */
@@ -355,7 +437,7 @@ static bool valid(const void *p)
 	const F3DSCareerData *d = &f->d;
 	if (d->genVersion == 0 || d->islandKm < WORLD_KM_MIN || d->islandKm > WORLD_KM_MAX ||
 	    d->money < 0 || d->money > CAREER_MONEY_MAX || d->wreckCount < 0 || d->wreckCount > CAREER_WRECKS_MAX ||
-	    d->ownedCars == 0 || (F3DS_CAR_COUNT < 32 && (d->ownedCars >> F3DS_CAR_COUNT) != 0) || d->races < 0 || d->wins < 0 ||
+	    d->ownedCars == 0 || (F3DS_CAR_COUNT < 32 && (d->ownedCars >> F3DS_CAR_COUNT) != 0) || d->races < 0 || d->wins < 0 || (F3DS_CAR_COUNT < 32 && (d->engineOwned >> F3DS_CAR_COUNT) != 0) ||
 	    f->selected < 0 || f->selected >= F3DS_CAR_COUNT || !(d->ownedCars >> f->selected & 1u))
 		return false;
 	for (int i = 0; i < F3DS_CAR_COUNT; ++i) {
@@ -404,10 +486,20 @@ static bool read_v1(File *f, const char *path)
 	return garage_blob_write(&g, f->garage, sizeof(f->garage)) && valid(f);
 }
 
+static bool read_v2(File *f, const char *path)
+{
+	static FileV2 o;
+	if (!save_read(path, CAREER_MAGIC, 2u, &o, sizeof(o), NULL))
+		return false;
+	from_v2(&o, f);
+	return valid(f);
+}
+
 bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 {
 	static File f;
-	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) && !read_v1(&f, path))
+	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) && !read_v2(&f, path) &&
+	    !read_v1(&f, path))
 		return false;
 	static F3DSGarage tmp;
 	if (!garage_blob_read(&tmp, f.garage, sizeof(f.garage)))
@@ -422,5 +514,6 @@ bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 bool career_exists(const char *path)
 {
 	static File f;
-	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) || read_v1(&f, path);
+	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) || read_v2(&f, path) ||
+	       read_v1(&f, path);
 }

@@ -145,8 +145,42 @@ static void sound(void)
 	CHECK(voice(F3DS_ENGINE_V8, 8, 0.7f, 0.0f).crest > voice(F3DS_ENGINE_V6, 6, 0.7f, 0.0f).crest * 0.9f);
 }
 
+static void firing_orders(void)
+{
+	float a[ENGINE_PULSES_MAX];
+	uint8_t b[ENGINE_PULSES_MAX];
+	CHECK(engine_firing(F3DS_ENGINE_ELECTRIC, 0, a, b) == 0);
+	static const struct { int type, cyl, n; } cases[] = {
+		{ F3DS_ENGINE_I4, 4, 4 }, { F3DS_ENGINE_BOXER4, 4, 4 }, { F3DS_ENGINE_I3, 3, 3 }, { F3DS_ENGINE_V6, 6, 6 },
+		{ F3DS_ENGINE_I6, 6, 6 }, { F3DS_ENGINE_V8, 8, 8 }, { F3DS_ENGINE_V10, 10, 10 },
+		{ F3DS_ENGINE_V12, 12, 12 }, { F3DS_ENGINE_ROTARY, 2, 4 }, { F3DS_ENGINE_DIESEL, 4, 4 },
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+		const int n = engine_firing(cases[i].type, cases[i].cyl, a, b);
+		CHECKF(n == cases[i].n, "type %d: %d pulses", cases[i].type, n);
+		for (int j = 0; j < n; ++j) {
+			CHECK(a[j] >= 0.0f && a[j] < 1.0f && b[j] <= 1);
+			if (j > 0) CHECK(a[j] > a[j - 1]);
+		}
+	}
+	/* More cylinders than the table holds are clamped. */
+	CHECK(engine_firing(F3DS_ENGINE_V12, 40, a, b) == ENGINE_PULSES_MAX);
+	CHECK(engine_firing(F3DS_ENGINE_I4, 0, a, b) == 4);
+	/* The cross-plane V8 blows two pulses in a row into the same bank; the V6 is odd-fire. */
+	engine_firing(F3DS_ENGINE_V8, 8, a, b);
+	CHECK(b[1] == b[2] && b[0] != b[1]);
+	engine_firing(F3DS_ENGINE_V6, 6, a, b);
+	CHECK(fabsf((a[1] - a[0]) - (a[2] - a[1])) > 0.05f);
+	/* A swapped engine changes the number of pulses the sound is made of. */
+	F3DSSynthParams p;
+	memset(&p, 0, sizeof(p));
+	p.cylinders = 8; p.engineType = F3DS_ENGINE_V8;
+	CHECK(fabsf(synth_firing_hz(&p, 3000.0f) - 200.0f) < 0.01f);
+}
+
 void test_engines(void)
 {
+	firing_orders();
 	kinds();
 	catalogue();
 	torque();

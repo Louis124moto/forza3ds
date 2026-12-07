@@ -68,6 +68,18 @@ typedef struct { float x[2], z[2], radius, halfWidth; } F3DSWheelTune;
 const F3DSCarInfo *catalog_info(int car);
 const F3DSCarVisual *catalog_visual(int car);
 void catalog_def(int car, F3DSVehicleDef *out);
+
+/* Engines can be swapped: the stock engine of every car is available for any
+ * other, so an engine is named by the index of the car it comes from. */
+typedef struct {
+	int type, cylinders;
+	float litres, boost, mass, peakKw, maxRpm, torque;
+} F3DSEngineInfo;
+void catalog_engine_info(int engine, F3DSEngineInfo *out);
+void catalog_engine_label(int engine, char *out, int size);
+/* The car with that engine in place of its own: weight, distribution, power,
+ * voice and gearbox kind follow the engine; body, brakes and suspension stay. */
+void catalog_def_engine(int car, int engine, F3DSVehicleDef *out);
 /* Open cars have no roof panel nor side glass. */
 bool catalog_open_top(const F3DSCarVisual *v);
 

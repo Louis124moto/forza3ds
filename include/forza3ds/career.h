@@ -39,6 +39,7 @@ typedef struct {
 	int32_t hasPos;
 	float posX, posZ, yaw;
 	int32_t races, wins;
+	uint32_t engineOwned;      /* bit per engine (named by the car it comes from) */
 } F3DSCareerData;
 
 typedef struct {
@@ -57,10 +58,17 @@ int career_paint_price(void);
 /* Price of raising a stat from one value to a higher one (0 when not higher). */
 int career_stat_price(int stat, float from, float to);
 int career_rim_price(void);
+int career_engine_price(int engine);
 
 /* --- life of a career --------------------------------------------------- */
 /* A fresh career: the three-way choice has been made, garage reset. */
 void career_new(F3DSCareer *c, F3DSGarage *garage, uint32_t seed, int islandKm, int starter);
+bool career_owns_engine(const F3DSCareer *c, int engine);
+/* 0 bought, 1 owned already, 2 too expensive. */
+int career_buy_engine(F3DSCareer *c, int engine);
+/* Fits an owned engine in a car of the garage; the money side of the tune is
+ * re-based on the new engine. False when the engine is not owned. */
+bool career_fit_engine(F3DSCareer *c, F3DSGarage *g, int car, int engine);
 bool career_owns(const F3DSCareer *c, int car);
 /* 0 bought, 1 already owned, 2 too expensive. */
 int career_buy_car(F3DSCareer *c, F3DSGarage *garage, int car);

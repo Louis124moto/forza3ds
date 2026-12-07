@@ -44,3 +44,47 @@ const F3DSEngineKind *engine_kind(int type)
 const char *engine_name(int type) { return engine_kind(type)->name; }
 
 bool engine_is_electric(int type) { return type == F3DS_ENGINE_ELECTRIC; }
+
+int engine_firing(int type, int cylinders, float angle[ENGINE_PULSES_MAX], uint8_t bank[ENGINE_PULSES_MAX])
+{
+	if (engine_is_electric(type))
+		return 0;
+	const F3DSEngineKind *k = engine_kind(type);
+	int n = (int)((float)(cylinders > 0 ? cylinders : 4) * k->pitch + 0.5f);
+	n = n < 1 ? 1 : n > ENGINE_PULSES_MAX ? ENGINE_PULSES_MAX : n;
+	for (int i = 0; i < n; ++i) {
+		angle[i] = (float)i / (float)n;
+		bank[i] = 0;
+	}
+	switch (type) {
+	case F3DS_ENGINE_V6: {
+		/* Odd-fire V6: 90 and 150 degrees apart, banks alternating. */
+		static const float a[6] = { 0.0f, 90.0f, 240.0f, 330.0f, 480.0f, 570.0f };
+		for (int i = 0; i < 6 && n == 6; ++i) {
+			angle[i] = a[i] / 720.0f;
+			bank[i] = (uint8_t)(i & 1);
+		}
+		break;
+	}
+	case F3DS_ENGINE_V8: {
+		/* Cross-plane crank: two pulses in a row from the same bank give the burble. */
+		static const uint8_t b[8] = { 0, 1, 1, 0, 1, 0, 0, 1 };
+		for (int i = 0; i < 8 && n == 8; ++i)
+			bank[i] = b[i];
+		break;
+	}
+	case F3DS_ENGINE_BOXER4:
+		/* Unequal headers: the banks fire in pairs, a rumble. */
+		for (int i = 0; i < n; ++i)
+			bank[i] = (uint8_t)((i >> 1) & 1);
+		break;
+	case F3DS_ENGINE_V10:
+	case F3DS_ENGINE_V12:
+		for (int i = 0; i < n; ++i)
+			bank[i] = (uint8_t)(i & 1);
+		break;
+	default:
+		break;
+	}
+	return n;
+}
