@@ -18,6 +18,9 @@ void canvas_fill(F3DSCanvas *c, int x, int y, int w, int h, uint16_t color)
 
 void canvas_line(F3DSCanvas *c, float x0, float y0, float x1, float y1, int thickness, uint16_t color)
 {
+	/* fmaxf below would hide a NaN component, so test the ends first. */
+	if (!isfinite(x0) || !isfinite(y0) || !isfinite(x1) || !isfinite(y1))
+		return;
 	const float dx = x1 - x0, dy = y1 - y0;
 	const float len = fmaxf(fabsf(dx), fabsf(dy));
 	if (!isfinite(len) || len > 2000.0f)
