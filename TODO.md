@@ -22,10 +22,10 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 
 | Système | État du code | Travail restant / validation |
 |---|---|---|
-| Physique | Simulation 6-DOF, quatre roues, pneus, suspensions, transmission et aides | Audit et collisions fiabilisées (11/12) ; reste les tests console |
+| Physique | Simulation 6-DOF, quatre roues, pneus combinés, suspensions, transmission, aides, appui aérodynamique et poussée latérale, camber et trainée d'alignement (11/12) | Audit et collisions fiabilisées (11/12) ; reste les tests console |
 | Collisions | Empreinte en boîte orientée, contacts multiples en deux passes, test de parcours anti-traversée, dégâts de coin liés au choc | Validation console ; ajuster friction/restitution (P1) |
 | Dégâts carrosserie | Bosses visuelles par impact et persistance en Progression | Améliorer et synchroniser avec dégâts mécaniques |
-| Dégâts roues/suspensions | Données par coin prévues dans la carrière ; réactions à certaines réceptions ; les chocs localisent désormais les dégâts sur le coin touché (11/12) | Effets physiques détaillés (géométrie, alignement, débattement) et réparation persistante |
+| Dégâts roues/suspensions | Débattement perdu, ressort/amortisseur affaiblis, toe et camber pilotés par le coin touché ; réparation et sauvegarde en Progression (11/12) | Validation console |
 | GPS | Carte, destinations, réseau routier et routes de course | Itinéraire libre, guidage et recalcul |
 | Météo | Soleil/pluie/auto, nuages et sol mouillé | Transitions plus riches et effets sur visibilité/environnement |
 | Monde | Île procédurale 2–12 km, biomes et réseau routier | Différencier davantage les régions |
@@ -44,12 +44,12 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [x] Gérer les contacts multiples avec murs, obstacles, arbres, relief et autres véhicules. Fait le 11/12 : deux passes de résolution pour un coin ou un trottoir touché sur deux côtés à la fois (test « corner ») ; relief géré par le modèle de contact au sol existant ; autres véhicules résolus par paire à chaque pas (comme avant, non unifiés en une seule impulsion).
 - [x] Éviter les traversées d'obstacles et les réponses instables à grande vitesse. Fait le 11/12 : collision_resolve_swept teste le parcours depuis la pose précédente et s'arrête au premier choc ; vérifié à 12, 25 et 45 m/s sans pénétration ni emballement (tests/test_collision.c).
 - [x] Relier intensité et direction du choc aux dégâts localisés. Fait le 11/12 : l'impact alimente les dégâts du coin le plus proche selon le point de contact et la vitesse (roues avant/arrière, gauche/droite), testé frontale, arrière et flanc.
-- [ ] Implémenter les dégâts mécaniques des quatre roues et suspensions : géométrie, alignement, débattement et comportement.
-- [ ] Faire ressentir ces dégâts dans la conduite sans effets arbitraires excessifs.
-- [ ] Persister les dégâts en Mode Progression et vérifier leur restauration après chargement.
-- [ ] Réparer les composants concernés et vérifier coût et remise en état.
-- [ ] Synchroniser dégâts visuels de carrosserie, roues et suspensions avec l'état mécanique.
-- [x] Ajouter des tests déterministes : chocs frontaux, latéraux, arrière, obliques, multiples, vitesses différentes, collisions répétées et sauvegarde/réparation. Fait le 11/12 pour tous les scénarios de collision (tests/test_collision.c) ; le test sauvegarde/réparation reste à faire avec les points 49 et 50.
+- [x] Implémenter les dégâts mécaniques des quatre roues et suspensions : géométrie, alignement, débattement et comportement. Fait le 11/12 : un coin touché perd 35 % de débattement (moins bas au repos, butée avant), perd en raideur de ressort (−25 %) et en amortissement (−55 %), prend du toe qui tire la voiture sur le côté et du camber vers l'extérieur qui pousse latéralement (camber thrust) ; le même valeur sert à la géométrie physique et au rendu (fonction partagée vehicle_camber).
+- [x] Faire ressentir ces dégâts dans la conduite sans effets arbitraires excessifs. Fait le 11/12 : tout part du débattement et de l'alignement réels du coin, sans multiplicateur caché ; vérifié en tests : tirage latéral qui persiste en conduite, amortisseurs abîmés qui rebondissent plus longtemps, roue qui pend moins bas, butée atteinte plus tôt à la réception, camber qui pousse latéralement (tests/test_physics.c).
+- [x] Persister les dégâts en Mode Progression et vérifier leur restauration après chargement. Fait le 11/12 : career_store_damage/career_apply_damage par voiture, memcmp après career_save/career_load dans tests/test_career.c.
+- [x] Réparer les composants concernés et vérifier coût et remise en état. Fait le 11/12 : career_repair_cost proportionnel aux quatre coins, career_repair remet dégâts, bosses et enregistrement (tests/test_career.c).
+- [ ] Synchroniser dégâts visuels de carrosserie, roues et suspensions avec l'état mécanique. Fait le 11/12 pour les roues/suspensions : position, toe et inclinaison visibles viennent des mêmes états et fonctions que la physique (compression, vehicle_toe, vehicle_camber) ; reste la carrosserie (bosses dérivées des dégâts mécaniques, cf. ligne Dégâts carrosserie).
+- [x] Ajouter des tests déterministes : chocs frontaux, latéraux, arrière, obliques, multiples, vitesses différentes, collisions répétées et sauvegarde/réparation. Fait le 11/12 pour tous les scénarios de collision (tests/test_collision.c) et pour la sauvegarde/réparation des dégâts (tests/test_career.c, points 49 et 50).
 - [ ] Tester sur New 3DS réelle chaque scénario reproductible et mesurer l'impact CPU/stabilité.
 
 ### P1 — Simulation automobile
@@ -499,3 +499,13 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Stations-service : une par garage, sur la même route à plus de 34 m (kiosque, auvent, deux pompes), carré rouge sur les cartes ; arrêté à la pompe (< 2,5 m/s), le plein se fait tout seul à 4 ¥ le litre. Testé sur PC.
 - [x] Classements par garage (menu du garage > Classements) : les 8 courses dont le départ est le plus proche, ton meilleur temps et ton rang face à 5 pilotes de référence aux temps fixes (même île, même résultat). Les pilotes de référence ne sont pas de vraies courses simulées : ce sont des temps calculés à vitesse moyenne constante.
 - [ ] Le son du moteur, le rendu des stations et les écrans neufs ne sont vérifiés que par les tests PC et un démarrage sur émulateur ; rien n'est testé sur console.
+
+## Ajouts du 11/12 (réalisme de la physique)
+- [x] Appui aérodynamique : la pression de l'air augmente avec le carré de la vitesse, répartie entre les essieux selon l'équilibre aéro de chaque voiture (fiche du catalogue, 32 voitures), poussée au sol à l'avant et à l'arrière. Sensible en ligne droite (vitesse de pointe) et en virage (charge des pneus), sans sqrt ni exp dans les boucles chaudes.
+- [x] Poussée latérale de l'air : le flanc de la carrosserie est chassé par l'air traversé, senti au centre de pression selon l'équilibre aéro — c'est l'effet weathervane qui remet la voiture dans son axe. En vol latéral la vitesse latérale tombe environ 2,5 fois plus vite que la vitesse longitudinale (test).
+- [x] Camber thrust : l'inclinaison de la bande de roulement pousse latéralement (environ un vingtième de l'inclinaison en slip équivalent). L'inclinaison calculée = attitude réelle de la caisse sur ses suspensions + inclinaison du coin voûté, et la même valeur sert au rendu (fonction partagée vehicle_camber).
+- [x] Trainée d'alignement (pneumatic trail) : le couple de rappel derrière la bande de contact amortit le lacet de la caisse et s'efface quand le pneu glisse (trainée réduite avec la dérive).
+- [x] Barres anti-liais : existantes (0,55 avant / 0,20 arrière), désormais lues dans la fiche voiture ; test de leur effet (même virage, caisse qui roule moins avec les barres qu'sans).
+- [x] Débattement perdu sur un coin voûté : 35 % de moins en rebond et en butée, la roue pend moins bas en l'air (voir P0 47–48 ci-dessus).
+- [x] Tests déterministes dédiés (air_and_tread dans tests/test_physics.c) : appui total et répartition avant/arrière, poussée latérale de l'air, camber, amortissement du lacet (trainée nulle, réelle, ×4), débattement perdu. Chaque mécanisme a été vérifié cassé (mutations) puis le code restauré : tous les tests tombent quand on casse, tous passent quand on répare. Suite complète : 2 637 759 vérifications, 0 échec (PC uniquement).
+- [ ] Validation console : le coût CPU des quelques opérations ajoutées par sous-pas n'est pas mesuré sur New 3DS réelle.
