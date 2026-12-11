@@ -47,6 +47,14 @@ it is rebuilt when either changes, and a damaged cache is ignored. The assignmen
 (and the wheel placement chosen in the game) is saved in `saves/custom_models.bin`, apart from the garage, so
 mechanical tuning is untouched when a body is replaced or removed.
 
+## Current limitations and validation
+
+- The importer is implemented for custom car bodies; it is not merely planned.
+- The documented OBJ/MTL subset is intentionally limited: texture maps are not loaded, and scenery-model import is not part of this pipeline.
+- Importer tests on PC do not establish correct SD-card access, memory use, rendering or stability on a physical 3DS.
+- Every import workflow that can be tested individually must be tested on a real New 3DS. Record the commit, console model, package, result and any defects. Do not mark hardware validation complete based only on PC tests or an emulator.
+- A successful import test does not mean the importer is free of bugs.
+
 ## Limitations to document
 
 - New 3DS memory and GPU limits require model budgets.
