@@ -116,7 +116,7 @@ cleared whenever the car changes place.
 `sdmc:/3ds/forza3ds/saves/free_garage.bin` (Mode Libre) is saved only on request.
 Each file has a magic number, version, size and CRC-32; it is written to a temporary file
 then renamed, and the previous good version is kept as `.bak`.
-Progression saves will use separate files.
+Progression has its own career data and manual save file, separate from the Free garage. See `career.h` and the current status in [TODO.md](../TODO.md).
 
 ## Tests and tools
 
@@ -124,7 +124,10 @@ Progression saves will use separate files.
 - `tools/check3dsx.py`: checks that the 3DSX relocations are accepted by the loader.
 - `make PROFILE=1`: logs one line of timings per second to `sdmc:/3ds/forza3ds/perf.csv`.
 
-## Planned: OBJ import
+## Implemented systems and validation
 
-See [ASSET_PIPELINE.md](ASSET_PIPELINE.md). External files must be validated (sizes,
-indices, finite numbers, paths); imported geometry never changes vehicle physics.
+The application layer also connects the road graph, traffic, point-to-point races, race records and ghosts, career progression, garages, fuel, wreck discovery, weather and ambient audio. Their public interfaces live under `include/forza3ds/`; implementation status and known gaps are tracked in [TODO.md](../TODO.md).
+
+The OBJ/MTL car-body importer is implemented; see [ASSET_PIPELINE.md](ASSET_PIPELINE.md). It accepts a constrained subset, validates input and keeps imported visual geometry separate from vehicle physics.
+
+Host tests and successful builds do not prove correct behaviour on physical hardware. Every feature that can be tested independently must also be exercised on a real New 3DS. Record the tested commit, hardware, settings, scenario, result and known defects. A successful test is not a guarantee that the feature is bug-free.
