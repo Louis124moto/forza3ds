@@ -1196,6 +1196,154 @@ static void landings(void)
 	CHECK(!memcmp(&a.car, &b.car, sizeof(a.car)));
 }
 
+/* ---- The air on the body, the tilt of the tread, the trail behind it. */
+
+static float axle_load(const F3DSVehicleState *s, int axle)
+{
+	return axle == F3DS_FRONT ? s->wheelLoad[0] + s->wheelLoad[1] :
+		s->wheelLoad[2] + s->wheelLoad[3];
+}
+
+static void air_and_tread(void)
+{
+	/* The lean a bent corner has: outwards, symmetrically, and nowhere else. */
+	F3DSVehicleState bent;
+	memset(&bent, 0, sizeof(bent));
+	CHECK(vehicle_camber(&bent, 0) == 0.0f && vehicle_camber(&bent, 3) == 0.0f);
+	CHECK(vehicle_camber(&bent, 4) == 0.0f);
+	bent.damage[0] = bent.damage[1] = bent.damage[2] = bent.damage[3] = 1.0f;
+	CHECKF(vehicle_camber(&bent, 0) > 0.0f && vehicle_camber(&bent, 2) > 0.0f,
+		"left %f %f", vehicle_camber(&bent, 0), vehicle_camber(&bent, 2));
+	CHECKF(vehicle_camber(&bent, 1) < 0.0f && vehicle_camber(&bent, 3) < 0.0f,
+		"right %f %f", vehicle_camber(&bent, 1), vehicle_camber(&bent, 3));
+	CHECKF(vehicle_camber(&bent, 0) == -vehicle_camber(&bent, 1) &&
+		vehicle_camber(&bent, 2) == -vehicle_camber(&bent, 3), "asymmetric");
+
+	/* Downforce grows with the square of the speed and presses exactly the
+	 * share of it that the balance puts on the front axle. No drag, no rolling
+	 * resistance: both cars keep their speed and differ only in the air. */
+	Rig aero = rig(3), plain = rig(3);
+	plain.def.downforce = 0.0f;
+	aero.def.drag = aero.def.rollResist = plain.def.drag = plain.def.rollResist = 0.0f;
+	launch(&aero, 40.0f, 5);
+	launch(&plain, 40.0f, 5);
+	run(&aero, 1.5f);
+	run(&plain, 1.5f);
+	const float df = aero.def.downforce * aero.car.speed * aero.car.speed;
+	const float front = axle_load(&aero.car, F3DS_FRONT) - axle_load(&plain.car, F3DS_FRONT);
+	const float rear = axle_load(&aero.car, F3DS_REAR) - axle_load(&plain.car, F3DS_REAR);
+	printf("  downforce: %.0f N at %.1f m/s, front +%.0f, rear +%.0f (balance %.2f)\n",
+		df, aero.car.speed, front, rear, aero.def.aeroBalance);
+	CHECKF(fabsf(front + rear - df) < 0.20f * df, "%f %f %f", front, rear, df);
+	CHECKF(fabsf(front - aero.def.aeroBalance * df) < 0.15f * df, "%f %f", front, df);
+	CHECKF(fabsf(axle_load(&plain.car, F3DS_FRONT) + axle_load(&plain.car, F3DS_REAR) -
+		plain.def.mass * F3DS_GRAVITY) < 0.05f * plain.def.mass * F3DS_GRAVITY, "weight");
+
+	/* The side of the body is shoved by the air it crosses: in flight, with
+	 * no tire to hold it, sliding sideways bleeds off half again as fast as
+	 * flying straight ahead. */
+	Rig sideways = bare(0), ahead = bare(0);
+	sideways.car.pos.y = ahead.car.pos.y = 30.0f;
+	sideways.car.vx = 20.0f;
+	ahead.car.vz = 20.0f;
+	run(&sideways, 1.0f);
+	run(&ahead, 1.0f);
+	const float sideLoss = 20.0f - sideways.car.vx;
+	const float aheadLoss = 20.0f - ahead.car.vz;
+	printf("  side air: lost %.3f m/s sideways, %.3f m/s ahead\n", sideLoss, aheadLoss);
+	CHECKF(sideLoss > aheadLoss * 1.3f, "%f %f", sideLoss, aheadLoss);
+
+	/* The anti-roll bar ties the two sides of an axle together: the same
+	 * bend rolls the body less with it than without. */
+	Rig bar = bare(0), open = bare(0);
+	open.def.antiRoll[0] = open.def.antiRoll[1] = 0.0f;
+	launch(&bar, 20.0f, 4);
+	launch(&open, 20.0f, 4);
+	bar.in.steer = open.in.steer = 1.0f;
+	bar.in.throttle = open.in.throttle = 0.3f;
+	run(&bar, 2.5f);
+	run(&open, 2.5f);
+	printf("  anti-roll: bar roll %.3f rad, open bar %.3f rad\n",
+		fabsf(bar.car.roll), fabsf(open.car.roll));
+	CHECKF(fabsf(open.car.roll) > fabsf(bar.car.roll) * 1.1f, "%f %f",
+		open.car.roll, bar.car.roll);
+
+	/* A body held leaning on its springs pushes the car the way it leans:
+	 * the wheels point straight ahead, so only the camber of the tread can
+	 * do that. The attitude is reset every step so no roll-rate transient
+	 * sweeps the contact patches sideways. */
+	Rig flat = bare(0), lean = bare(0);
+	launch(&flat, 25.0f, 4);
+	launch(&lean, 25.0f, 4);
+	float still = 0.0f, pushed = 0.0f;
+	for (int i = 0; i < 60; ++i) {
+		lean.car.orient = quat_roll(0.06f);
+		lean.car.omega = fvec3(0.0f, 0.0f, 0.0f);
+		run(&flat, DT);
+		run(&lean, DT);
+		/* What each car feels sideways beyond the gravity its lean tilts
+		 * into: only the tread's camber can add to it. */
+		still = fmaxf(still, fabsf(flat.car.accelLat -
+			F3DS_GRAVITY * sinf(flat.car.roll)));
+		pushed = fminf(pushed, lean.car.accelLat - F3DS_GRAVITY * sinf(lean.car.roll));
+	}
+	printf("  camber thrust: extra lateral accel flat %.3f, leaning %.3f m/s^2, "
+		"drift %.3f m, vx %.3f\n", still, pushed,
+		lean.car.pos.x - flat.car.pos.x, lean.car.vx - flat.car.vx);
+	CHECKF(pushed < still - 0.10f, "%f %f", pushed, still);
+	CHECKF(lean.car.vx < flat.car.vx - 0.02f, "vx %f", lean.car.vx - flat.car.vx);
+	CHECKF(lean.car.pos.x < flat.car.pos.x - 0.02f, "drift %f",
+		lean.car.pos.x - flat.car.pos.x);
+
+	/* The pneumatic trail damps the yaw: the same gentle bend is taken with
+	 * less of it when the tread drags behind the contact patch, and a long
+	 * trail (four times the car's own) damps clearly more. Slow cornering
+	 * keeps the slip small, and with it the trail near its full length. */
+	Rig trail = bare(0), cut = bare(0), wide = bare(0);
+	cut.def.tireTrail = 0.0f;
+	wide.def.tireTrail = 0.20f;
+	launch(&trail, 25.0f, 4);
+	launch(&cut, 25.0f, 4);
+	launch(&wide, 25.0f, 4);
+	trail.in.steer = cut.in.steer = wide.in.steer = 0.35f;
+	trail.in.throttle = cut.in.throttle = wide.in.throttle = 0.3f;
+	run(&trail, 2.5f);
+	run(&cut, 2.5f);
+	run(&wide, 2.5f);
+	printf("  aligning torque: yaw rate %.4f with trail, %.4f without, %.4f with a wide one\n",
+		trail.car.yawRate, cut.car.yawRate, wide.car.yawRate);
+	CHECKF(fabsf(trail.car.yawRate) < fabsf(cut.car.yawRate), "%f %f",
+		trail.car.yawRate, cut.car.yawRate);
+	CHECKF(fabsf(wide.car.yawRate) < fabsf(trail.car.yawRate) * 0.97f, "%f %f",
+		wide.car.yawRate, trail.car.yawRate);
+
+	/* A bent corner has lost travel: it hangs less when the wheel is off
+	 * the ground. */
+	Rig hung = dropped(2.0f, 0.0f, 0.0f), hungBent = hung;
+	hungBent.car.damage[0] = 1.0f;
+	run(&hung, 0.4f);
+	run(&hungBent, 0.4f);
+	printf("  bent travel: droop sound %.3f m, bent %.3f m\n",
+		hung.car.compression[0], hungBent.car.compression[0]);
+	CHECKF(hungBent.car.compression[0] > hung.car.compression[0] + 0.02f,
+		"%f %f", hungBent.car.compression[0], hung.car.compression[0]);
+
+	/* And it reaches the bump stop sooner on a hard landing. */
+	Rig land = dropped(1.5f, 0.0f, 0.0f), landBent = land;
+	landBent.car.damage[0] = 1.0f;
+	float peakSound = -10.0f, peakBent = -10.0f;
+	for (int i = 0; i < 180; ++i) {
+		run(&land, DT);
+		run(&landBent, DT);
+		peakSound = fmaxf(peakSound, land.car.compression[0]);
+		peakBent = fmaxf(peakBent, landBent.car.compression[0]);
+	}
+	printf("  bent travel: landing peak sound %.3f m, bent %.3f m (damage %.2f)\n",
+		peakSound, peakBent, worst(&land.car));
+	CHECKF(peakBent < peakSound - 0.02f, "%f %f", peakBent, peakSound);
+	CHECKF(worst(&land.car) == 0.0f, "the healthy car bent: %f", worst(&land.car));
+}
+
 /* Full lock in a bend: from walking pace to 60 km/h the front tires must work
  * near their peak, not slide, and the car must still turn hard. */
 static float flat0(const void *ctx, float x, float z) { (void)ctx; (void)x; (void)z; return 0.0f; }
@@ -1260,5 +1408,6 @@ void test_physics(void)
 	driving_aids();
 	ruts_and_digging();
 	landings();
+	air_and_tread();
 	abuse();
 }

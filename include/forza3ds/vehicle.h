@@ -36,16 +36,20 @@ typedef struct {
 	float mass, weightFront, wheelRadius, wheelBase, trackWidth, cgHeight;
 	float maxSteerAngle, steerRate;
 	float drag, rollResist;
+	float downforce;          /* N of load per (m/s)^2, pressed onto both axles */
+	float aeroBalance;        /* 0..1 share of the downforce on the front axle */
 
 	/* Brakes (tunable). */
 	float brakeForce, brakeBiasFront, handbrakeForce;
 
 	/* Suspension per axle (tunable). */
 	float rideHeight[2], springRate[2], damperCompression[2], damperRebound[2];
+	float antiRoll[2];        /* bar stiffness as a share of the spring rate */
 
 	/* Tires (tunable). */
 	F3DSTireType tireType;
 	float tireGrip;
+	float tireTrail;          /* m, pneumatic trail of the tread at zero slip */
 
 	/* Drivetrain (tunable). */
 	float frontTorqueShare, diffFrontLock, diffCenterLock, diffRearLock;
@@ -160,6 +164,10 @@ const char *tire_name(F3DSTireType tire);
 
 /* Steering error of a bent wheel (rad, positive = left). */
 float vehicle_toe(const F3DSVehicleState *s, int wheel);
+
+/* Lean of a bent wheel's plane (rad, positive = top leaning left, outwards
+ * on the left side): what the eye sees and the tire feels are the same. */
+float vehicle_camber(const F3DSVehicleState *s, int wheel);
 
 /* True when every field is finite and physically usable. */
 bool vehicle_def_valid(const F3DSVehicleDef *d);

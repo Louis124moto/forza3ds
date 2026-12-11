@@ -169,21 +169,31 @@ float vehicle_toe(const F3DSVehicleState *s, int wheel)
 		((wheel & 1) ? -0.055f : 0.055f) * s->damage[wheel] : 0.0f;
 }
 
+float vehicle_camber(const F3DSVehicleState *s, int wheel)
+{
+	/* A bent corner leans outwards: the top of the left wheels goes left. */
+	return (unsigned)wheel < F3DS_WHEELS ?
+		((wheel & 1) ? -1.0f : 1.0f) * 0.16f * s->damage[wheel] : 0.0f;
+}
+
 bool vehicle_def_valid(const F3DSVehicleDef *d)
 {
 	if (!positive(d->mass) || !positive(d->wheelRadius) || !positive(d->wheelBase) ||
 	    !positive(d->trackWidth) || !positive(d->cgHeight) || !positive(d->maxSteerAngle) ||
 	    !positive(d->steerRate) ||
 	    !non_negative(d->drag) || !non_negative(d->rollResist) ||
+	    !non_negative(d->downforce) || !unit(d->aeroBalance) ||
 	    !(d->weightFront > 0.1f && d->weightFront < 0.9f))
 		return false;
 	if (!non_negative(d->brakeForce) || !unit(d->brakeBiasFront) || !non_negative(d->handbrakeForce))
 		return false;
 	for (int a = 0; a < 2; ++a)
 		if (!positive(d->rideHeight[a]) || !positive(d->springRate[a]) ||
-		    !non_negative(d->damperCompression[a]) || !non_negative(d->damperRebound[a]))
+		    !non_negative(d->damperCompression[a]) || !non_negative(d->damperRebound[a]) ||
+		    !non_negative(d->antiRoll[a]))
 			return false;
-	if ((unsigned)d->tireType >= F3DS_TIRE_COUNT || !positive(d->tireGrip))
+	if ((unsigned)d->tireType >= F3DS_TIRE_COUNT || !positive(d->tireGrip) ||
+	    !non_negative(d->tireTrail))
 		return false;
 	if (!unit(d->frontTorqueShare) || !unit(d->diffFrontLock) || !unit(d->diffCenterLock) ||
 	    !unit(d->diffRearLock) || !positive(d->finalDrive) || !positive(-d->gearRatioR) ||

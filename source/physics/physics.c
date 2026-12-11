@@ -5,10 +5,14 @@
  * longitudinal and lateral slip on the surface it stands on: loose ground needs
  * much more slip, pushes material when sliding, has bumps and ruts and lets a
  * spinning wheel dig in. Wheels have their own rotation, driven through
- * differentials by an engine and gearbox. Nothing special happens for jumps:
- * with no wheel on the ground only gravity, air drag and the reaction of the
- * spinning wheels act, and the car lands on its springs, its floor or its roof;
- * hard landings bend the corner that takes them.
+ * differentials by an engine and gearbox. The air presses the car onto the
+ * road with the square of its speed and shoves its side when it slides; a
+ * tilted tread pushes sideways (camber thrust) and the tread trailing the
+ * contact patch damps the yaw (pneumatic trail). Nothing special happens for
+ * jumps: with no wheel on the ground only gravity, air drag and the reaction
+ * of the spinning wheels act, and the car lands on its springs, its floor or
+ * its roof; hard landings bend the corner that takes them, and a bent corner
+ * loses travel, points outwards and leans outwards.
  *
  * Nothing corrects the heading, the steering or the path of the car. The only
  * interventions are the driving aids the driver switches on: ABS (brake
@@ -46,6 +50,8 @@ typedef struct {
 typedef struct {
 	bool contact;
 	float load, compression, mu;
+	float camber;             /* sin of the wheel's tilt against the road */
+	float travel, droop;      /* m, what this corner still has: less when bent */
 	FVec3 point, n, fw, lw;
 	float vx, vy;             /* contact patch velocity along fw and lw */
 } Wheel;
@@ -377,7 +383,11 @@ static void suspension(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState
 		Wheel *w = &wheel[i];
 		const int a = i / 2;
 		memset(w, 0, sizeof(*w));
-		w->compression = -m->droop[a];
+		/* A bent corner has lost travel: it reaches the bump stop sooner
+		 * and cannot hang as low. */
+		w->droop = m->droop[a] * (1.0f - 0.35f * s->damage[i]);
+		w->travel = m->travel[a] * (1.0f - 0.35f * s->damage[i]);
+		w->compression = -w->droop;
 		rate[i] = 0.0f;
 		const FVec3 q = fvec3_add(com, basis_to_world(b, fvec3_sub(wheel_rest(d, i), m->com)));
 		const Plane *p = &plane[i];
@@ -389,9 +399,9 @@ static void suspension(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState
 		float delta = fvec3_dot(w->n, fvec3_sub(on, q)) / cosUp;
 		/* A wheel that has dug in sits lower in the loose material. */
 		delta -= 0.45f * s->dig[i] * surface_info(p->surface)->dig;
-		if (delta < -m->droop[a])
+		if (delta < -w->droop)
 			continue;
-		delta = fminf(delta, m->travel[a] + 0.30f);
+		delta = fminf(delta, w->travel + 0.30f);
 		w->contact = true;
 		w->compression = delta;
 		w->point = fvec3_add(q, fvec3_scale(b->y, delta));
@@ -403,8 +413,8 @@ static void suspension(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState
 		const int a = i / 2;
 		/* A loaded wheel follows the ground; a free one drops to full droop
 		 * as fast as its spring can throw it. */
-		s->compression[i] = w->contact ? fminf(w->compression, m->travel[a] + 0.05f) :
-			fmaxf(s->compression[i] - 1.6f * dt, -m->droop[a]);
+		s->compression[i] = w->contact ? fminf(w->compression, w->travel + 0.05f) :
+			fmaxf(s->compression[i] - 1.6f * dt, -w->droop);
 		if (!w->contact)
 			continue;
 		const float bent = s->damage[i];
@@ -417,13 +427,13 @@ static void suspension(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState
 		}
 		const float spring = m->spring[a] * (1.0f - 0.25f * bent);
 		float force = m->restLoad[a] + spring * (w->compression - 0.04f * bent);
-		if (w->compression > m->travel[a])
-			force += m->stop[a] * (w->compression - m->travel[a]);
+		if (w->compression > w->travel)
+			force += m->stop[a] * (w->compression - w->travel);
 		force += rate[i] * (rate[i] > 0.0f ? m->dampC[a] : m->dampR[a]) * (1.0f - 0.55f * bent);
 		/* Anti-roll bar between the two wheels of the axle; the stiffer front
 		 * one gives the usual safe understeer through load transfer. */
 		const float other = wheel[i ^ 1].compression;
-		force += (a == F3DS_FRONT ? 0.55f : 0.20f) * spring *
+		force += d->antiRoll[a] * spring *
 			clampf(w->compression - other, -0.25f, 0.25f);
 		w->load = clampf(force, 0.0f, d->mass * F3DS_GRAVITY * 6.0f);
 		w->contact = w->load > 0.0f;
@@ -570,7 +580,9 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 			const float follow = clampf(dt * fabsf(w->vx) / info->relax +
 				clampf(1.0f - fabsf(w->vx) * 0.25f, 0.0f, 1.0f), 0.0f, 1.0f);
 			s->slipLat[i] += (target - s->slipLat[i]) * follow;
-			const float x = kappa / kp, y = s->slipLat[i] / sp;
+			/* Camber thrust: the tilted tread pushes sideways like a small
+			 * slip angle, about a twentieth of its own tilt. */
+			const float x = kappa / kp, y = (s->slipLat[i] + 0.05f * w->camber) / sp;
 			const float slip = sqrtf(x * x + y * y);
 			const float full = w->mu * w->load;
 			const float secant = slip > 1e-3f ? tire_curve(slip, info->slide) / slip : 1.5f;
@@ -660,6 +672,13 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		}
 		push(acc, com, w->point, fvec3_scale(w->n, w->load));
 		push(acc, com, w->point, fvec3_add(fvec3_scale(w->fw, fx + rx), fvec3_scale(w->lw, fy + ry)));
+		/* The tread dragging behind the contact patch turns the wheel back
+		 * into line; the pneumatic trail damps the yaw of the chassis and
+		 * fades away as the tire slides. */
+		if (d->tireTrail > 0.0f) {
+			const float trail = d->tireTrail * fmaxf(1.0f - 0.8f * lateral, 0.15f);
+			acc->torque = fvec3_add(acc->torque, fvec3_scale(w->n, -trail * fy));
+		}
 
 		const float moving = clampf((fabsf(w->vx) + fabsf(w->vy) +
 			fabsf(s->wheelOmega[i] * radius) - 1.0f) / 3.0f, 0.0f, 1.0f);
@@ -814,6 +833,10 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 		const FVec3 head = fvec3_add(fvec3_scale(b.z, cosf(angle)), fvec3_scale(b.x, sinf(angle)));
 		w->fw = fvec3_normalize(fvec3_sub(head, fvec3_scale(w->n, fvec3_dot(head, w->n))));
 		w->lw = fvec3_cross(w->n, w->fw);
+		/* The tilt of the wheel plane against the road: how the body leans
+		 * on its springs, plus the outward lean of a bent corner. */
+		const FVec3 up = fvec3_sub(b.y, fvec3_scale(w->fw, fvec3_dot(b.y, w->fw)));
+		w->camber = fvec3_dot(up, w->lw) / fmaxf(fvec3_len(up), 1e-4f) + vehicle_camber(s, i);
 		const FVec3 v = fvec3_add(vel, fvec3_cross(spin, fvec3_sub(w->point, com)));
 		w->vx = fvec3_dot(v, w->fw);
 		w->vy = fvec3_dot(v, w->lw);
@@ -827,6 +850,26 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 	/* Air. */
 	const float speed = fvec3_len(vel);
 	acc.force = fvec3_sub(acc.force, fvec3_scale(vel, fminf(d->drag * speed, d->mass / dt * 0.5f)));
+	/* Downforce: the air presses the car onto the road ever harder as it
+	 * goes faster, mostly on the axle the balance favours. */
+	if (d->downforce > 0.0f) {
+		const float df = fminf(d->downforce * speed * speed, 4.0f * d->mass * F3DS_GRAVITY);
+		const FVec3 nose = fvec3_add(com, basis_to_world(&b,
+			fvec3_sub(fvec3(0.0f, 0.0f, 0.5f * d->wheelBase), m->com)));
+		const FVec3 tail = fvec3_add(com, basis_to_world(&b,
+			fvec3_sub(fvec3(0.0f, 0.0f, -0.5f * d->wheelBase), m->com)));
+		push(&acc, com, nose, fvec3(0.0f, -df * d->aeroBalance, 0.0f));
+		push(&acc, com, tail, fvec3(0.0f, -df * (1.0f - d->aeroBalance), 0.0f));
+	}
+	/* The air shoving the side of the body, felt at the centre of pressure:
+	 * a tail that weathervanes back into line. */
+	if (fabsf(side) > 0.01f && d->drag > 0.0f) {
+		const float shove = fminf(1.5f * d->drag * speed * fabsf(side),
+			2.0f * d->mass * F3DS_GRAVITY);
+		const FVec3 cop = fvec3_add(com, basis_to_world(&b, fvec3_sub(
+			fvec3(0.0f, 0.0f, (2.0f * d->aeroBalance - 1.0f) * 0.5f * d->wheelBase), m->com)));
+		push(&acc, com, cop, fvec3_scale(b.x, side > 0.0f ? -shove : shove));
+	}
 
 	/* Water drags and partly floats the car. */
 	float water = -1000.0f;

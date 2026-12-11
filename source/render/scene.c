@@ -385,9 +385,10 @@ static void wheel_matrix(const Ctx *c, const C3D_Mtx *base, int axle, int side, 
 	Mtx_Copy(model, base);
 	Mtx_Translate(model, side * spot.x,
 		spot.radius + clampf(st->compression[wheel], -0.35f, 0.15f), spot.z, true);
-	/* Steering, and the tilt of a corner bent by a hard landing. */
+	/* Steering, and the tilt of a corner bent by a hard landing: the same
+	 * lean the tire feels in the contact patch. */
 	Mtx_RotateY(model, (axle == 0 ? st->steerAngle : 0.0f) + vehicle_toe(st, wheel) * 2.0f, true);
-	Mtx_RotateZ(model, side * st->damage[wheel] * 0.16f, true);
+	Mtx_RotateZ(model, vehicle_camber(st, wheel), true);
 	Mtx_RotateX(model, st->wheelRot[wheel], true);
 	Mtx_Scale(model, spot.halfWidth, spot.radius, spot.radius);
 }
