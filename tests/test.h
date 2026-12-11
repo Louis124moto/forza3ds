@@ -5,6 +5,9 @@
 
 extern int g_checks, g_failures;
 
+/* Writable temporary directory: $TMPDIR when set, /tmp otherwise. */
+const char *f3ds_test_tmp(void);
+
 #define CHECK(cond) CHECKF(cond, "%s", "")
 #define CHECKF(cond, ...) do { \
 	g_checks++; \

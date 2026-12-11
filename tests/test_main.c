@@ -3,9 +3,16 @@
 
 int g_checks, g_failures;
 
+const char *f3ds_test_tmp(void)
+{
+	const char *tmp = getenv("TMPDIR");
+	return tmp && *tmp ? tmp : "/tmp";
+}
+
 int main(void)
 {
-	char dir[] = "/tmp/f3ds-test-XXXXXX";
+	char dir[512];
+	snprintf(dir, sizeof dir, "%s/f3ds-test-XXXXXX", f3ds_test_tmp());
 	if (!mkdtemp(dir)) {
 		perror("mkdtemp");
 		return 2;

@@ -802,7 +802,8 @@ static void canvas(void)
 
 void test_render(void)
 {
-	char dir[] = "/tmp/f3ds-render-XXXXXX";
+	char dir[512];
+	snprintf(dir, sizeof dir, "%s/f3ds-render-XXXXXX", f3ds_test_tmp());
 	if (!mkdtemp(dir)) { CHECK(false); return; }
 	app_init(&s_app, dir);
 	CHECK(app_load_world(&s_app, NULL, NULL));

@@ -253,7 +253,9 @@ void test_race(void)
 	F3DSRecords *a = calloc(1, sizeof(*a)), *b = calloc(1, sizeof(*b));
 	float ghost[3][3] = { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } };
 	CHECK(records_offer(a, 77u, 123.4f, 3, (const float (*)[3])ghost, 3));
-	CHECK(records_save(a, "/tmp/f3ds_records_test.bin") && records_load(b, "/tmp/f3ds_records_test.bin"));
+	char path[512];
+	snprintf(path, sizeof path, "%s/f3ds_records_test.bin", f3ds_test_tmp());
+	CHECK(records_save(a, path) && records_load(b, path));
 	CHECK(b->count == 1 && b->rec[0].key == 77u && b->rec[0].ghostCount == 3 && b->rec[0].ghost[2][1] == 8.0f);
 	for (uint32_t k = 0; k < 10; ++k)
 		records_offer(a, 100u + k, 50.0f + (float)k, 0, NULL, 0);
