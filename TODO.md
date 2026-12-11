@@ -1,3 +1,121 @@
+# Forza3DS — état de référence et feuille de route (11/12/2026)
+
+> **Cette section est la référence actuelle du projet.** Les anciennes listes et décisions datées plus bas sont conservées comme historique. Lorsqu'une ancienne case ou phrase contredit cette section, l'état décrit ici et confirmé par le code prévaut ; vérifier les sources avant de modifier un statut.
+
+## Convention obligatoire de validation
+
+Le projet n'est pas considéré exempt de bugs. « Implémenté », « testé automatiquement », « vérifié dans un émulateur » et « testé sur une vraie 3DS » sont quatre états différents.
+
+- **Implémenté** : le code correspondant existe.
+- **Test PC** : les tests automatisés ou manuels sur ordinateur ont été exécutés.
+- **Émulateur** : le scénario a été essayé dans un émulateur 3DS.
+- **New 3DS réelle** : le scénario a été exécuté sur la console physique et le résultat observé.
+- **Non testable seul** : expliquer la dépendance manquante (autre joueur, accessoire, condition matérielle ou service), puis tester séparément chaque partie possible.
+- Ne jamais cocher « validé sur console » sur la seule base d'une compilation, d'un test PC ou d'un émulateur.
+- Toute fonctionnalité pouvant être testée individuellement par le développeur doit être testée sur une vraie New 3DS, au minimum dans un scénario représentatif.
+- Un test réussi valide uniquement le scénario observé : il ne prouve pas l'absence de bugs. Consigner les anomalies, limites, conditions et résultats reproductibles.
+- Après chaque changement important, retester sur console les fonctions touchées et leurs interactions avec les systèmes voisins.
+
+Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [résultat] [bugs/limites]`.
+
+## État actuel synthétique (code et documentation recoupés)
+
+| Système | État du code | Travail restant / validation |
+|---|---|---|
+| Physique | Simulation 6-DOF, quatre roues, pneus, suspensions, transmission et aides | Priorité n°1 : audit, collisions plus fiables, tests console |
+| Collisions | Réponse physique existante ; collision.c utilise des zones de contact simplifiées | Améliorer géométrie des contacts, contacts multiples et cas rapides |
+| Dégâts carrosserie | Bosses visuelles par impact et persistance en Progression | Améliorer et synchroniser avec dégâts mécaniques |
+| Dégâts roues/suspensions | Données par coin prévues dans la carrière ; réactions à certaines réceptions | Développer dégâts localisés, effets physiques et réparation persistante |
+| GPS | Carte, destinations, réseau routier et routes de course | Itinéraire libre, guidage et recalcul |
+| Météo | Soleil/pluie/auto, nuages et sol mouillé | Transitions plus riches et effets sur visibilité/environnement |
+| Monde | Île procédurale 2–12 km, biomes et réseau routier | Différencier davantage les régions |
+| IA | Trois difficultés, adversaires utilisant la physique du jeu | Agressivité, défense de position et dépassements |
+| Circulation | Aucun/Faible/Normal, conduite à gauche, désactivée en course | Validation console |
+| Courses | Point-à-point, contre-la-montre, checkpoints, fantôme et records | Rallye, drift et montagne |
+| Mécanique | 32 moteurs interchangeables et réglages de pièces | Enrichir les pièces ; aucune usure générale |
+| Audio | Synthèse moteur, surfaces, ambiances, spatialisation et réverbération décrites dans les modules | Écoute et validation sur New 3DS |
+| Graphismes | Renderer Citro3D, styles réaliste/cel, météo, lumières et effets | Réalisme maximal, mesures et validation visuelle |
+
+## Feuille de route priorisée
+
+### P0 — Physique, collisions et dégâts (priorité absolue)
+- [ ] Auditer détection, contacts, impulsions, friction, rotation, pénétration et stabilité numérique.
+- [ ] Améliorer les volumes/points de contact pour représenter l'avant, l'arrière, les flancs et les coins du véhicule.
+- [ ] Gérer les contacts multiples avec murs, obstacles, arbres, relief et autres véhicules.
+- [ ] Éviter les traversées d'obstacles et les réponses instables à grande vitesse.
+- [ ] Relier intensité et direction du choc aux dégâts localisés.
+- [ ] Implémenter les dégâts mécaniques des quatre roues et suspensions : géométrie, alignement, débattement et comportement.
+- [ ] Faire ressentir ces dégâts dans la conduite sans effets arbitraires excessifs.
+- [ ] Persister les dégâts en Mode Progression et vérifier leur restauration après chargement.
+- [ ] Réparer les composants concernés et vérifier coût et remise en état.
+- [ ] Synchroniser dégâts visuels de carrosserie, roues et suspensions avec l'état mécanique.
+- [ ] Ajouter des tests déterministes : chocs frontaux, latéraux, arrière, obliques, multiples, vitesses différentes, collisions répétées et sauvegarde/réparation.
+- [ ] Tester sur New 3DS réelle chaque scénario reproductible et mesurer l'impact CPU/stabilité.
+
+### P1 — Simulation automobile
+- [ ] Vérifier transferts de charge, modèle de pneu, freinage, motricité et transitions grip/glisse.
+- [ ] Améliorer les suspensions sur bosses, compressions, sauts et réceptions.
+- [ ] Vérifier les réglages différentiels, boîte, pneus et suspensions sur des véhicules représentatifs.
+- [ ] Vérifier l'indépendance réelle des aides ABS, TCS et ESC.
+- [ ] Garder le contre-braquage au conducteur lorsque les aides sont désactivées.
+- [ ] Ne pas ajouter de système d'usure générale : seuls les dégâts sont souhaités.
+- [ ] Valider les comportements sur New 3DS réelle, pas seulement avec les tests PC.
+
+### P2 — GPS complet
+- [ ] Réutiliser le graphe routier existant pour calculer un itinéraire entre joueur et destination.
+- [ ] Permettre de choisir une destination sur la carte.
+- [ ] Afficher l'itinéraire sur carte et mini-carte.
+- [ ] Afficher direction, distance jusqu'au prochain changement de route et distance restante.
+- [ ] Recalculer l'itinéraire si le joueur quitte le parcours.
+- [ ] Gérer intersections, routes inaccessibles et destinations hors réseau.
+- [ ] Tester trajets courts, longs, boucles, embranchements et plusieurs graines.
+- [ ] Valider lisibilité et stabilité sur les deux écrans de la New 3DS.
+
+### P3 — Île, régions et météo
+- [ ] Conserver une grande île procédurale unique avec plusieurs régions très différentes.
+- [ ] Renforcer identité régionale : relief, architecture, végétation, routes, densité et ambiance.
+- [ ] Assurer des transitions géographiques crédibles.
+- [ ] Étendre météo au-delà des modes soleil/pluie : transitions progressives, nuages, pluie variable et brouillard.
+- [ ] Faire évoluer humidité, adhérence, visibilité, éclairage et effets avec la météo.
+- [ ] Garder des conditions cohérentes sous les tunnels et zones couvertes.
+- [ ] Tester plusieurs graines, tailles et conditions sur New 3DS réelle.
+
+### P4 — IA et disciplines
+- [ ] Améliorer l'IA existante pour défendre sa position, dépasser et conduire agressivement mais de façon cohérente.
+- [ ] Ajouter anticipation des collisions, erreurs contrôlées et récupération après sortie de route.
+- [ ] Conserver la même base physique que le joueur : pas de triche de vitesse ou d'adhérence.
+- [ ] Créer de véritables épreuves de rallye : spéciales chronométrées, chemins, terre/gravier, checkpoints, départs, résultats et records.
+- [ ] Adapter trajectoires, pneus et réglages aux surfaces.
+- [ ] Développer drift et montagne en complément des courses point-à-point.
+- [ ] Tester le nombre maximal d'adversaires sur New 3DS réelle.
+
+### P5 — Mécanique, audio et immersion
+- [ ] Continuer les pièces interchangeables et réglages ; chaque pièce doit avoir un effet physique ou sonore identifiable.
+- [ ] Ne pas introduire d'usure générale ou de maintenance périodique.
+- [ ] Écouter sur console signatures moteur, pneus, pluie, ambiances, spatialisation et réverbération.
+- [ ] Corriger défauts de mixage, coupures, latence, saturation et positionnement.
+- [ ] Approfondir les sons de transmission, suspensions et carrosserie lorsque les événements physiques existent.
+- [ ] Tester cockpit, extérieur, tunnel, garage, forêt, côte et pluie.
+
+### P6 — Réalisme visuel et performances
+- [ ] Privilégier réalisme des matériaux, éclairages, ombres, reflets, carrosseries et environnements.
+- [ ] Garder le cel shading comme option distincte.
+- [ ] Améliorer effets météo, poussière, fumée, projections et traces selon les surfaces.
+- [ ] Mesurer CPU, GPU, mémoire, génération d'île, streaming et temps de frame sur console.
+- [ ] Définir les budgets à partir de mesures réelles.
+- [ ] Tester forêt dense, ville, pluie, nuit, collisions et cinq adversaires.
+- [ ] Préserver l'Old 3DS sans promettre des performances identiques.
+
+### P7 — Qualité, documentation et livraison
+- [ ] Corriger divergences restantes entre README, TODO, architecture et code.
+- [ ] Maintenir GitHub Actions : build natif, vérification 3DSX et tests hôte.
+- [ ] Compléter tests automatiques des modules indépendants.
+- [ ] Vérifier données invalides, limites mémoire, sauvegardes et migrations.
+- [ ] Consigner validations New 3DS avec commit, scénario et résultats.
+- [ ] Ne jamais déclarer le projet ou une fonctionnalité « sans bug ».
+
+---
+
 ## Physique et camera — 25/11/2026
 - [x] Remplacer la reponse de lacet trop amortie par un modele de bicyclette (vitesse / empattement × tan(angle de braquage)), avec inertie de lacet bornee et influence moderee du differentiel.
 - [ ] Verifier sur New 3DS que le Circle Pad fait tourner le cap et la trajectoire dans les deux sens, a basse et haute vitesse.
