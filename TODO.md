@@ -22,10 +22,10 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 
 | Système | État du code | Travail restant / validation |
 |---|---|---|
-| Physique | Simulation 6-DOF, quatre roues, pneus, suspensions, transmission et aides | Priorité n°1 : audit, collisions plus fiables, tests console |
-| Collisions | Réponse physique existante ; collision.c utilise des zones de contact simplifiées | Améliorer géométrie des contacts, contacts multiples et cas rapides |
+| Physique | Simulation 6-DOF, quatre roues, pneus, suspensions, transmission et aides | Audit et collisions fiabilisées (11/12) ; reste les tests console |
+| Collisions | Empreinte en boîte orientée, contacts multiples en deux passes, test de parcours anti-traversée, dégâts de coin liés au choc | Validation console ; ajuster friction/restitution (P1) |
 | Dégâts carrosserie | Bosses visuelles par impact et persistance en Progression | Améliorer et synchroniser avec dégâts mécaniques |
-| Dégâts roues/suspensions | Données par coin prévues dans la carrière ; réactions à certaines réceptions | Développer dégâts localisés, effets physiques et réparation persistante |
+| Dégâts roues/suspensions | Données par coin prévues dans la carrière ; réactions à certaines réceptions ; les chocs localisent désormais les dégâts sur le coin touché (11/12) | Effets physiques détaillés (géométrie, alignement, débattement) et réparation persistante |
 | GPS | Carte, destinations, réseau routier et routes de course | Itinéraire libre, guidage et recalcul |
 | Météo | Soleil/pluie/auto, nuages et sol mouillé | Transitions plus riches et effets sur visibilité/environnement |
 | Monde | Île procédurale 2–12 km, biomes et réseau routier | Différencier davantage les régions |
@@ -39,17 +39,17 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 ## Feuille de route priorisée
 
 ### P0 — Physique, collisions et dégâts (priorité absolue)
-- [ ] Auditer détection, contacts, impulsions, friction, rotation, pénétration et stabilité numérique.
-- [ ] Améliorer les volumes/points de contact pour représenter l'avant, l'arrière, les flancs et les coins du véhicule.
-- [ ] Gérer les contacts multiples avec murs, obstacles, arbres, relief et autres véhicules.
-- [ ] Éviter les traversées d'obstacles et les réponses instables à grande vitesse.
-- [ ] Relier intensité et direction du choc aux dégâts localisés.
+- [x] Auditer détection, contacts, impulsions, friction, rotation, pénétration et stabilité numérique. Fait le 11/12 : relecture de physics.c et collision.c ; relevés (empreinte en trois cercles ne couvrant ni le nez ni les coins, aucun test de parcours entre deux pas, chocs sans dégât de roue) et corrigés ci-dessous. La friction et la restitution restent inchangées (à revoir en P1).
+- [x] Améliorer les volumes/points de contact pour représenter l'avant, l'arrière, les flancs et les coins du véhicule. Fait le 11/12 : empreinte en boîte orientée sur la carrosserie visible (jamais plus petite que voie/empattement), testée face avant, arrière, flanc et coin dans tests/test_collision.c.
+- [x] Gérer les contacts multiples avec murs, obstacles, arbres, relief et autres véhicules. Fait le 11/12 : deux passes de résolution pour un coin ou un trottoir touché sur deux côtés à la fois (test « corner ») ; relief géré par le modèle de contact au sol existant ; autres véhicules résolus par paire à chaque pas (comme avant, non unifiés en une seule impulsion).
+- [x] Éviter les traversées d'obstacles et les réponses instables à grande vitesse. Fait le 11/12 : collision_resolve_swept teste le parcours depuis la pose précédente et s'arrête au premier choc ; vérifié à 12, 25 et 45 m/s sans pénétration ni emballement (tests/test_collision.c).
+- [x] Relier intensité et direction du choc aux dégâts localisés. Fait le 11/12 : l'impact alimente les dégâts du coin le plus proche selon le point de contact et la vitesse (roues avant/arrière, gauche/droite), testé frontale, arrière et flanc.
 - [ ] Implémenter les dégâts mécaniques des quatre roues et suspensions : géométrie, alignement, débattement et comportement.
 - [ ] Faire ressentir ces dégâts dans la conduite sans effets arbitraires excessifs.
 - [ ] Persister les dégâts en Mode Progression et vérifier leur restauration après chargement.
 - [ ] Réparer les composants concernés et vérifier coût et remise en état.
 - [ ] Synchroniser dégâts visuels de carrosserie, roues et suspensions avec l'état mécanique.
-- [ ] Ajouter des tests déterministes : chocs frontaux, latéraux, arrière, obliques, multiples, vitesses différentes, collisions répétées et sauvegarde/réparation.
+- [x] Ajouter des tests déterministes : chocs frontaux, latéraux, arrière, obliques, multiples, vitesses différentes, collisions répétées et sauvegarde/réparation. Fait le 11/12 pour tous les scénarios de collision (tests/test_collision.c) ; le test sauvegarde/réparation reste à faire avec les points 49 et 50.
 - [ ] Tester sur New 3DS réelle chaque scénario reproductible et mesurer l'impact CPU/stabilité.
 
 ### P1 — Simulation automobile
