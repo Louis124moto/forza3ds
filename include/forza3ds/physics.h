@@ -33,9 +33,15 @@ void physics_set_speed(const F3DSVehicleDef *def, F3DSVehicleState *car, float s
 void physics_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
 	const F3DSGround *ground, float dt);
 
-/* Push the car out of upright obstacles. Returns true on contact. */
+/* Push the car out of upright obstacles, at the pose it has now. Returns true
+ * on contact. */
 bool collision_resolve(const F3DSVehicleDef *def, F3DSVehicleState *car,
 	const F3DSCollider *colliders, int count);
+/* Same, testing the path travelled from "from" to the current pose: a fast
+ * car cannot step over an obstacle between two steps, and stops at the first
+ * obstacle it meets on the way. */
+bool collision_resolve_swept(const F3DSVehicleDef *def, F3DSVehicleState *car,
+	const F3DSCollider *colliders, int count, FVec3 from);
 
 /* Position of the centre of gravity in the body frame. */
 FVec3 physics_centre(const F3DSVehicleDef *def, const F3DSVehicleState *car);

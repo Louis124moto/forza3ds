@@ -21,6 +21,7 @@ const char *f3ds_test_tmp(void);
 
 void test_core_input_camera(void);
 void test_physics(void);
+void test_collision(void);
 void test_effects(void);
 void test_world(void);
 void test_island(void);

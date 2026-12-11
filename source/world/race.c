@@ -611,7 +611,7 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 		F3DSGround g;
 		groundref_make(&g, &a->ref, wet);
 		physics_step(&a->def, &a->car, &a->in, &g, dt);
-		collision_resolve(&a->def, &a->car, a->near, a->nearCount);
+		collision_resolve_swept(&a->def, &a->car, a->near, a->nearCount, a->prevPos);
 		a->ref.y = a->car.pos.y + BODY_HEIGHT;
 
 		/* Where it is on the route. */

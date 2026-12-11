@@ -19,6 +19,7 @@ int main(void)
 	}
 	test_core_input_camera();
 	test_physics();
+	test_collision();
 	test_effects();
 	test_world();
 	test_island();
