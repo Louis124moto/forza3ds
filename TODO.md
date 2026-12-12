@@ -75,9 +75,9 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Conserver une grande île procédurale unique avec plusieurs régions très différentes.
 - [ ] Renforcer identité régionale : relief, architecture, végétation, routes, densité et ambiance.
 - [ ] Assurer des transitions géographiques crédibles.
-- [ ] Étendre météo au-delà des modes soleil/pluie : transitions progressives, nuages, pluie variable et brouillard.
-- [ ] Faire évoluer humidité, adhérence, visibilité, éclairage et effets avec la météo.
-- [ ] Garder des conditions cohérentes sous les tunnels et zones couvertes.
+- [x] Météo étendue : mode brouillard, brumes automatiques (≈ 28 % des tranches, jamais la première), rafales de pluie, transitions lentes (brouillard 0,012/s). Validé sur PC seulement.
+- [x] Humidité (la brume mouille le sol jusqu'à 25 %, la pluie jusqu'à 100 %), adhérence via wet, visibilité (weather_visibility), distance de brume réduite jusqu'à 80 %, horizon et ciel grisés, soleil et ombres atténués. Rendu non vu sur console.
+- [x] Tunnels : matériau tunnel non embrumé, pas de pluie ni de reflets dedans (déjà en place, inchangé).
 - [ ] Tester plusieurs graines, tailles et conditions sur New 3DS réelle.
 
 ### P4 — IA et disciplines
@@ -535,3 +535,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] plan() dans source/world/race.c : état par pilote (voie, plafond, humeur : suit / dépasse / défend / récupère, erreur en cours). Facile ne dépasse pas ; moyen 60 % d'amplitude ; difficile 100 % et défend.
 - [x] Test « behaviour » (tests/test_race.c) : une voiture lente à 6 m/s sur la ligne de l'IA difficile → elle se décale (> 1 m), ne la touche pas (> 1,8 m) et la dépasse ; l'IA facile commet des erreurs de ≤ 1,2 s. Mutation vérifiée : sans dépassement, le test échoue (2 échecs). Suite complète : 2 657 979 vérifications, 0 échec.
 - [ ] Limites : la défense n'est pas testée en course réelle ; réglages d'agressivité à ajuster à la manette ; pas de mesure du coût CPU sur New 3DS avec 7 adversaires ; pas d'IA en drift.
+
+## Ajouts du 12/12 (météo)
+- [x] F3DSWeather.fog, weather_fog_schedule, weather_visibility ; réglage « brouillard » ; scène : portée de brume, couleur d'horizon et de ciel. Tests « fog » (part de brume, montée progressive, visibilité, retour au sec, gamme des valeurs, rafales, déterminisme). Suite complète : 2 824 310 vérifications, 0 échec.
+- [ ] Limites : l'IA et le GPS n'adaptent pas leur vitesse à la visibilité ; l'aspect du brouillard (couleur, densité) n'a pas été regardé sur l'émulateur ni la console ; pas de mesure de performance.

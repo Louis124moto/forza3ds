@@ -10,6 +10,7 @@ typedef struct {
 	float rain;    /* 0 none .. 1 downpour: what falls now */
 	float cloud;   /* 0 clear .. 1 overcast */
 	float wet;     /* 0 dry .. 1 soaked: the ground, which lags the rain */
+	float fog;     /* 0 clear air .. 1 thick mist: comes and goes over minutes */
 } F3DSWeather;
 
 /* Length of one weather slot in the automatic mode, s. */
@@ -21,5 +22,11 @@ void weather_reset(F3DSWeather *w);
 void weather_update(F3DSWeather *w, int mode, uint32_t seed, float dt);
 /* What the automatic mode wants at a time: rain 0..1 and cloud 0..1. */
 void weather_schedule(uint32_t seed, float clock, float *rain, float *cloud);
+
+/* What the automatic mode wants for the fog at a time, 0..1: morning mist,
+ * banks that last a few minutes. Never in the first slot. */
+float weather_fog_schedule(uint32_t seed, float clock);
+/* How far one sees, 1 clear .. 0.1 : fog and heavy rain shorten it. */
+float weather_visibility(const F3DSWeather *w);
 
 #endif

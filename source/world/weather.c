@@ -29,10 +29,29 @@ void weather_schedule(uint32_t seed, float clock, float *rain, float *cloud)
 	*cloud = *rain > 0.0f ? 0.5f + 0.5f * strength : grey;
 }
 
+float weather_fog_schedule(uint32_t seed, float clock)
+{
+	const float slotF = clock / F3DS_WEATHER_SLOT;
+	const uint32_t slot = slotF > 0.0f ? (uint32_t)slotF : 0u;
+	const float into = (slotF - (float)slot) * F3DS_WEATHER_SLOT;
+	const uint32_t h = mix(seed ^ 0xf06f06f0u, slot);
+	if (slot == 0 || unit(h) >= 0.28f)
+		return 0.0f;
+	const float start = 20.0f * unit(h >> 16);
+	const float length = 120.0f + 100.0f * unit(mix(h, 3u));
+	const float density = 0.40f + 0.55f * unit(mix(h, 5u));
+	return into >= start && into < start + length ? density : 0.0f;
+}
+
+float weather_visibility(const F3DSWeather *w)
+{
+	return clampf(1.0f - 0.75f * w->fog - 0.30f * w->rain, 0.1f, 1.0f);
+}
+
 void weather_reset(F3DSWeather *w)
 {
 	w->clock = 0.0f;
-	w->rain = w->cloud = w->wet = 0.0f;
+	w->rain = w->cloud = w->wet = w->fog = 0.0f;
 }
 
 void weather_update(F3DSWeather *w, int mode, uint32_t seed, float dt)
@@ -41,17 +60,31 @@ void weather_update(F3DSWeather *w, int mode, uint32_t seed, float dt)
 		return;
 	dt = fminf(dt, 0.25f);
 	w->clock += dt;
-	float rain = 0.0f, cloud = 0.0f;
+	float rain = 0.0f, cloud = 0.0f, fog = 0.0f;
 	if (mode == F3DS_WEATHER_RAIN) {
 		rain = 0.85f;
 		cloud = 1.0f;
+		fog = 0.12f;
+	} else if (mode == F3DS_WEATHER_FOG) {
+		cloud = 0.6f;
+		fog = 0.85f;
 	} else if (mode == F3DS_WEATHER_AUTO) {
 		weather_schedule(seed, w->clock, &rain, &cloud);
+		fog = weather_fog_schedule(seed, w->clock);
+		if (fog > 0.0f)
+			cloud = fmaxf(cloud, 0.35f + 0.3f * fog);
 	}
+	/* Rain comes in gusts: heavier and lighter over tens of seconds. */
+	if (rain > 0.0f)
+		rain *= 0.86f + 0.14f * sinf(w->clock * 0.21f + 1.3f * sinf(w->clock * 0.067f));
+	/* Mist hangs on after rain while the ground steams. */
+	if (mode == F3DS_WEATHER_AUTO)
+		fog = fmaxf(fog, 0.35f * w->wet);
 	/* Showers start and stop over a few seconds, clouds over longer. */
 	w->rain = approachf(w->rain, rain, (rain > w->rain ? 0.12f : 0.08f) * dt);
 	w->cloud = approachf(w->cloud, cloud, 0.04f * dt);
+	w->fog = approachf(w->fog, fog, (fog > w->fog ? 0.012f : 0.02f) * dt);
 	/* The road soaks quickly and takes minutes to dry. */
-	const float soak = clampf(w->rain * 1.6f, 0.0f, 1.0f);
+	const float soak = clampf(fmaxf(w->rain * 1.6f, w->fog * 0.25f), 0.0f, 1.0f);
 	w->wet = soak > w->wet ? approachf(w->wet, soak, 0.10f * dt) : approachf(w->wet, soak, 0.007f * dt);
 }

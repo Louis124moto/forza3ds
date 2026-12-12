@@ -71,6 +71,64 @@ static void modes(void)
 	CHECK(isfinite(a.rain) && isfinite(a.wet) && isfinite(a.clock));
 }
 
+static void fog(void)
+{
+	/* The schedule: none at the start, banks of mist now and then, in range. */
+	int foggy = 0, total = 0;
+	for (uint32_t seed = 1; seed < 20; ++seed) {
+		CHECK(weather_fog_schedule(seed, 5.0f) == 0.0f);
+		for (float t = 0.0f; t < 200.0f * F3DS_WEATHER_SLOT; t += 7.0f) {
+			const float f = weather_fog_schedule(seed, t);
+			CHECK(f >= 0.0f && f <= 1.0f);
+			foggy += f > 0.0f;
+			++total;
+		}
+	}
+	const float share = (float)foggy / (float)total;
+	CHECKF(share > 0.06f && share < 0.30f, "fog %.2f of the time", share);
+	/* The fog mode thickens it slowly, the visibility shrinks, no rain falls. */
+	F3DSWeather w;
+	weather_reset(&w);
+	CHECK(weather_visibility(&w) == 1.0f);
+	run_weather(&w, F3DS_WEATHER_FOG, 3u, 30.0f);
+	const float early = w.fog;
+	run_weather(&w, F3DS_WEATHER_FOG, 3u, 200.0f);
+	CHECK(early > 0.0f && early < w.fog && w.fog > 0.8f && w.rain == 0.0f);
+	CHECK(weather_visibility(&w) < 0.45f && weather_visibility(&w) >= 0.1f);
+	CHECK(w.wet > 0.1f && w.wet < 0.5f);   /* damp, not soaked */
+	/* Clear again: the mist lifts and the ground dries. */
+	run_weather(&w, F3DS_WEATHER_SUN, 3u, 120.0f);
+	CHECK(w.fog < 0.1f);
+	run_weather(&w, F3DS_WEATHER_SUN, 3u, 600.0f);
+	CHECK(w.fog == 0.0f && w.wet < 0.02f);
+	/* Heavy rain also shortens what one sees, less than fog. */
+	F3DSWeather r;
+	weather_reset(&r);
+	run_weather(&r, F3DS_WEATHER_RAIN, 3u, 200.0f);
+	CHECK(weather_visibility(&r) < 1.0f && weather_visibility(&r) > weather_visibility(&w) - 1.0f);
+	/* Rain varies: gusts, never beyond range. */
+	float lo = 2.0f, hi = -1.0f;
+	for (int i = 0; i < 6000; ++i) {
+		weather_update(&r, F3DS_WEATHER_RAIN, 3u, 0.1f);
+		lo = fminf(lo, r.rain);
+		hi = fmaxf(hi, r.rain);
+		CHECK(r.rain >= 0.0f && r.rain <= 1.0f && r.fog >= 0.0f && r.fog <= 1.0f);
+	}
+	CHECKF(hi - lo > 0.05f, "rain %.2f..%.2f does not vary", lo, hi);
+	/* Automatic mode: fog appears with a seed, identically twice. */
+	F3DSWeather a, b;
+	weather_reset(&a);
+	weather_reset(&b);
+	float top = 0.0f;
+	for (int i = 0; i < 30000; ++i) {
+		weather_update(&a, F3DS_WEATHER_AUTO, 5u, 0.1f);
+		weather_update(&b, F3DS_WEATHER_AUTO, 5u, 0.1f);
+		CHECK(a.fog == b.fog);
+		top = fmaxf(top, a.fog);
+	}
+	CHECK(top > 0.15f);
+}
+
 static float flat(const void *ctx, float x, float z) { (void)ctx; (void)x; (void)z; return 0.0f; }
 static F3DSSurface surf(const void *ctx, float x, float z)
 {
@@ -167,6 +225,7 @@ void test_weather(void)
 {
 	schedule();
 	modes();
+	fog();
 	grip();
 	sky();
 	streaks();

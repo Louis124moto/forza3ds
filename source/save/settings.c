@@ -427,7 +427,7 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 		break;
 	}
 	case ITEM_WEATHER: {
-		static const char *weather[F3DS_WEATHER_COUNT] = { "auto", "soleil", "pluie" };
+		static const char *weather[F3DS_WEATHER_COUNT] = { "auto", "soleil", "pluie", "brouillard" };
 		snprintf(out, size, "Météo : %s", weather[(unsigned)s->weather % F3DS_WEATHER_COUNT]);
 		break;
 	}

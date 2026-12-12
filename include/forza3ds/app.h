@@ -193,7 +193,7 @@ typedef struct {
 	int lightLevel;                   /* dynamic light: 0 off, 1 simple, 2 full */
 	int atmosphere;                   /* 0 plain, 1 rich, 2 full */
 	float hour, time;
-	float rain, cloud, wet;    /* weather: 0..1 each */
+	float rain, cloud, wet, fog; /* weather: 0..1 each */
 	bool braking;
 	const F3DSObjModel *const *customModels; /* F3DS_CAR_COUNT entries */
 	uint32_t customRevision;

@@ -14,7 +14,7 @@ enum { F3DS_TIME_CYCLE = 0, F3DS_TIME_MORNING, F3DS_TIME_NOON, F3DS_TIME_EVENING
 
 /* Graphics profiles. */
 /* Weather: showers now and then, or always the same. */
-enum { F3DS_WEATHER_AUTO = 0, F3DS_WEATHER_SUN, F3DS_WEATHER_RAIN, F3DS_WEATHER_COUNT };
+enum { F3DS_WEATHER_AUTO = 0, F3DS_WEATHER_SUN, F3DS_WEATHER_RAIN, F3DS_WEATHER_FOG, F3DS_WEATHER_COUNT };
 
 #define F3DS_SEED_MAX 9999
 #define F3DS_DAY_SECONDS 720.0f  /* length of a full day in the cycle */

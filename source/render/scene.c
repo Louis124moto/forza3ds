@@ -135,14 +135,22 @@ static void lighting(Ctx *c)
 		for (int i = 0; i < 3; ++i)
 			horizon[i] = clampf(horizon[i] + d->glow[i] * k * 0.55f, 0.0f, 1.0f);
 	}
+	/* Fog turns the horizon a pale grey, and the sky with it. */
+	if (!garage && c->v->fog > 0.01f) {
+		const float k = clampf(c->v->fog, 0.0f, 1.0f) * 0.75f;
+		const float lum = 0.35f + 0.55f * fmaxf(d->ambient[0], fmaxf(d->ambient[1], d->ambient[2]));
+		for (int i = 0; i < 3; ++i)
+			horizon[i] = lerpf(horizon[i], clampf(lum, 0.0f, 0.85f), k);
+	}
 	float sky[3];
 	for (int i = 0; i < 3; ++i)
-		sky[i] = d->zenith[i] - horizon[i];
+		sky[i] = (!garage && c->v->fog > 0.01f ? lerpf(d->zenith[i], horizon[i], clampf(c->v->fog, 0.0f, 1.0f) * 0.8f) : d->zenith[i]) - horizon[i];
 
 	/* Rain closes the horizon in. */
 	const float reach = c->v->hazeReach > 0.1f ? c->v->hazeReach : 1.0f;
-	const float end = c->v->viewDistance * reach * (1.0f - 0.30f * c->v->rain),
-		start = end * (c->v->hazeStart > 0.01f ? c->v->hazeStart : 0.30f);
+	const float fogK = garage ? 0.0f : clampf(c->v->fog, 0.0f, 1.0f);
+	const float end = c->v->viewDistance * reach * (1.0f - 0.30f * c->v->rain) * (1.0f - 0.80f * fogK),
+		start = end * (c->v->hazeStart > 0.01f ? c->v->hazeStart : 0.30f) * (1.0f - 0.85f * fogK);
 	for (int m = 0; m < F3DS_MAT_COUNT; ++m) {
 		F3DSMaterialLight *l = &s->light[m];
 		memset(l, 0, sizeof(*l));
@@ -1068,7 +1076,7 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	s->fxCount = 0;
 	daylight_compute(v->hour, &c.day);
 	if (!v->garageScene)
-		daylight_weather(&c.day, v->cloud, v->rain);
+		daylight_weather(&c.day, fmaxf(v->cloud, 0.6f * v->fog), v->rain);
 	c.light = v->garageScene ? fvec3_normalize(fvec3(0.35f, 0.82f, 0.45f)) : c.day.light;
 
 	c.forward = fvec3_normalize(fvec3_sub(v->target, v->eye));
