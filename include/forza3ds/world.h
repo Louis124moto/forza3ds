@@ -241,6 +241,8 @@ typedef struct {
 	F3DSGarageSpot station[WORLD_SITE_MAX]; /* petrol stations, beside the garages (world_find_stations) */
 	int stationCount;
 
+	const struct F3DSRegions *regions; /* named regions, set by whoever builds them; may be NULL */
+
 	float spawnX, spawnZ, spawnYaw;
 
 	/* Generation report. */

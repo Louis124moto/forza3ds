@@ -23,7 +23,7 @@ typedef struct {
 	char name[40];
 } F3DSRegion;
 
-typedef struct {
+typedef struct F3DSRegions {
 	int count;
 	F3DSRegion region[REGION_MAX];
 } F3DSRegions;
@@ -41,5 +41,21 @@ int regions_build(F3DSRegions *r, const F3DSWorld *w);
 int region_at(const F3DSRegions *r, float x, float z);
 F3DSRegionMix region_mix(const F3DSRegions *r, float x, float z);
 const char *region_kind_name(int kind);
+
+/* How a region looks: multipliers on colours, density of trees, and the air.
+ * Blended across borders. */
+typedef struct {
+	float foliage[3];  /* leaf colour multiplier */
+	float wall[3];     /* house and building walls */
+	float roof[3];     /* roofs */
+	float trees;       /* tree cover multiplier */
+	float haze[3];     /* added to the horizon colour, before the fog mix */
+	float visibility;  /* multiplier on the view distance of the haze */
+} F3DSRegionStyle;
+
+/* The style at a point: neutral (all 1, haze 0) with no regions. */
+F3DSRegionStyle region_style(const F3DSRegions *r, float x, float z);
+/* Style of one kind alone. */
+F3DSRegionStyle region_kind_style(int kind);
 
 #endif

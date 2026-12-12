@@ -8,6 +8,7 @@
 #include "race.h"
 #include "gps.h"
 #include "region.h"
+#include "props.h"
 
 #define DT (1.0f / 60.0f)
 
@@ -99,6 +100,35 @@ static void regions_test(void)
 	CHECK(seen > 0.05f);
 	for (int k = 0; k < REGION_KINDS; ++k)
 		CHECK(region_kind_name(k)[0] != '\0');
+	/* Looks: neutral without regions, distinct per kind, smooth across borders. */
+	const F3DSRegionStyle none = region_style(NULL, 0.0f, 0.0f);
+	CHECK(none.trees == 1.0f && none.visibility == 1.0f && none.foliage[0] == 1.0f && none.haze[2] == 0.0f);
+	for (int a = 0; a < REGION_KINDS; ++a)
+		for (int b = a + 1; b < REGION_KINDS; ++b) {
+			const F3DSRegionStyle x = region_kind_style(a), y = region_kind_style(b);
+			CHECK(fabsf(x.trees - y.trees) > 0.01f || fabsf(x.foliage[0] - y.foliage[0]) > 0.01f ||
+				fabsf(x.foliage[2] - y.foliage[2]) > 0.01f);
+		}
+	float step = 0.0f;
+	F3DSRegionStyle last = region_style(&r, -s_world.half, 0.0f);
+	for (float x = -s_world.half + 40.0f; x < s_world.half; x += 40.0f) {
+		const F3DSRegionStyle now = region_style(&r, x, 0.0f);
+		step = fmaxf(step, fmaxf(fabsf(now.trees - last.trees), fabsf(now.foliage[2] - last.foliage[2])));
+		CHECK(now.trees >= 0.4f && now.trees <= 1.4f && now.visibility > 0.7f && now.visibility < 1.2f);
+		last = now;
+	}
+	CHECKF(step < 0.1f, "style jumps by %.3f between 40 m steps", step);
+	/* The tree cover follows the region. */
+	double with = 0.0, without = 0.0;
+	for (float x = -s_world.half + 100.0f; x < s_world.half; x += 200.0f)
+		for (float z = -s_world.half + 100.0f; z < s_world.half; z += 200.0f) {
+			s_world.regions = NULL;
+			without += props_canopy(&s_world, x, z);
+			s_world.regions = &r;
+			with += props_canopy(&s_world, x, z);
+		}
+	s_world.regions = NULL;
+	CHECKF(with != without, "canopy %.2f vs %.2f", with, without);
 }
 
 static void drift_tests(void)

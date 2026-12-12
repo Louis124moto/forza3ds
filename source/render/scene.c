@@ -1,5 +1,6 @@
 #include "bodydent.h"
 #include "scene.h"
+#include "region.h"
 #include <string.h>
 #include "textures.h"
 
@@ -135,6 +136,14 @@ static void lighting(Ctx *c)
 		for (int i = 0; i < 3; ++i)
 			horizon[i] = clampf(horizon[i] + d->glow[i] * k * 0.55f, 0.0f, 1.0f);
 	}
+	/* The air of the region: its haze tints the horizon, and shortens or lengthens the view. */
+	float regionView = 1.0f;
+	if (!garage && c->v->world && c->v->world->regions) {
+		const F3DSRegionStyle sty = region_style(c->v->world->regions, c->v->eye.x, c->v->eye.z);
+		for (int i = 0; i < 3; ++i)
+			horizon[i] = clampf(horizon[i] + sty.haze[i] * (0.4f + 0.6f * (1.0f - d->night)), 0.0f, 1.0f);
+		regionView = sty.visibility;
+	}
 	/* Fog turns the horizon a pale grey, and the sky with it. */
 	if (!garage && c->v->fog > 0.01f) {
 		const float k = clampf(c->v->fog, 0.0f, 1.0f) * 0.75f;
@@ -149,7 +158,7 @@ static void lighting(Ctx *c)
 	/* Rain closes the horizon in. */
 	const float reach = c->v->hazeReach > 0.1f ? c->v->hazeReach : 1.0f;
 	const float fogK = garage ? 0.0f : clampf(c->v->fog, 0.0f, 1.0f);
-	const float end = c->v->viewDistance * reach * (1.0f - 0.30f * c->v->rain) * (1.0f - 0.80f * fogK),
+	const float end = c->v->viewDistance * reach * (1.0f - 0.30f * c->v->rain) * (1.0f - 0.80f * fogK) * regionView,
 		start = end * (c->v->hazeStart > 0.01f ? c->v->hazeStart : 0.30f) * (1.0f - 0.85f * fogK);
 	for (int m = 0; m < F3DS_MAT_COUNT; ++m) {
 		F3DSMaterialLight *l = &s->light[m];

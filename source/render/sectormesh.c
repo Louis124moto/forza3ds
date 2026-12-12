@@ -2,12 +2,19 @@
 #include <string.h>
 #include "catalog.h"
 #include "noise.h"
+#include "region.h"
 #include "rng.h"
 #include "textures.h"
 
 static const F3DSColor WHITE = { 1.0f, 1.0f, 1.0f };
 
 static F3DSColor shade(F3DSColor c, float k) { return RGBF(c.r * k, c.g * k, c.b * k); }
+
+/* A colour times a per-channel multiplier, kept in range. */
+static F3DSColor tinted(F3DSColor c, const float m[3])
+{
+	return RGBF(fminf(c.r * m[0], 1.0f), fminf(c.g * m[1], 1.0f), fminf(c.b * m[2], 1.0f));
+}
 
 static F3DSColor mix(F3DSColor a, F3DSColor b, float t)
 {
@@ -590,6 +597,7 @@ static void building(Build *c, const F3DSBuilding *bd)
 	static const F3DSColor metal[4] = {
 		{ 0.76f, 0.82f, 0.88f }, { 0.90f, 0.66f, 0.42f }, { 0.66f, 0.78f, 0.66f }, { 0.80f, 0.80f, 0.82f } };
 	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
+	const F3DSRegionStyle sty = region_style(c->w->regions, bd->x, bd->z);
 	const float hx = bd->hx, hz = bd->hz, h = bd->height;
 	const int v = bd->variant & 3;
 	const bool fine = c->lod == SECTOR_LOD0;
@@ -601,24 +609,24 @@ static void building(Build *c, const F3DSBuilding *bd)
 	switch (bd->kind) {
 	case F3DS_BUILD_HOUSE: {
 		const float eaves = h * 0.66f;
-		walls(c, &f, hx, hz, 0.0f, eaves, F3DS_WALL_HOUSE, plaster[v]);
-		gable_roof(c, &f, hx, hz, eaves, h, fine ? 0.5f : 0.2f, tiles[(bd->variant >> 2) & 3], plaster[v]);
+		walls(c, &f, hx, hz, 0.0f, eaves, F3DS_WALL_HOUSE, tinted(plaster[v], sty.wall));
+		gable_roof(c, &f, hx, hz, eaves, h, fine ? 0.5f : 0.2f, tinted(tiles[(bd->variant >> 2) & 3], sty.roof), tinted(plaster[v], sty.wall));
 		break;
 	}
 	case F3DS_BUILD_SHOP:
-		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_SHOP, plaster[v]);
-		flat_roof(c, &f, hx, hz, h, shade(tiles[v], 1.1f));
+		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_SHOP, tinted(plaster[v], sty.wall));
+		flat_roof(c, &f, hx, hz, h, shade(tinted(tiles[v], sty.roof), 1.1f));
 		break;
 	case F3DS_BUILD_BLOCK:
-		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_APARTMENT, apartments[v]);
-		flat_roof(c, &f, hx, hz, h, shade(apartments[v], 0.62f));
+		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_APARTMENT, tinted(apartments[v], sty.wall));
+		flat_roof(c, &f, hx, hz, h, shade(tinted(apartments[v], sty.wall), 0.62f));
 		if (fine)
 			solid_box(c, &f, -hx * 0.35f, -hz * 0.35f, hx * 0.15f, hz * 0.25f, h, h + 1.6f, stone, F3DS_WALL_PLAIN);
 		break;
 	case F3DS_BUILD_TOWER:
-		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_TOWER, towers[v]);
+		walls(c, &f, hx, hz, 0.0f, h, F3DS_WALL_TOWER, tinted(towers[v], sty.wall));
 		flat_roof(c, &f, hx, hz, h, stone);
-		solid_box(c, &f, -hx * 0.5f, -hz * 0.5f, hx * 0.5f, hz * 0.5f, h, h + 3.0f, shade(towers[v], 0.6f),
+		solid_box(c, &f, -hx * 0.5f, -hz * 0.5f, hx * 0.5f, hz * 0.5f, h, h + 3.0f, shade(tinted(towers[v], sty.wall), 0.6f),
 			F3DS_WALL_PLAIN);
 		if (fine)
 			solid_box(c, &f, -0.15f, -0.15f, 0.15f, 0.15f, h + 3.0f, h + 9.0f, red, F3DS_WALL_PLAIN);
@@ -944,6 +952,7 @@ static float foliage_sun(const Build *c, float x, float z)
 static void leaves(Build *c, float x, float y, float z, float yaw, const Tree *t, int crossed, float low,
 	float tint)
 {
+	const F3DSRegionStyle sty = region_style(c->w->regions, x, z);
 	if (c->b->count + 6u * (uint32_t)crossed > c->foliageEnd)
 		return;
 	c->b->sun = foliage_sun(c, x, z);
@@ -951,7 +960,7 @@ static void leaves(Build *c, float x, float y, float z, float yaw, const Tree *t
 	const float u1 = (t->cell % F3DS_LEAF_COLUMNS + 0.99f) / F3DS_LEAF_COLUMNS;
 	const float v0 = (t->cell / F3DS_LEAF_COLUMNS + 0.004f) / F3DS_LEAF_ROWS;
 	const float v1 = (t->cell / F3DS_LEAF_COLUMNS + 0.996f) / F3DS_LEAF_ROWS;
-	const F3DSColor foot = shade(WHITE, low * tint), head = shade(WHITE, fminf(tint, 1.0f));
+	const F3DSColor foot = tinted(shade(WHITE, low * tint), sty.foliage), head = tinted(shade(WHITE, fminf(tint, 1.0f)), sty.foliage);
 	const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
 	for (int q = 0; q < crossed; ++q) {
 		const float a = yaw + q * F3DS_PI * 0.5f;

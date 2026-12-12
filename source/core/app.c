@@ -418,6 +418,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	if (app->netReady)
 		app->gpsReady = gps_init(&app->gps, &app->net);
 	regions_build(&app->regions, &app->world);
+	app->world.regions = &app->regions;
 	app->regionNow = -1;
 	app->regionBanner = 0.0f;
 	traffic_init(&app->traffic, &app->world, &app->net, seed);

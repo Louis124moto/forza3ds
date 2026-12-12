@@ -150,3 +150,52 @@ F3DSRegionMix region_mix(const F3DSRegions *r, float x, float z)
 	}
 	return m;
 }
+
+F3DSRegionStyle region_kind_style(int kind)
+{
+	F3DSRegionStyle s = { { 1, 1, 1 }, { 1, 1, 1 }, { 1, 1, 1 }, 1.0f, { 0, 0, 0 }, 1.0f };
+	switch (kind) {
+	case REGION_ALPS:      /* cool, dark cedars; stone and dark timber; mountain mist */
+		s = (F3DSRegionStyle){ { 0.80f, 0.96f, 0.98f }, { 0.82f, 0.80f, 0.78f }, { 0.62f, 0.58f, 0.56f },
+			1.15f, { 0.02f, 0.03f, 0.05f }, 0.82f };
+		break;
+	case REGION_COAST:     /* bright salt air; white plaster, blue-grey tiles; sparse trees */
+		s = (F3DSRegionStyle){ { 1.08f, 1.06f, 0.92f }, { 1.08f, 1.08f, 1.06f }, { 0.78f, 0.92f, 1.14f },
+			0.55f, { 0.04f, 0.03f, 0.0f }, 1.15f };
+		break;
+	case REGION_COUNTRY:   /* lush yellow-green; warm timber, grey kawara roofs; open fields */
+		s = (F3DSRegionStyle){ { 1.06f, 1.12f, 0.80f }, { 0.96f, 0.90f, 0.80f }, { 0.74f, 0.74f, 0.80f },
+			0.55f, { 0.02f, 0.02f, 0.0f }, 1.0f };
+		break;
+	case REGION_FOREST:    /* deep green, dense, a little damp haze */
+		s = (F3DSRegionStyle){ { 0.82f, 1.02f, 0.86f }, { 0.92f, 0.90f, 0.86f }, { 0.80f, 0.74f, 0.66f },
+			1.30f, { 0.0f, 0.02f, 0.02f }, 0.92f };
+		break;
+	case REGION_METRO:     /* dull greens, brighter walls, smog */
+		s = (F3DSRegionStyle){ { 0.92f, 0.94f, 0.92f }, { 1.04f, 1.04f, 1.06f }, { 0.90f, 0.90f, 0.94f },
+			0.50f, { 0.04f, 0.04f, 0.04f }, 0.85f };
+		break;
+	}
+	return s;
+}
+
+F3DSRegionStyle region_style(const F3DSRegions *r, float x, float z)
+{
+	if (!r || r->count <= 0)
+		return region_kind_style(-1);
+	const F3DSRegionMix m = region_mix(r, x, z);
+	const F3DSRegionStyle a = region_kind_style(r->region[m.a].kind);
+	if (m.b < 0 || m.t <= 0.0f)
+		return a;
+	const F3DSRegionStyle b = region_kind_style(r->region[m.b].kind);
+	F3DSRegionStyle o;
+	for (int i = 0; i < 3; ++i) {
+		o.foliage[i] = lerpf(a.foliage[i], b.foliage[i], m.t);
+		o.wall[i] = lerpf(a.wall[i], b.wall[i], m.t);
+		o.roof[i] = lerpf(a.roof[i], b.roof[i], m.t);
+		o.haze[i] = lerpf(a.haze[i], b.haze[i], m.t);
+	}
+	o.trees = lerpf(a.trees, b.trees, m.t);
+	o.visibility = lerpf(a.visibility, b.visibility, m.t);
+	return o;
+}

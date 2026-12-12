@@ -4,6 +4,7 @@
 #include "catalog.h"
 #include "noise.h"
 #include "props.h"
+#include "region.h"
 #include "wreck.h"
 #include "rng.h"
 
@@ -121,8 +122,8 @@ float props_canopy(const F3DSWorld *w, float x, float z)
 {
 	if (!w->height)
 		return 0.0f;
-	const float cover = cover_of(w, plant_biome(w, x, z), x, z);
-	return cover * (0.25f + 0.75f * (float)w->vegetation / 100.0f);
+	const float cover = cover_of(w, plant_biome(w, x, z), x, z) * region_style(w->regions, x, z).trees;
+	return fminf(cover, 1.0f) * (0.25f + 0.75f * (float)w->vegetation / 100.0f);
 }
 
 typedef struct { uint8_t kind, share; } Mix;
@@ -174,7 +175,7 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 	if (biome == F3DS_BIOME_OCEAN || world_portal_at(w, x, z, 2.5f, NULL, NULL) >= 0 ||
 	    (w->garageCount > 0 && world_garage_covers(w, x, z, 3.0f)))
 		return false;
-	const float cover = cover_of(w, biome, x, z);
+	const float cover = fminf(cover_of(w, biome, x, z) * region_style(w->regions, x, z).trees, 1.0f);
 	float density = 0.0f;
 	bool dense = false;
 	int kind = -1;
