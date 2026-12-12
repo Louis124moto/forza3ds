@@ -4,7 +4,7 @@
 const char *workshop_page_name(F3DSWorkshopPage page)
 {
 	static const char *names[F3DS_PAGE_COUNT] = {
-		"Moteur", "Boîte de vitesses", "Différentiels", "Suspension", "Pneus et freins", "Apparence"
+		"Moteur", "Boîte de vitesses", "Différentiels", "Suspension", "Pneus et freins", "Kits", "Apparence"
 	};
 	return (unsigned)page < F3DS_PAGE_COUNT ? names[page] : "?";
 }
@@ -15,6 +15,7 @@ enum { D_SPLIT, D_FRONT, D_CENTER, D_REAR, D_COUNT };
 enum { S_COUNT = 8 };
 enum { T_TYPE, T_GRIP, T_BRAKE, T_BIAS, T_HAND, T_COUNT };
 enum { L_PAINT, L_RIM, L_COUNT };
+enum { KT_COUNT = KIT_COUNT + 1 }; /* the kits, then the performance index */
 
 int workshop_item_count(F3DSWorkshopPage page)
 {
@@ -24,6 +25,7 @@ int workshop_item_count(F3DSWorkshopPage page)
 	case F3DS_PAGE_DIFF: return D_COUNT;
 	case F3DS_PAGE_SUSPENSION: return S_COUNT;
 	case F3DS_PAGE_TIRES: return T_COUNT;
+	case F3DS_PAGE_KITS: return KT_COUNT;
 	case F3DS_PAGE_LOOK: return L_COUNT;
 	default: return 0;
 	}
@@ -93,6 +95,12 @@ void workshop_item_text(const F3DSGarage *g, F3DSWorkshopPage page, int item, ch
 		else if (item == T_BRAKE) snprintf(out, size, "Force de freinage : %.1f kN", d->brakeForce / 1000.0f);
 		else if (item == T_BIAS) snprintf(out, size, "Répartition avant : %d %%", pct(d->brakeBiasFront));
 		else if (item == T_HAND) snprintf(out, size, "Frein à main : %.1f kN", d->handbrakeForce / 1000.0f);
+		break;
+	case F3DS_PAGE_KITS:
+		if (item < KIT_COUNT)
+			snprintf(out, size, "%s : %s", kit_slot_name(item), kit_part(item, g->kit[car][item])->name);
+		else
+			snprintf(out, size, "Indice : %s %d", pi_class(vehicle_pi(d)), vehicle_pi(d));
 		break;
 	case F3DS_PAGE_LOOK:
 		if (item == L_PAINT) snprintf(out, size, "Peinture : %s", catalog_paint_name(g->paint[car]));
@@ -182,6 +190,17 @@ bool workshop_adjust(F3DSGarage *g, F3DSWorkshopPage page, int item, int dir)
 		else if (item == T_BRAKE) d->brakeForce = raise_value(d->brakeForce, dir, 500.0f, 1000.0f);
 		else if (item == T_BIAS) d->brakeBiasFront = ratio01(d->brakeBiasFront, dir);
 		else d->handbrakeForce = raise_value(d->handbrakeForce, dir, 500.0f, 0.0f);
+		break;
+	case F3DS_PAGE_KITS:
+		if (item >= KIT_COUNT)
+			return false;
+		else {
+			const int n = kit_count(item), from = g->kit[car][item];
+			const int to = (from + (dir > 0 ? 1 : n - 1)) % n;
+			if (!kit_change(d, item, from, to))
+				return false;
+			g->kit[car][item] = (int8_t)to;
+		}
 		break;
 	case F3DS_PAGE_LOOK:
 		if (item == L_PAINT) g->paint[car] = (g->paint[car] + dir + F3DS_PAINT_COUNT) % F3DS_PAINT_COUNT;

@@ -6,6 +6,9 @@
 #include "engines.h"
 #include "garage.h"
 #include "parts.h"
+#include "kit.h"
+#include "career.h"
+#include "workshop.h"
 
 static void table(void)
 {
@@ -96,10 +99,97 @@ static void saved(const char *dir)
 	CHECK(h.part[0][F3DS_SLOT_EXHAUST] == 0);
 }
 
+static void kits(const char *dir)
+{
+	for (int car = 0; car < F3DS_CAR_COUNT; ++car)
+		for (int slot = 0; slot < KIT_COUNT; ++slot) {
+			F3DSVehicleDef base;
+			catalog_def(car, &base);
+			CHECK(kit_part(slot, 0)->price == 0 && kit_count(slot) >= 2 && kit_count(slot) <= KIT_MAX_PARTS);
+			F3DSVehicleDef d = base;
+			int pi = vehicle_pi(&d);
+			CHECK(pi >= 100 && pi <= 999);
+			/* Every kit up the list raises the index, and its price rises. */
+			for (int k = 1; k < kit_count(slot); ++k) {
+				CHECK(kit_part(slot, k)->price > kit_part(slot, k - 1)->price || slot == KIT_SUSPENSION);
+				if (slot == KIT_SUSPENSION && k == 3)
+					continue;               /* the rally kit trades index for travel */
+				CHECK(kit_change(&d, slot, k - 1, k));
+				const int now = vehicle_pi(&d);
+				CHECKF(now >= pi, "car %d slot %d kit %d: index %d -> %d", car, slot, k, pi, now);
+				pi = now;
+			}
+			/* Back to stock: the same definition again, to rounding. */
+			for (int k = kit_count(slot) - 1; k > 0; --k)
+				if (!(slot == KIT_SUSPENSION && k == 3))
+					CHECK(kit_change(&d, slot, k, k - 1));
+			CHECK(fabsf(d.mass - base.mass) < base.mass * 1e-4f && fabsf(d.brakeForce - base.brakeForce) < base.brakeForce * 1e-4f);
+			CHECK(fabsf(d.downforce - base.downforce) < 1e-3f && fabsf(d.springRate[0] - base.springRate[0]) < base.springRate[0] * 1e-4f);
+		}
+	/* What each kit does. */
+	F3DSVehicleDef b, d;
+	catalog_def(0, &b);
+	d = b;
+	CHECK(kit_change(&d, KIT_BRAKES, 0, 2) && d.brakeForce > b.brakeForce * 1.5f);
+	d = b;
+	CHECK(kit_change(&d, KIT_WEIGHT, 0, 3) && d.mass < b.mass * 0.86f);
+	d = b;
+	CHECK(kit_change(&d, KIT_AERO, 0, 3) && d.downforce > b.downforce + 1.0f && d.drag > b.drag);
+	d = b;
+	CHECK(kit_change(&d, KIT_TRANSMISSION, 0, 2) && d.shiftTime < b.shiftTime * 0.75f && d.diffRearLock >= b.diffRearLock);
+	d = b;
+	CHECK(kit_change(&d, KIT_SUSPENSION, 0, 2) && d.springRate[0] > b.springRate[0] * 1.6f && d.rideHeight[0] < b.rideHeight[0]);
+	/* A faster, lighter car has a higher index than the stock one; classes rise with it. */
+	CHECK(vehicle_pi(&d) > 0 && strlen(pi_class(100)) == 1 && pi_class(950)[0] == 'X' && pi_class(350)[0] == 'D');
+	/* Money: the new kit paid, the old one resold at half price. */
+	CHECK(kit_swap_cost(KIT_BRAKES, 0, 1) == 900);
+	CHECK(kit_swap_cost(KIT_BRAKES, 1, 2) == 2600 - 450);
+	CHECK(kit_swap_cost(KIT_BRAKES, 2, 0) == -1300);
+	/* Packed in three bits each; out-of-range values are clamped. */
+	int8_t in[KIT_COUNT] = { 3, 2, 1, 3, 3 }, out[KIT_COUNT];
+	kit_unpack(kit_pack(in), out);
+	CHECK(!memcmp(in, out, sizeof(in)));
+	kit_unpack(0xFFFFFFFFu, out);
+	for (int s = 0; s < KIT_COUNT; ++s)
+		CHECK(out[s] == kit_count(s) - 1);
+	/* Saved with the garage, kept after loading. */
+	F3DSGarage g, h;
+	garage_defaults(&g);
+	g.selected = 1;
+	for (int s = 0; s < KIT_COUNT; ++s) {
+		CHECK(workshop_adjust(&g, F3DS_PAGE_KITS, s, 1) && g.kit[1][s] == 1);
+	}
+	CHECK(!workshop_adjust(&g, F3DS_PAGE_KITS, KIT_COUNT, 1));   /* the index line is not a setting */
+	char text[64];
+	workshop_item_text(&g, F3DS_PAGE_KITS, KIT_COUNT, text, sizeof(text));
+	CHECK(strstr(text, "Indice") != NULL);
+	char path[512];
+	snprintf(path, sizeof(path), "%s/kits.garage", dir);
+	CHECK(garage_save(&g, path) && garage_load(&h, path));
+	for (int s = 0; s < KIT_COUNT; ++s)
+		CHECK(h.kit[1][s] == 1 && h.kit[0][s] == 0);
+	CHECK(fabsf(h.def[1].mass - g.def[1].mass) < 1e-3f && h.rim[1] == g.rim[1]);
+	garage_restore_car(&h, 1);
+	CHECK(h.kit[1][KIT_BRAKES] == 0);
+	/* Progression: paying, refunding, being refused when poor. */
+	F3DSCareer cr;
+	F3DSGarage gar;
+	career_new(&cr, &gar, 5u, 8, 0);
+	const int car = gar.selected;
+	char msg[48];
+	cr.d.money = 100;
+	CHECK(!career_adjust(&cr, &gar, F3DS_PAGE_KITS, KIT_BRAKES, 1, msg) && gar.kit[car][KIT_BRAKES] == 0 && cr.d.money == 100);
+	CHECK(strstr(msg, "Trop cher") != NULL);
+	cr.d.money = 10000;
+	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_KITS, KIT_BRAKES, 1, msg) && cr.d.money == 10000 - 900);
+	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_KITS, KIT_BRAKES, -1, msg) && cr.d.money == 10000 - 900 + 450 && strstr(msg, "Revendu") != NULL);
+}
+
 void test_parts(const char *dir)
 {
 	printf("parts\n");
 	table();
 	apply();
 	saved(dir);
+	kits(dir);
 }

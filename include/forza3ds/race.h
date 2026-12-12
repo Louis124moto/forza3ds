@@ -67,6 +67,10 @@ int courses_of_kind(const F3DSCourseList *list, int kind);
 /* Index in the list of the n-th course of a kind (0-based), or -1. */
 int course_nth_of_kind(const F3DSCourseList *list, int kind, int n);
 
+/* The car the player will race with, as set up: rivals are chosen by its performance
+ * index. Without a call the stock car is used. */
+void race_set_player_def(const F3DSVehicleDef *d);
+
 /* ---------------------------------------------------------------- ranking -- */
 
 #define RANK_RIVALS 5

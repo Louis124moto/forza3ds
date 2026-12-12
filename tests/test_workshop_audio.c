@@ -29,7 +29,7 @@ static void workshop(void)
 					workshop_adjust(&g, (F3DSWorkshopPage)p, i, -1);
 					workshop_item_text(&g, (F3DSWorkshopPage)p, i, after, sizeof(after));
 				}
-				CHECKF(strcmp(before, after) != 0, "car %d page %d item %d '%s'", car, p, i, before);
+				CHECKF(strcmp(before, after) != 0 || (p == F3DS_PAGE_KITS && i == KIT_COUNT), "car %d page %d item %d '%s'", car, p, i, before);
 				CHECK(vehicle_def_valid(&g.def[car]));
 				/* Floors hold, and nothing breaks far in either direction. */
 				for (int k = 0; k < 300; ++k) workshop_adjust(&g, (F3DSWorkshopPage)p, i, -1);

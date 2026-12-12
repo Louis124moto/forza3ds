@@ -73,6 +73,7 @@ void garage_restore_car(F3DSGarage *g, int car)
 	g->engine[car] = car;
 	g->paint[car] = catalog_visual(car)->defaultPaint;
 	g->rim[car] = 0;
+	memset(g->kit[car], 0, sizeof(g->kit[car]));
 	parts_from_def(&g->def[car], g->part[car]);
 	parts_apply(&g->def[car], g->part[car]);
 }
@@ -145,11 +146,15 @@ static bool unpack(const Record *records, const int32_t *engines, int count, int
 		parts[F3DS_SLOT_ANTILAG] = (int16_t)((r->induction >> 8) & 1 ? 1 : 0);
 		memcpy(g->part[i], parts, sizeof(parts));
 		parts_apply(d, parts);
+		/* The rim number holds the chassis kits in its upper bits. */
+		const int32_t rim = r->rim & 0xFF;
 		if (!vehicle_def_valid(d) || r->paint < 0 || r->paint >= F3DS_PAINT_COUNT ||
-		    r->rim < 0 || r->rim >= F3DS_RIM_COUNT)
+		    r->rim < 0 || rim >= F3DS_RIM_COUNT)
 			return false;
 		g->paint[i] = r->paint;
-		g->rim[i] = r->rim;
+		g->rim[i] = rim;
+		kit_unpack((uint32_t)r->rim >> 8, g->kit[i]);
+		kit_restore_hidden(d, g->kit[i]);
 	}
 	return true;
 }
@@ -222,7 +227,7 @@ static void pack(const F3DSGarage *g, File *f)
 		r->injectors = g->part[i][F3DS_SLOT_INJECTORS]; r->pistons = g->part[i][F3DS_SLOT_PISTONS];
 		r->induction = g->part[i][F3DS_SLOT_INDUCTION] | (g->part[i][F3DS_SLOT_ANTILAG] ? 0x100 : 0);
 		r->paint = g->paint[i];
-		r->rim = g->rim[i];
+		r->rim = g->rim[i] | (int32_t)(kit_pack(g->kit[i]) << 8);
 		f->engine[i] = g->engine[i] + 1;
 	}
 }

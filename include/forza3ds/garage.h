@@ -5,6 +5,7 @@
 
 #include "catalog.h"
 #include "parts.h"
+#include "kit.h"
 
 typedef struct {
 	F3DSVehicleDef def[F3DS_CAR_COUNT];
@@ -12,6 +13,7 @@ typedef struct {
 	int32_t rim[F3DS_CAR_COUNT];
 	int32_t engine[F3DS_CAR_COUNT];   /* which car's engine is fitted; the car's own by default */
 	int16_t part[F3DS_CAR_COUNT][F3DS_SLOT_COUNT]; /* installed parts, one per slot */
+	int8_t kit[F3DS_CAR_COUNT][KIT_COUNT]; /* installed chassis kits, one per slot */
 	int32_t selected;
 } F3DSGarage;
 

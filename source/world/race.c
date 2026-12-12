@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "race.h"
+#include "kit.h"
 #include "rng.h"
 #include "save_io.h"
 
@@ -567,7 +568,13 @@ static float car_pace(int id)
 {
 	F3DSVehicleDef d;
 	catalog_def(id, &d);
-	return d.torqueBase * d.maxRpm / d.mass;
+	return (float)vehicle_pi(&d);
+}
+
+static float s_playerPace = -1.0f;
+void race_set_player_def(const F3DSVehicleDef *d)
+{
+	s_playerPace = d ? (float)vehicle_pi(d) : -1.0f;
 }
 
 bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F3DSCourse *course,
@@ -615,7 +622,7 @@ bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F
 	F3DSRng rng = rng_make(course->key ^ 0xBEEFu);
 	int chosen[RACE_AI_MAX];
 	{
-		const float mine = car_pace(playerCar);
+		const float mine = s_playerPace > 0.0f ? s_playerPace : car_pace(playerCar);
 		int pool[F3DS_CAR_COUNT], poolCount = 0;
 		for (int i = 0; i < F3DS_CAR_COUNT; ++i)
 			pool[poolCount++] = i;

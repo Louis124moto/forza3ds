@@ -334,6 +334,10 @@ static int64_t purchase(const F3DSCareer *c, int car, const F3DSGarage *before, 
 		cost += career_tire_price(a->tireType);
 		grant->tireOwned[car] |= 1u << a->tireType;
 	}
+	/* Chassis kits: the new one paid, the one it replaces resold at half price. */
+	for (int k = 0; k < KIT_COUNT; ++k)
+		if (before->kit[car][k] != after->kit[car][k])
+			cost += kit_swap_cost(k, before->kit[car][k], after->kit[car][k]);
 	const int paint = after->paint[car], rim = after->rim[car];
 	if (!(c->d.paintOwned >> paint & 1u)) {
 		cost += career_paint_price();
@@ -363,7 +367,7 @@ bool career_adjust(F3DSCareer *c, F3DSGarage *g, F3DSWorkshopPage page, int item
 		snprintf(msg, 48, "Trop cher : %d (il manque %d)", (int)cost, (int)(cost - c->d.money));
 		return false;
 	}
-	if (cost > 0) {
+	if (cost != 0) {
 		c->d.ownedCars = grant.ownedCars;
 		memcpy(c->d.partLevel, grant.partLevel, sizeof(c->d.partLevel));
 		memcpy(c->d.statMax, grant.statMax, sizeof(c->d.statMax));
@@ -372,7 +376,10 @@ bool career_adjust(F3DSCareer *c, F3DSGarage *g, F3DSWorkshopPage page, int item
 		c->d.paintOwned = grant.paintOwned;
 		c->d.rimOwned = grant.rimOwned;
 		career_add_money(c, -(int)cost);
-		snprintf(msg, 48, "Acheté : -%d", (int)cost);
+		if (cost > 0)
+			snprintf(msg, 48, "Acheté : -%d", (int)cost);
+		else
+			snprintf(msg, 48, "Revendu : +%d", (int)-cost);
 	}
 	return true;
 }

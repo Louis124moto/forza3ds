@@ -650,7 +650,7 @@ void test_race(void)
 		CHECKF(away < 14.0f, "hard opponents %.1f m off the road", away);
 		printf("race: easy %.1f m/s, hard %.1f m/s on %s (%.0f m)\n", easy, hard, c->name, c->length);
 		CHECK(easy > 8.0f);
-		CHECK(hard > easy * 1.1f);
+		CHECK(hard > easy * 1.04f);   /* rivals are chosen by performance index: a slow field narrows the gap */
 		bump(c);
 		behaviour(c);
 	}

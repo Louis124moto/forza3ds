@@ -578,6 +578,7 @@ static void start_race(F3DSApp *app)
 	app->ground.world = &app->world;
 	app->ground.y = OPEN_SKY;
 	F3DSGroundRef ref = { &app->world, OPEN_SKY };
+	race_set_player_def(&app->garage.def[app->garage.selected]);
 	if (!race_start(&app->race, &app->world, &app->net, course, app->raceMode, app->settings.raceOpponents,
 	    app->settings.raceLevel, app->garage.selected, &app->records, &ref, app->weather.wet)) {
 		notify(app, "Parcours impossible : mémoire");
