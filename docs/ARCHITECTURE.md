@@ -12,13 +12,13 @@ Everything except the files marked **3DS** is portable and runs in the host test
 |---|---|---|
 | core | `core/core.c`, `core/app.c`, `core/platform.c` (3DS) | Fixed-step clock, screens and game flow; memory split and New 3DS features |
 | input | `input/input.c`, `input/input_hw.c` (3DS) | Bindings, dead zone, sensitivity |
-| vehicle | `vehicle/vehicle.c`, `vehicle/catalog.c` | Mechanical definition and runtime state; catalogue and visual dimensions |
+| vehicle | `vehicle/vehicle.c`, `vehicle/catalog.c`, `vehicle/parts.c` | Mechanical definition and runtime state; catalogue and visual dimensions; swappable engine parts |
 | physics | `physics/physics.c`, `physics/collision.c` | 6-DOF rigid body, four suspensions and tires, drivetrain, aerodynamic downforce and side shove, camber thrust and self-aligning torque, jumps, rollover, water, collisions (oriented-box footprint, swept path, per-material restitution and friction with crush, two-body shared impulse with full yaw couple, scrape damage, impact particles) |
 | generation | `generation/generate.c` and `gen_*.c`, `noise.c` | Deterministic island from a seed: relief, water, sites, roads, ramps, buildings, biomes |
 | world | `world/world.c`, `world/props.c` | Compact logical island, height/surface queries, per-sector scenery and obstacles |
 | render | `render/camera.c`, `daylight.c`, `textures.c`, `meshes.c`, `sectormesh.c`, `stream.c`, `effects.c`, `scene.c`, `renderer.c` (3DS), `vshader.v.pica` | Procedural textures, sector meshes and streaming, particles and tire tracks, per-frame draw list, Citro3D submission |
 | ui | `ui/workshop.c`, `canvas.c`, `screens.c`, `mapimage.c` | Workshop items, software-drawn lower screen, island maps |
-| audio | `audio/synth.c`, `audio/engine_audio.c` (3DS) | Procedural sound; NDSP streaming |
+| audio | `audio/synth.c`, `audio/enginebank.c`, `audio/engine_audio.c` (3DS) | Procedural sound and sampled engine banks; NDSP streaming |
 | save | `save/save_io.c`, `settings.c`, `garage.c` | Checksummed, versioned, atomic files with backup |
 
 `source/main.c` (3DS) only connects the hardware to the application.

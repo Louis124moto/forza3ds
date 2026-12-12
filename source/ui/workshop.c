@@ -41,14 +41,24 @@ void workshop_item_text(const F3DSGarage *g, F3DSWorkshopPage page, int item, ch
 		switch (item) {
 		case E_TORQUE: snprintf(out, size, "Couple de base : %.0f Nm", d->torqueBase); break;
 		case E_RPM: snprintf(out, size, "Régime maximal : %.0f tr/min", d->maxRpm); break;
-		case E_TURBO: snprintf(out, size, "Suralimentation : %s", induction_name(d->inductionType)); break;
+		case E_TURBO: {
+			const F3DSPart *ip = parts_part(F3DS_SLOT_INDUCTION, g->part[car][F3DS_SLOT_INDUCTION]);
+			snprintf(out, size, "Suralim. : %s%s", ip->name,
+				ip->induction != d->inductionType ? " (inactif)" : "");
+			break;
+		}
 		case E_BOOST: snprintf(out, size, "Pression : %.1f bar", d->turboBoostBar); break;
-		case E_ANTILAG: snprintf(out, size, "Anti-lag : %s", d->antiLag ? "activé" : "désactivé"); break;
-		case E_INTAKE: snprintf(out, size, "Admission : niveau %d", d->intakeLevel); break;
-		case E_EXHAUST: snprintf(out, size, "Échappement : niveau %d", d->exhaustLevel); break;
-		case E_CAM: snprintf(out, size, "Arbre à cames : niveau %d", d->camshaftLevel); break;
-		case E_INJECTORS: snprintf(out, size, "Injecteurs : niveau %d", d->injectorLevel); break;
-		case E_PISTONS: snprintf(out, size, "Pistons : niveau %d", d->pistonLevel); break;
+		case E_ANTILAG: {
+			const F3DSPart *ap = parts_part(F3DS_SLOT_ANTILAG, g->part[car][F3DS_SLOT_ANTILAG]);
+			snprintf(out, size, "Anti-lag : %s%s", ap->antiLag ? "oui" : "non",
+				ap->antiLag && !d->antiLag ? " (inactif)" : "");
+			break;
+		}
+		case E_INTAKE: snprintf(out, size, "Admission : %s", parts_part(F3DS_SLOT_INTAKE, g->part[car][F3DS_SLOT_INTAKE])->name); break;
+		case E_EXHAUST: snprintf(out, size, "Échappement : %s", parts_part(F3DS_SLOT_EXHAUST, g->part[car][F3DS_SLOT_EXHAUST])->name); break;
+		case E_CAM: snprintf(out, size, "Arbre à cames : %s", parts_part(F3DS_SLOT_CAMSHAFT, g->part[car][F3DS_SLOT_CAMSHAFT])->name); break;
+		case E_INJECTORS: snprintf(out, size, "Injecteurs : %s", parts_part(F3DS_SLOT_INJECTORS, g->part[car][F3DS_SLOT_INJECTORS])->name); break;
+		case E_PISTONS: snprintf(out, size, "Pistons : %s", parts_part(F3DS_SLOT_PISTONS, g->part[car][F3DS_SLOT_PISTONS])->name); break;
 		default: break;
 		}
 		break;
@@ -102,10 +112,16 @@ static float raise_value(float v, int dir, float inc, float floor_)
 
 static float ratio01(float v, int dir) { return clampf(raise_value(v, dir, 0.05f, 0.0f), 0.0f, 1.0f); }
 
-static int level(int v, int dir)
+/* One step in a slot's list of parts: the definition follows. */
+static void cycle_part(F3DSGarage *g, int car, int slot, int dir)
 {
-	if (dir < 0) return v > 0 ? v - 1 : 0;
-	return v < 1000000 ? v + 1 : v;
+	const int n = parts_count(slot);
+	if (n <= 0)
+		return;
+	int v = g->part[car][slot];
+	v = (v + (dir > 0 ? 1 : n - 1)) % n;
+	g->part[car][slot] = (int16_t)v;
+	parts_apply(&g->def[car], g->part[car]);
 }
 
 bool workshop_adjust(F3DSGarage *g, F3DSWorkshopPage page, int item, int dir)
@@ -122,16 +138,16 @@ bool workshop_adjust(F3DSGarage *g, F3DSWorkshopPage page, int item, int dir)
 		case E_TORQUE: d->torqueBase = raise_value(d->torqueBase, dir, 5.0f, 40.0f); break;
 		case E_RPM: d->maxRpm = raise_value(d->maxRpm, dir, 100.0f, d->idleRpm + 1000.0f); break;
 		case E_TURBO:
-			d->inductionType = (d->inductionType + dir + F3DS_INDUCTION_COUNT) % F3DS_INDUCTION_COUNT;
+			cycle_part(g, car, F3DS_SLOT_INDUCTION, dir);
 			if (d->inductionType != F3DS_INDUCTION_NONE && d->turboBoostBar <= 0.0f) d->turboBoostBar = 0.5f;
 			break;
 		case E_BOOST: d->turboBoostBar = raise_value(d->turboBoostBar, dir, 0.1f, 0.0f); break;
-		case E_ANTILAG: d->antiLag = !d->antiLag; break;
-		case E_INTAKE: d->intakeLevel = level(d->intakeLevel, dir); break;
-		case E_EXHAUST: d->exhaustLevel = level(d->exhaustLevel, dir); break;
-		case E_CAM: d->camshaftLevel = level(d->camshaftLevel, dir); break;
-		case E_INJECTORS: d->injectorLevel = level(d->injectorLevel, dir); break;
-		case E_PISTONS: d->pistonLevel = level(d->pistonLevel, dir); break;
+		case E_ANTILAG: cycle_part(g, car, F3DS_SLOT_ANTILAG, dir); break;
+		case E_INTAKE: cycle_part(g, car, F3DS_SLOT_INTAKE, dir); break;
+		case E_EXHAUST: cycle_part(g, car, F3DS_SLOT_EXHAUST, dir); break;
+		case E_CAM: cycle_part(g, car, F3DS_SLOT_CAMSHAFT, dir); break;
+		case E_INJECTORS: cycle_part(g, car, F3DS_SLOT_INJECTORS, dir); break;
+		case E_PISTONS: cycle_part(g, car, F3DS_SLOT_PISTONS, dir); break;
 		default: break;
 		}
 		break;

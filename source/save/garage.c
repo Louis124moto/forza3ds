@@ -73,6 +73,8 @@ void garage_restore_car(F3DSGarage *g, int car)
 	g->engine[car] = car;
 	g->paint[car] = catalog_visual(car)->defaultPaint;
 	g->rim[car] = 0;
+	parts_from_def(&g->def[car], g->part[car]);
+	parts_apply(&g->def[car], g->part[car]);
 }
 
 void garage_set_engine(F3DSGarage *g, int car, int engine)
@@ -92,6 +94,9 @@ void garage_set_engine(F3DSGarage *g, int car, int engine)
 	nd.diffCenterLock = o->diffCenterLock; nd.diffRearLock = o->diffRearLock;
 	g->def[car] = nd;
 	g->engine[car] = engine;
+	/* A new engine comes in stock tune, as before: its own parts. */
+	parts_from_def(&g->def[car], g->part[car]);
+	parts_apply(&g->def[car], g->part[car]);
 }
 
 void garage_defaults(F3DSGarage *g)
@@ -126,15 +131,20 @@ static bool unpack(const Record *records, const int32_t *engines, int count, int
 			continue;
 		}
 		COPY_FIELDS(d, r);
-		/* The old turbo flag now carries the induction kind, and anti-lag
-		 * above it: 0/1 of older saves mean none/turbo. */
-		d->inductionType = r->induction & 0xFF;
-		d->antiLag = (r->induction >> 8) & 1;
-		if ((unsigned)d->inductionType >= F3DS_INDUCTION_COUNT)
-			return false;
 		d->tireType = (F3DSTireType)r->tireType;
-		d->intakeLevel = r->intake; d->exhaustLevel = r->exhaust; d->camshaftLevel = r->camshaft;
-		d->injectorLevel = r->injectors; d->pistonLevel = r->pistons;
+		/* The level fields now hold part indices (an old level maps to the
+		 * nearest part), and the old turbo flag the induction part, with
+		 * anti-lag above it. */
+		int16_t parts[F3DS_SLOT_COUNT];
+		parts[F3DS_SLOT_INTAKE] = (int16_t)parts_clamp(F3DS_SLOT_INTAKE, r->intake);
+		parts[F3DS_SLOT_EXHAUST] = (int16_t)parts_clamp(F3DS_SLOT_EXHAUST, r->exhaust);
+		parts[F3DS_SLOT_CAMSHAFT] = (int16_t)parts_clamp(F3DS_SLOT_CAMSHAFT, r->camshaft);
+		parts[F3DS_SLOT_INJECTORS] = (int16_t)parts_clamp(F3DS_SLOT_INJECTORS, r->injectors);
+		parts[F3DS_SLOT_PISTONS] = (int16_t)parts_clamp(F3DS_SLOT_PISTONS, r->pistons);
+		parts[F3DS_SLOT_INDUCTION] = (int16_t)parts_clamp(F3DS_SLOT_INDUCTION, r->induction & 0xFF);
+		parts[F3DS_SLOT_ANTILAG] = (int16_t)((r->induction >> 8) & 1 ? 1 : 0);
+		memcpy(g->part[i], parts, sizeof(parts));
+		parts_apply(d, parts);
 		if (!vehicle_def_valid(d) || r->paint < 0 || r->paint >= F3DS_PAINT_COUNT ||
 		    r->rim < 0 || r->rim >= F3DS_RIM_COUNT)
 			return false;
@@ -207,9 +217,10 @@ static void pack(const F3DSGarage *g, File *f)
 		const F3DSVehicleDef *d = &g->def[i];
 		COPY_FIELDS(r, d);
 		r->tireType = d->tireType;
-		r->intake = d->intakeLevel; r->exhaust = d->exhaustLevel; r->camshaft = d->camshaftLevel;
-		r->injectors = d->injectorLevel; r->pistons = d->pistonLevel;
-		r->induction = d->inductionType | (d->antiLag ? 0x100 : 0);
+		r->intake = g->part[i][F3DS_SLOT_INTAKE]; r->exhaust = g->part[i][F3DS_SLOT_EXHAUST];
+		r->camshaft = g->part[i][F3DS_SLOT_CAMSHAFT];
+		r->injectors = g->part[i][F3DS_SLOT_INJECTORS]; r->pistons = g->part[i][F3DS_SLOT_PISTONS];
+		r->induction = g->part[i][F3DS_SLOT_INDUCTION] | (g->part[i][F3DS_SLOT_ANTILAG] ? 0x100 : 0);
 		r->paint = g->paint[i];
 		r->rim = g->rim[i];
 		f->engine[i] = g->engine[i] + 1;

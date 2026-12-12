@@ -40,6 +40,7 @@ int main(void)
 	test_worldcache(dir);
 	test_wreck_placement();
 	test_enginebank();
+	test_parts(dir);
 	printf("%d checks, %d failures\n", g_checks, g_failures);
 	return g_failures ? 1 : 0;
 }

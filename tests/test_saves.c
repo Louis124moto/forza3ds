@@ -459,7 +459,8 @@ static void garage_files(const char *dir)
 	a.def[2].rideHeight[1] = 0.31f;
 	a.def[3].gearCount = 10;
 	a.def[3].gearRatios[9] = 0.30f;
-	a.def[0].intakeLevel = 77;
+	a.part[0][F3DS_SLOT_INTAKE] = (int16_t)(parts_count(F3DS_SLOT_INTAKE) - 1);
+	parts_apply(&a.def[0], a.part[0]);
 	a.paint[0] = 6;
 	a.rim[0] = 2;
 	CHECK(garage_save(&a, path));

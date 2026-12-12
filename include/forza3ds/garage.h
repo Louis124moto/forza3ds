@@ -4,12 +4,14 @@
 #define F3DS_GARAGE_H
 
 #include "catalog.h"
+#include "parts.h"
 
 typedef struct {
 	F3DSVehicleDef def[F3DS_CAR_COUNT];
 	int32_t paint[F3DS_CAR_COUNT];
 	int32_t rim[F3DS_CAR_COUNT];
 	int32_t engine[F3DS_CAR_COUNT];   /* which car's engine is fitted; the car's own by default */
+	int16_t part[F3DS_CAR_COUNT][F3DS_SLOT_COUNT]; /* installed parts, one per slot */
 	int32_t selected;
 } F3DSGarage;
 

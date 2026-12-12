@@ -32,7 +32,7 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 | IA | Trois difficultés, adversaires utilisant la physique du jeu | Agressivité, défense de position et dépassements |
 | Circulation | Aucun/Faible/Normal, conduite à gauche, désactivée en course | Validation console |
 | Courses | Point-à-point, rallye, montagne, drift, contre-la-montre, checkpoints, fantôme et records | Validation console ; équilibrage et variété des parcours |
-| Mécanique | 32 moteurs interchangeables, réglages de pièces, cinq suralimentations (turbo, bi-turbo, séquentiel, compresseur) et anti-lag | Enrichir les pièces ; aucune usure générale |
+| Mécanique | 32 moteurs interchangeables, pièces discrètes (admission, échappement, AAC, injecteurs, pistons, suralimentation, anti-lag), cinq suralimentations et anti-lag | Enrichir les pièces ; aucune usure générale |
 | Audio | Moteur échantillonné par banques (4 boucles RPM par famille, crossfade et pitch au runtime), synthèse pour pneus, vent, surfaces, ambiances, turbo/compresseur/anti-lag, spatialisation et réverbération | Échantillonner la suralimentation, remplacer les banques générées par de vrais enregistrements ; écoute et validation sur New 3DS |
 | Graphismes | Renderer Citro3D, styles réaliste/cel, météo, lumières et effets | Réalisme maximal, mesures et validation visuelle |
 
@@ -90,7 +90,7 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Tester le nombre maximal d'adversaires sur New 3DS réelle.
 
 ### P5 — Mécanique, audio et immersion
-- [ ] Continuer les pièces interchangeables et réglages ; chaque pièce doit avoir un effet physique ou sonore identifiable.
+- [x] Pièces interchangeables : admission, échappement, arbre à cames, injecteurs, pistons, suralimentation et anti-lag sont des pièces discrètes (plus de niveaux infinis pour elles), une par emplacement, appliquées exactement et réversibles (`parts_apply`). Le garage les garde dans ses enregistrements existants (les anciens niveaux se lisent comme la pièce la plus proche), l'atelier les fait défiler, la Progression achète les niveaux atteints. Testé sur PC (`test_parts`, `test_workshop_audio`, `test_career`, `test_saves`).
 - [ ] Ne pas introduire d'usure générale ou de maintenance périodique.
 - [ ] Écouter sur console signatures moteur, pneus, pluie, ambiances, spatialisation et réverbération.
 - [ ] Corriger défauts de mixage, coupures, latence, saturation et positionnement.

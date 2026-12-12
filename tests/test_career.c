@@ -70,13 +70,16 @@ static void test_adjust(void)
 	char msg[48];
 	fresh(0);
 	const int car = gar.selected;
+	/* Enough for the first intake kit. */
+	career_add_money(&cr, 5000);
 	/* Free settings: suspension height, brake bias. */
 	const int money = cr.d.money;
 	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_SUSPENSION, 0, 1, msg) && cr.d.money == money && !msg[0]);
 	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_TIRES, 3, 1, msg) && cr.d.money == money);
 	/* An engine part costs its price, once. */
 	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_INTAKE, 1, msg));
-	CHECK(gar.def[car].intakeLevel == 1 && cr.d.money == money - career_part_price(0, 1));
+	const int intakeCost = career_part_price(0, 1) + career_part_price(0, 2);
+	CHECK(gar.def[car].intakeLevel == 2 && cr.d.money == money - intakeCost);
 	CHECK(strstr(msg, "Acheté") != NULL);
 	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_INTAKE, -1, msg) && gar.def[car].intakeLevel == 0);
 	const int after = cr.d.money;
@@ -139,7 +142,7 @@ static void test_turbo_and_restore(void)
 	/* Restoring the stock setup keeps what was bought. */
 	career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_CAM, 1, msg);
 	const int level = cr.d.partLevel[car][2];
-	CHECK(level == 1);
+	CHECK(level == 2);
 	garage_restore_car(&gar, car);
 	const int money = cr.d.money;
 	CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_CAM, 1, msg) && cr.d.money == money);
@@ -270,7 +273,7 @@ static void test_save(const char *dir)
 	static F3DSGarage g2;
 	CHECK(career_load(&r, &g2, path) && r.active);
 	CHECK(!memcmp(&r.d, &cr.d, sizeof(cr.d)));
-	CHECK(g2.selected == gar.selected && g2.def[2].intakeLevel == 2 && g2.paint[2] == 7);
+	CHECK(g2.selected == gar.selected && g2.def[2].intakeLevel == 5 && g2.paint[2] == 7);
 	CHECK(r.d.seed == 4242u && r.d.islandKm == 6 && r.d.genVersion == WORLD_GEN_VERSION);
 	CHECK(career_wreck_known(&r, 777u) && career_owns(&r, 9) && career_owns(&r, 5));
 	/* A damaged file is refused and the backup keeps the previous save. */
