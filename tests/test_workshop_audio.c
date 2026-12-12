@@ -206,8 +206,80 @@ static void synth(void)
 	CHECK(peak <= 32112 && energy(a) > 100.0);
 }
 
+static double sum_squares(const int16_t *x, int n)
+{
+	double e = 0.0;
+	for (int i = 0; i < n; ++i)
+		e += (double)x[i] * x[i];
+	return e;
+}
+
+/* The gearbox whines and the suspension knocks. */
+static void gearbox_and_knock(void)
+{
+	static int16_t a[4096], b[4096];
+	F3DSVehicleDef d;
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	catalog_def(0, &d);
+	vehicle_state_reset(&car, &d, fvec3(0, 0, 0), 0);
+	car.rpm = 3500.0f;
+	car.engineLoad = 0.8f;
+	car.speed = 20.0f;
+	car.gear = 2;
+	F3DSSynthParams p;
+	synth_params_from_car(&p, &d, &car);
+	CHECK(p.gear == 2);
+	p.engineVolume = 0.0f;           /* only the surroundings are heard */
+	p.ambienceVolume = 1.0f;
+	F3DSSynth s, t;
+	synth_init(&s);
+	for (int i = 0; i < 20; ++i)
+		synth_render(&s, &p, a, 4096, RATE);
+	CHECK(s.whine > 0.1f && s.susp == 0.0f);
+	/* Standing still: no whine. */
+	F3DSSynthParams still = p;
+	still.speed = 0.0f;
+	synth_init(&t);
+	for (int i = 0; i < 20; ++i)
+		synth_render(&t, &still, b, 4096, RATE);
+	CHECK(t.whine < 0.001f);
+	/* Reverse whines louder than a high gear at the same revs. */
+	F3DSSynthParams rev = p, top = p;
+	rev.gear = 0;
+	top.gear = 5;
+	F3DSSynth sr, st;
+	synth_init(&sr);
+	synth_init(&st);
+	for (int i = 0; i < 20; ++i) {
+		synth_render(&sr, &rev, a, 4096, RATE);
+		synth_render(&st, &top, b, 4096, RATE);
+	}
+	CHECK(sr.whine > st.whine * 1.5f);
+	/* A fast compression of the suspension knocks, then dies away. */
+	F3DSSynthParams bump = p;
+	bump.compression = 0.12f;
+	synth_render(&s, &bump, a, 512, RATE);
+	CHECK(s.susp > 0.1f);
+	for (int i = 0; i < 20; ++i)
+		synth_render(&s, &bump, b, 4096, RATE);
+	CHECK(s.susp < 0.01f);
+	/* Slow compression (a long bend) does not. */
+	F3DSSynth u;
+	synth_init(&u);
+	synth_render(&u, &p, a, 4096, RATE);
+	bump.compression = 0.0f;
+	for (int i = 1; i <= 40; ++i) {
+		bump.compression = 0.003f * (float)i;
+		synth_render(&u, &bump, a, 4096, RATE);
+		CHECK(u.susp == 0.0f);
+	}
+	CHECK(sum_squares(a, 4096) >= 0.0);
+}
+
 void test_workshop_audio(void)
 {
+	gearbox_and_knock();
 	workshop();
 	synth();
 }

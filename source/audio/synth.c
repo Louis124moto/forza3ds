@@ -60,6 +60,8 @@ void synth_params_from_car(F3DSSynthParams *p, const F3DSVehicleDef *d, const F3
 	p->surface = car->surface;
 	p->grounded = !car->airborne;
 	p->wet = car->wet;
+	p->gear = car->gear;
+	p->compression = fmaxf(fmaxf(car->compression[0], car->compression[1]), fmaxf(car->compression[2], car->compression[3]));
 }
 
 float synth_firing_hz(const F3DSSynthParams *p, float rpm)
@@ -84,6 +86,16 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->primed = false;
 		return;
 	}
+	/* The suspension: a quick compression on the ground is a knock. */
+	{
+		const float rateC = (p->compression - s->prevCompression) * rate / (float)count;
+		if (s->primed && p->grounded && rateC > 0.5f)
+			s->susp = fmaxf(s->susp, clampf(rateC / 3.0f, 0.1f, 0.9f));
+		s->prevCompression = p->compression;
+	}
+	/* The gearbox: gears whine, low ones and reverse more, harder under load. */
+	const float whineTarget = engine_is_electric(p->engineType) ? 0.0f :
+		(p->gear == 0 ? 1.0f : p->gear <= 2 ? 0.7f : 0.35f) * (0.35f + 0.65f * p->load) * clampf(p->speed / 6.0f, 0.0f, 1.0f);
 	if (!s->primed) {
 		s->rpm = p->rpm;
 		s->load = p->load;
@@ -327,6 +339,13 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			(p->cockpit ? 0.5f : 1.0f);
 		amb += s->lpRoll * s->thump * 2.5f + osc(s->lopePhase * 3.0f) * s->thump * 0.35f;
 		s->thump *= 1.0f - 12.0f / rate;
+		s->whine += (whineTarget - s->whine) * 0.001f;
+		if (s->whine > 0.002f)
+			amb += osc(s->whinePhase) * s->whine * (p->cockpit ? 0.09f : 0.04f);
+		if (s->susp > 0.001f) {
+			amb += (s->lpRoll * 1.6f + osc(s->lopePhase * 2.0f) * 0.3f) * s->susp;
+			s->susp *= 1.0f - 16.0f / rate;
+		}
 
 		const float mixed = engine * engineVol + amb * ambienceVol;
 		s->lpOut += aOut * (mixed - s->lpOut);
@@ -338,6 +357,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->subPhase += firing * 0.5f / rate;
 		s->beatPhase += firing * 1.04f / rate;
 		s->lopePhase += (s->rpm / 480.0f) / rate;
+		s->whinePhase += (s->rpm / 60.0f) * (p->gear == 0 ? 17.0f : 11.0f) / rate;
 		s->squealPhase += (780.0f + 120.0f * s->squeal) / rate;
 		/* Keep phases small; multiples used above stay continuous. */
 		if (s->phase >= 64.0f) s->phase -= 64.0f;
@@ -346,6 +366,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		if (s->lopePhase >= 64.0f) s->lopePhase -= 64.0f;
 		if (s->turboPhase >= 64.0f) s->turboPhase -= 64.0f;
 		if (s->squealPhase >= 50.0f) s->squealPhase -= 50.0f;
+		if (s->whinePhase >= 64.0f) s->whinePhase -= 64.0f;
 	}
 	s->rpm = p->rpm;
 	s->load = p->load;

@@ -25,6 +25,8 @@ typedef struct {
 	int surface;             /* F3DSSurface */
 	int grounded;
 	float wet;               /* 0..1 how wet the ground is */
+	int gear;                /* 0 reverse, 1.. forward */
+	float compression;       /* m, deepest corner of the suspension */
 	float engineVolume, ambienceVolume; /* 0..1 */
 	/* Sampled engine, when one is loaded: its loops replace the synthesised
 	 * engine voice. NULL keeps the synthesiser. */
@@ -37,6 +39,7 @@ typedef struct {
 	float pipe[2][2];        /* exhaust resonators */
 	float intakeExc, intakeRes[2];
 	float tick, knock, bang;
+	float whinePhase, whine, susp, prevCompression;
 	float phase, subPhase, lopePhase, turboPhase, squealPhase, beatPhase, crackle;
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float splash, lpSplash;  /* spray and the hiss of a wet skid */

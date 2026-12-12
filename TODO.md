@@ -94,7 +94,7 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Ne pas introduire d'usure générale ou de maintenance périodique.
 - [ ] Écouter sur console signatures moteur, pneus, pluie, ambiances, spatialisation et réverbération.
 - [ ] Corriger défauts de mixage, coupures, latence, saturation et positionnement.
-- [ ] Approfondir les sons de transmission, suspensions et carrosserie lorsque les événements physiques existent.
+- [ ] Approfondir les sons de transmission, suspensions et carrosserie lorsque les événements physiques existent. Fait le 12/12 : sifflement de boîte (plus fort en marche arrière et rapports bas, selon régime et charge, absent à l'arrêt et en électrique) et claquement de suspension sur compression rapide au sol (test gearbox_and_knock) ; reste la carrosserie (grincements) et l'écoute sur console.
 - [ ] Tester cockpit, extérieur, tunnel, garage, forêt, côte et pluie.
 
 ### P6 — Réalisme visuel et performances
