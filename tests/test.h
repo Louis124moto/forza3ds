@@ -41,5 +41,6 @@ void test_objmodel(const char *dir);
 void test_career(const char *dir);
 void test_worldcache(const char *dir);
 void test_wreck_placement(void);
+void test_enginebank(void);
 
 #endif

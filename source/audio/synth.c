@@ -104,7 +104,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const F3DSEngineKind *kind = engine_kind(p->engineType);
 	const bool electric = engine_is_electric(p->engineType);
 
-	const float cutoff = p->cockpit ? 700.0f : (3200.0f + exhaust * 3500.0f + intake * 1200.0f) * kind->cut;
+	const float cutoff = p->cockpit ? 700.0f : (3200.0f + exhaust * 3500.0f + intake * 1200.0f) * kind->cut *
+		(p->bank ? 0.45f + 0.55f * clampf(p->load, 0.0f, 1.0f) : 1.0f);
 	const float aEngine = pole(cutoff, rate);
 	const float aWind = pole(p->cockpit ? 450.0f : 900.0f + p->speed * 12.0f, rate);
 	/* Tyre noise colour and level per surface. */
@@ -178,7 +179,11 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 
 		float e;
 		const float n = noise(s);
-		if (electric) {
+		if (p->bank && p->bank->bands > 0) {
+			/* Sampled engine: the loops already carry the character of
+			 * the engine, only the level follows the load. */
+			e = engine_bank_sample(p->bank, s->bankPhase, s->rpm) * (0.55f + 0.45f * load);
+		} else if (electric) {
 			/* Inverter whine rising with the speed, nearly silent at a standstill. */
 			const float drive = 0.04f + 0.60f * revN + 0.30f * load * revN;
 			e = osc(s->phase) * 0.34f + osc(s->phase * 2.0f) * (0.12f + 0.10f * revN) +
@@ -253,7 +258,10 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		const float lope = 1.0f - (0.08f + 0.55f * cam) * clampf(1.0f - revN * 3.0f, 0.0f, 1.0f) *
 			(0.5f + 0.5f * osc(s->lopePhase));
 		const float loud = (0.20f + 0.46f * load + 0.18f * revN) * (1.0f + 0.35f * exhaust);
-		e *= loud * lope * 0.42f;
+		/* A sampled engine already has its lope and loudness: only the
+		 * synthesiser applies them again. */
+		if (!p->bank)
+			e *= loud * lope * 0.42f;
 		s->lpEngine += aEngine * (e - s->lpEngine);
 		s->lpEngine2 += aEngine * (s->lpEngine - s->lpEngine2);
 		float engine = s->lpEngine2;

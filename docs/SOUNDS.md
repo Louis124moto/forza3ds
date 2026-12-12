@@ -1,7 +1,10 @@
 # Sound sources
 
-The engine, tyre, rolling, wind, rain and city sounds are made by the code. The nature
-ambiences are field recordings from [Freesound](https://freesound.org) published under
+The engine sounds are sampled from `data/eng_banks.bin`: four seamless loops per
+engine family, one per RPM band, rendered offline by `tools/gen_engine_banks.c` from
+the engine voice (see below). The tyre, rolling, wind, rain, turbo/induction and city
+sounds are still made by the code. The nature ambiences are field recordings from
+[Freesound](https://freesound.org) published under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). No
 attribution is required; the recordists are thanked here.
 
@@ -26,3 +29,24 @@ How far the licence was checked (1 December 2026):
 
 `tools/make_sounds.py` turns the copies into the loops of `data/` (mono, 22050 Hz,
 G.711 mu-law, end crossfaded into the start).
+
+## Engine banks
+
+`data/eng_banks.bin` holds one bank per engine family (11 today): four 0.5 s mono
+16-bit loops at 22050 Hz, recorded at four RPM bands. At play time the player picks
+the two bands around the current RPM, crossfades them and shifts each loop's rate
+with the RPM; exhaust and intake levels only filter the result. The format is
+documented in `include/forza3ds/enginebank.h`.
+
+The loops are generated, not recorded: `tools/gen_engine_banks.c` renders the same
+engine voice the game synthesises, folds each loop's end into its start and
+normalises the family together. They can be replaced by real recordings without
+touching the player:
+
+    cc -O2 -Itests -Iinclude/forza3ds tools/gen_engine_banks.c \
+       source/audio/synth.c source/audio/enginebank.c source/vehicle/engines.c \
+       -lm -o gen_engine_banks
+    ./gen_engine_banks data/eng_banks.bin
+
+Turbo, supercharger and anti-lag sounds are still synthesised at runtime: the bank
+format can carry more layers, but no sampled induction layers exist yet.

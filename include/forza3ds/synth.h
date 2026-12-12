@@ -4,6 +4,7 @@
 #define F3DS_SYNTH_H
 
 #include "common.h"
+#include "enginebank.h"
 #include "vehicle.h"
 
 typedef struct {
@@ -24,6 +25,9 @@ typedef struct {
 	int grounded;
 	float wet;               /* 0..1 how wet the ground is */
 	float engineVolume, ambienceVolume; /* 0..1 */
+	/* Sampled engine, when one is loaded: its loops replace the synthesised
+	 * engine voice. NULL keeps the synthesiser. */
+	const F3DSEngineBank *bank;
 } F3DSSynthParams;
 
 typedef struct {
@@ -36,6 +40,7 @@ typedef struct {
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float splash, lpSplash;  /* spray and the hiss of a wet skid */
 	float lpEngine, lpEngine2, lpWind, lpRoll, hpPrev, lpOut;
+	float bankPhase[F3DS_BANK_BANDS]; /* sampled engine: per-band loop position */
 	uint32_t rng;
 	bool primed;
 } F3DSSynth;

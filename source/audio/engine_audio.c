@@ -5,6 +5,7 @@
 #include "amb_crickets_bin.h"
 #include "amb_stream_bin.h"
 #include "amb_waves_bin.h"
+#include "eng_banks_bin.h"
 #include <3ds.h>
 #include <string.h>
 
@@ -17,6 +18,8 @@ static ndspWaveBuf s_wave[BUFFERS];
 static s16 *s_pcm;
 static F3DSSynth s_synth;
 static F3DSSynthParams s_params;
+static F3DSEngineBank s_banks[F3DS_ENGINE_COUNT];
+static bool s_bankReady[F3DS_ENGINE_COUNT];
 static F3DSAmbienceParams s_around;
 static F3DSAmbience s_amb;
 static int16_t s_car[SAMPLES];
@@ -38,6 +41,8 @@ static void fill_free_buffers(void)
 		around = s_around;
 		s_params.impact = 0.0f; /* an impact is heard once */
 		LightLock_Unlock(&s_lock);
+		p.bank = (unsigned)p.engineType < F3DS_ENGINE_COUNT && s_bankReady[p.engineType]
+			? &s_banks[p.engineType] : NULL;
 		s16 *dst = s_pcm + i * SAMPLES * 2;
 		synth_render(&s_synth, &p, s_car, SAMPLES, RATE);
 		ambience_render(&s_amb, &around, s_car, dst, SAMPLES);
@@ -72,6 +77,10 @@ bool engine_audio_init(void)
 	}
 	synth_init(&s_synth);
 	ambience_init(&s_amb);
+	/* The sampled engines: one bank per family, read from the blob. */
+	const size_t bankSize = (size_t)(eng_banks_bin_end - eng_banks_bin);
+	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t)
+		s_bankReady[t] = engine_bank_find(&s_banks[t], eng_banks_bin, bankSize, t);
 	/* A recording that cannot be read leaves its loop silent. */
 	ambience_set_loop(&s_amb, F3DS_AMB_BIRDS, amb_birds_bin, (size_t)(amb_birds_bin_end - amb_birds_bin));
 	ambience_set_loop(&s_amb, F3DS_AMB_CRICKETS, amb_crickets_bin,
