@@ -258,6 +258,59 @@ static void scrub(void)
 	}
 }
 
+/* What a blow throws off, read from the contact the simulation left in the
+ * car: sparks off metal, chips off a hard hit, dust off a light one, and
+ * nothing at all when the knock was too small to matter. */
+static void blow(void)
+{
+	Rig r;
+	start(&r, F3DS_SURFACE_ASPHALT, 0.0f);
+	r.car.hit = (F3DSHit){ 22.0f, 8.0f, 4000.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_METAL };
+	effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+	const int sparks = alive(&s_fx, F3DS_FX_CHIP);
+	int lit = 0, thrown = 0;
+	for (int i = 0; i < F3DS_FX_PARTICLES; ++i) {
+		const F3DSParticle *p = &s_fx.particle[i];
+		if (p->age >= p->life)
+			continue;
+		lit += p->colour.r > 0.75f && p->colour.g > 0.55f && p->colour.b < 0.5f;
+		thrown += hypotf(p->pos.x - 1.5f, p->pos.z - 2.0f) < 2.0f;
+	}
+	printf("  blow: %d sparks, %d lit, %d at the contact\n", sparks, lit, thrown);
+	CHECKF(sparks >= 5 && sparks <= 16, "%d sparks", sparks);
+	CHECKF(lit >= sparks - 2, "%d of %d lit", lit, sparks);
+	CHECKF(thrown == sparks, "%d of %d at the contact", thrown, sparks);
+
+	/* Concrete takes a hard hit in chips, a light one in dust. */
+	start(&r, F3DS_SURFACE_ASPHALT, 0.0f);
+	r.car.hit = (F3DSHit){ 22.0f, 0.0f, 4000.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_WALL };
+	effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+	CHECK(alive(&s_fx, F3DS_FX_CHIP) > 0 && alive(&s_fx, F3DS_FX_DUST) == 0);
+	int grey = 0;
+	for (int i = 0; i < F3DS_FX_PARTICLES; ++i)
+		if (s_fx.particle[i].age < s_fx.particle[i].life)
+			grey += fabsf(s_fx.particle[i].colour.r - s_fx.particle[i].colour.b) < 0.15f;
+	CHECK(grey > 0);
+	start(&r, F3DS_SURFACE_ASPHALT, 0.0f);
+	r.car.hit = (F3DSHit){ 4.0f, 0.0f, 500.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_WALL };
+	effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+	CHECK(alive(&s_fx, F3DS_FX_DUST) > 0 && alive(&s_fx, F3DS_FX_CHIP) == 0);
+
+	/* A knock too light to throw anything. */
+	start(&r, F3DS_SURFACE_ASPHALT, 0.0f);
+	r.car.hit = (F3DSHit){ 1.0f, 0.0f, 0.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_WALL };
+	effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+	CHECK(effects_particle_count(&s_fx) == 0);
+
+	/* A scrape that lasts keeps throwing for as long as it rubs. */
+	start(&r, F3DS_SURFACE_ASPHALT, 20.0f);
+	for (int i = 0; i < 12; ++i) {
+		r.car.hit = (F3DSHit){ 0.0f, 25.0f, 0.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_METAL };
+		effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+	}
+	CHECKF(alive(&s_fx, F3DS_FX_CHIP) > 12, "%d thrown by a long scrape", alive(&s_fx, F3DS_FX_CHIP));
+}
+
 void test_effects(void)
 {
 	asphalt();
@@ -265,4 +318,5 @@ void test_effects(void)
 	flight();
 	geometry();
 	scrub();
+	blow();
 }

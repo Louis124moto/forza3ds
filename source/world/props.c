@@ -702,30 +702,33 @@ void props_build(const F3DSWorld *w, int sx, int sz, F3DSSector *out)
 bool props_collider(const F3DSProp *p, F3DSCollider *out)
 {
 	float radius = 0.0f, height = 4.0f;
+	uint8_t material = F3DS_MATTER_WALL;
 	switch (p->kind) {
 	case F3DS_PROP_PINE:
 	case F3DS_PROP_SAKURA:
 	case F3DS_PROP_OAK:
-	case F3DS_PROP_MAPLE: radius = 0.32f * p->scale; break;
-	case F3DS_PROP_CEDAR: radius = 0.45f * p->scale; break;
-	case F3DS_PROP_PALM: radius = 0.28f * p->scale; break;
-	case F3DS_PROP_BAMBOO: radius = 0.45f * p->scale; break;
+	case F3DS_PROP_MAPLE: radius = 0.32f * p->scale; material = F3DS_MATTER_WOOD; break;
+	case F3DS_PROP_CEDAR: radius = 0.45f * p->scale; material = F3DS_MATTER_WOOD; break;
+	case F3DS_PROP_PALM: radius = 0.28f * p->scale; material = F3DS_MATTER_WOOD; break;
+	case F3DS_PROP_BAMBOO: radius = 0.45f * p->scale; material = F3DS_MATTER_WOOD; break;
 	case F3DS_PROP_ROCK:
 		/* Pebbles are driven over. */
 		if (p->scale < 0.9f)
 			return false;
 		radius = 0.85f * p->scale;
 		height = 1.2f * p->scale;
+		material = F3DS_MATTER_STONE;
 		break;
-	case F3DS_PROP_HAY: radius = 0.75f * p->scale; height = 1.3f; break;
-	case F3DS_PROP_LAMP: radius = 0.18f; height = 7.0f; break;
-	case F3DS_PROP_POLE: radius = 0.20f; height = 8.0f; break;
+	case F3DS_PROP_HAY: radius = 0.75f * p->scale; height = 1.3f; material = F3DS_MATTER_WOOD; break;
+	case F3DS_PROP_LAMP: radius = 0.18f; height = 7.0f; material = F3DS_MATTER_METAL; break;
+	case F3DS_PROP_POLE: radius = 0.20f; height = 8.0f; material = F3DS_MATTER_METAL; break;
 	case F3DS_PROP_CAR: break;
 	case F3DS_PROP_GARAGE: break;
 	case F3DS_PROP_STATION: break;
 	default: return false;
 	}
 	out->shape = F3DS_COLLIDER_CIRCLE;
+	out->material = material;
 	out->x = p->x;
 	out->z = p->z;
 	out->hx = radius;
@@ -842,7 +845,7 @@ static int tunnel_walls(const F3DSWorld *w, float x, float z, float radius, F3DS
 				out[n++] = (F3DSCollider){ a->x + a->fx * mid - a->fz * off,
 					a->z + a->fz * mid + a->fx * off, WALL_HALF, (hi - lo) * 0.5f,
 					atan2f(a->fx, a->fz), y - 2.0f, y + TUNNEL_WALL + 0.8f,
-					F3DS_COLLIDER_BOX };
+					F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
 			}
 		}
 	}
@@ -891,10 +894,12 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 			for (int k = w->sectorBuildings[c]; k < w->sectorBuildings[c + 1]; ++k) {
 				const F3DSBuilding *b = &w->buildings[k];
 				F3DSCollider o = { b->x, b->z, b->hx, b->hz, b->yaw, b->y - 2.0f,
-					b->y + b->height + 3.0f, F3DS_COLLIDER_BOX };
+					b->y + b->height + 3.0f, F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
 				if (b->kind == F3DS_BUILD_TANK || b->kind == F3DS_BUILD_CHIMNEY ||
 				    b->kind == F3DS_BUILD_LIGHTHOUSE)
 					o.shape = F3DS_COLLIDER_CIRCLE;
+				if (b->kind == F3DS_BUILD_TANK)
+					o.material = F3DS_MATTER_METAL;
 				if (b->kind != F3DS_BUILD_TORII) {
 					n = keep(&o, x, z, radius, out, n, max);
 					continue;
@@ -902,6 +907,7 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 				for (int side = -1; side <= 1; side += 2) {
 					F3DSCollider pillar = o;
 					pillar.shape = F3DS_COLLIDER_CIRCLE;
+					pillar.material = F3DS_MATTER_WOOD;   /* the torii is timber */
 					pillar.x = b->x + side * b->hx * cosf(b->yaw);
 					pillar.z = b->z - side * b->hx * sinf(b->yaw);
 					pillar.hx = pillar.hz = 0.35f;
@@ -921,12 +927,12 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 			for (int side = -1; side <= 1; side += 2) {
 				const F3DSCollider o = { r->x + s * along + c * half * side,
 					r->z + c * along - s * half * side, 0.08f, r->length / 8.0f, r->yaw,
-					r->y - 1.0f, r->y + top, F3DS_COLLIDER_BOX };
+					r->y - 1.0f, r->y + top, F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
 				n = keep(&o, x, z, radius, out, n, max);
 			}
 		}
 		const F3DSCollider end = { r->x + s * (r->length + 0.05f), r->z + c * (r->length + 0.05f),
-			half, 0.08f, r->yaw, r->y - 1.0f, r->y + r->height - 0.75f, F3DS_COLLIDER_BOX };
+			half, 0.08f, r->yaw, r->y - 1.0f, r->y + r->height - 0.75f, F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
 		n = keep(&end, x, z, radius, out, n, max);
 	}
 	/* Trees and rocks, straight from the grid. */
@@ -972,7 +978,7 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 				const float dx = q->bx - q->ax, dz = q->bz - q->az;
 				const F3DSCollider o = { (q->ax + q->bx) * 0.5f, (q->az + q->bz) * 0.5f, 0.15f,
 					hypotf(dx, dz) * 0.5f + 0.1f, atan2f(dx, dz), fminf(q->ay, q->by) - 1.0f,
-					fmaxf(q->ay, q->by) + 1.1f, F3DS_COLLIDER_BOX };
+					fmaxf(q->ay, q->by) + 1.1f, F3DS_COLLIDER_BOX, F3DS_MATTER_METAL };
 				n = keep(&o, x, z, radius, out, n, max);
 			}
 		}

@@ -57,11 +57,23 @@ typedef struct {
 
 typedef enum { F3DS_COLLIDER_CIRCLE = 0, F3DS_COLLIDER_BOX } F3DSColliderShape;
 
+/* What an obstacle is made of: how its surface answers a blow (restitution
+ * and friction, in the collision module). */
+typedef enum {
+	F3DS_MATTER_WALL = 0,   /* concrete, brick, buildings: the default */
+	F3DS_MATTER_WOOD,       /* trees and hay: splinter and absorb */
+	F3DS_MATTER_STONE,      /* rocks: hard and unforgiving */
+	F3DS_MATTER_METAL       /* lamps, poles, rails: bend and ring */
+} F3DSMatter;
+
+#define F3DS_MATTER_COUNT 4
+
 /* An upright obstacle between heights y0 and y1. A circle uses hx as radius;
  * a box has half extents hx (across) and hz (along its yaw). */
 typedef struct {
 	float x, z, hx, hz, yaw, y0, y1;
 	uint8_t shape;
+	uint8_t material;   /* F3DSMatter */
 } F3DSCollider;
 
 /* Abandoned cars (Progression): how likely a car is to be found in a biome, 0 to 4,

@@ -79,6 +79,17 @@ typedef struct {
 #define F3DS_DENTS 6
 typedef struct { float x, z, nx, nz, depth, radius; } F3DSDent;
 
+/* The strongest contact of a collision pass: what the blow was and where, so
+ * the caller can give the car that was hit its own share of the response. */
+typedef struct {
+	float speed;       /* closing speed, m/s */
+	float slide;       /* tangential speed at the contact, m/s */
+	float j;           /* normal impulse applied, kg m/s */
+	float px, py, pz;  /* contact point, world */
+	float nx, nz;      /* unit normal, out of the obstacle */
+	uint8_t material;  /* F3DS_MATERIAL of what was met */
+} F3DSHit;
+
 typedef struct {
 	int visualModelId;
 	FVec3 pos;
@@ -111,6 +122,7 @@ typedef struct {
 	float wheelAngle;          /* mean front wheel rotation, rad */
 	float tcsCut;              /* torque removed by traction control, 0..1 */
 	float impact;              /* strength of the last collision, m/s */
+	F3DSHit hit;               /* its strongest contact, cleared each step */
 	float escCut;              /* torque removed by stability control, 0..1 */
 	float dig[4];              /* 0..1 how far a spinning wheel has dug in */
 	float damage[4];           /* 0..1 corner bent by hard landings */

@@ -33,15 +33,30 @@ void physics_set_speed(const F3DSVehicleDef *def, F3DSVehicleState *car, float s
 void physics_step(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSInputState *in,
 	const F3DSGround *ground, float dt);
 
-/* Push the car out of upright obstacles, at the pose it has now. Returns true
- * on contact. */
+/* Push the car out of upright obstacles, at the pose it has now. The frame
+ * dt is how long it spent pressed into them, which is what a rubbing
+ * contact works with. Returns true on contact; the _hit variants also
+ * describe the strongest contact of the pass, for the caller that has to
+ * give the other car its share. */
 bool collision_resolve(const F3DSVehicleDef *def, F3DSVehicleState *car,
-	const F3DSCollider *colliders, int count);
+	const F3DSCollider *colliders, int count, float dt);
+bool collision_resolve_hit(const F3DSVehicleDef *def, F3DSVehicleState *car,
+	const F3DSCollider *colliders, int count, float dt, F3DSHit *out);
 /* Same, testing the path travelled from "from" to the current pose: a fast
  * car cannot step over an obstacle between two steps, and stops at the first
  * obstacle it meets on the way. */
 bool collision_resolve_swept(const F3DSVehicleDef *def, F3DSVehicleState *car,
-	const F3DSCollider *colliders, int count, FVec3 from);
+	const F3DSCollider *colliders, int count, FVec3 from, float dt);
+/* The same against another car: the two share one impulse and each turns
+ * about its own centre of mass, so the one that was hit is thrown and marked
+ * like the one that drove into it. */
+bool collision_resolve_pair(const F3DSVehicleDef *def, F3DSVehicleState *car,
+	const F3DSCollider *colliders, int count, float dt,
+	const F3DSVehicleDef *otherDef, F3DSVehicleState *other, F3DSHit *out);
+
+/* What a blow leaves on the car that was hit rather than the one that drove:
+ * the bodywork crumples and the corner nearest the contact bends. */
+void collision_injure(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3DSHit *hit);
 
 /* Position of the centre of gravity in the body frame. */
 FVec3 physics_centre(const F3DSVehicleDef *def, const F3DSVehicleState *car);

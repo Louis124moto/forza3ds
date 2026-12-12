@@ -27,7 +27,7 @@ static void drive_step(const F3DSVehicleDef *d, F3DSVehicleState *car, const F3D
 	const int n = scenery_colliders(&s_app.scenery, car->pos.x, car->pos.z, 14.0f, near, NEAR_MAX);
 	const F3DSVehicleState from = *car;
 	physics_step(d, car, in, &s_ground, DT);
-	collision_resolve_swept(d, car, near, n, from.pos);
+	collision_resolve_swept(d, car, near, n, from.pos, DT);
 }
 
 static bool near_ramp(float x, float z, float reach)

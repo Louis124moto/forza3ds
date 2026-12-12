@@ -170,7 +170,7 @@ static void bump(void)
 	for (int i = 0; i < 20 && !hit; ++i) {
 		car.pos.x += car.vx * DT;
 		car.pos.z += car.vz * DT;
-		hit = traffic_collide(&t, &d, &car);
+		hit = traffic_collide(&t, &d, &car, DT);
 	}
 	CHECK(hit);
 	CHECK(c->stun > 0.0f);

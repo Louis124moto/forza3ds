@@ -535,26 +535,19 @@ float race_remaining(const F3DSRace *r)
 	return fmaxf(r->route.length - 3.0f - r->playerProgress, 0.0f);
 }
 
-/* Two cars meet: the second one is a moving obstacle for the first, and what
- * the first loses the second gains. */
+/* Two cars meet: they share one impulse, each turning about its own centre
+ * of mass, and the one that was hit takes its dent where it was touched. */
 static void collide(const F3DSVehicleDef *da, F3DSVehicleState *a, const F3DSVehicleDef *db,
-	F3DSVehicleState *b, int idB)
+	F3DSVehicleState *b, int idB, float dt)
 {
 	if (fabsf(a->pos.x - b->pos.x) > 6.0f || fabsf(a->pos.z - b->pos.z) > 6.0f)
 		return;
 	const F3DSCarVisual *vb = catalog_visual(idB);
 	const F3DSCollider box = { b->pos.x, b->pos.z, vb->halfWidth, vb->halfLength, b->yaw, b->pos.y - 0.1f,
-		b->pos.y + 1.4f, F3DS_COLLIDER_BOX };
-	a->vx -= b->vx;
-	a->vz -= b->vz;
-	const float rx = a->vx, rz = a->vz;
-	if (collision_resolve(da, a, &box, 1)) {
-		const float ratio = da->mass / db->mass;
-		b->vx -= (a->vx - rx) * ratio;
-		b->vz -= (a->vz - rz) * ratio;
-	}
-	a->vx += b->vx;
-	a->vz += b->vz;
+		b->pos.y + 1.4f, F3DS_COLLIDER_BOX, F3DS_MATTER_METAL };
+	F3DSHit hit = { 0 };
+	if (collision_resolve_pair(da, a, &box, 1, dt, db, b, &hit))
+		collision_injure(db, b, &hit);
 }
 
 static void rank(F3DSRace *r)
@@ -611,7 +604,7 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 		F3DSGround g;
 		groundref_make(&g, &a->ref, wet);
 		physics_step(&a->def, &a->car, &a->in, &g, dt);
-		collision_resolve_swept(&a->def, &a->car, a->near, a->nearCount, a->prevPos);
+		collision_resolve_swept(&a->def, &a->car, a->near, a->nearCount, a->prevPos, dt);
 		a->ref.y = a->car.pos.y + BODY_HEIGHT;
 
 		/* Where it is on the route. */
@@ -639,8 +632,9 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 	/* Cars touching each other. */
 	for (int i = 0; i < r->racerCount; ++i) {
 		for (int j = i + 1; j < r->racerCount; ++j)
-			collide(&r->racer[i].def, &r->racer[i].car, &r->racer[j].def, &r->racer[j].car, r->racer[j].carId);
-		collide(&r->racer[i].def, &r->racer[i].car, playerDef, player, r->playerCar);
+			collide(&r->racer[i].def, &r->racer[i].car, &r->racer[j].def, &r->racer[j].car,
+			r->racer[j].carId, dt);
+		collide(&r->racer[i].def, &r->racer[i].car, playerDef, player, r->playerCar, dt);
 	}
 
 	/* The player. */

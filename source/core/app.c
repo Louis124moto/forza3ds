@@ -1542,6 +1542,7 @@ static void update_drive(F3DSApp *app, int steps)
 			app->brakeLatch = false;
 	}
 	float impact = 0.0f;
+	F3DSHit hit = { 0 };
 	F3DSGround ground;
 	app_ground(app, &ground);
 	const bool traffic_on = app->worldReady && app->netReady && traffic_wanted(app) > 0;
@@ -1566,18 +1567,21 @@ static void update_drive(F3DSApp *app, int steps)
 		app->prevOrient = app->car.orient;
 		app->ground.y = app->car.pos.y + BODY_HEIGHT;
 		physics_step(current_def(app), &app->car, &step, &ground, app->loop.dt);
-		collision_resolve_swept(current_def(app), &app->car, near, obstacles, app->prevPos);
+		collision_resolve_swept(current_def(app), &app->car, near, obstacles, app->prevPos,
+			app->loop.dt);
 		if (traffic_on) {
 			const F3DSCarVisual *vis = catalog_visual(app->garage.selected);
 			const F3DSTrafficPlayer who = { app->car.pos.x, app->car.pos.z, app->car.vx, app->car.vz,
 				app->car.yaw, vis->halfWidth, vis->halfLength };
 			traffic_step(&app->traffic, &who, &app->scenery, app->loop.dt);
-			traffic_collide(&app->traffic, current_def(app), &app->car);
+			traffic_collide(&app->traffic, current_def(app), &app->car, app->loop.dt);
 		}
 		if (app->race.active)
 			race_update(&app->race, &app->scenery, current_def(app), &app->car, &app->records,
 				app->weather.wet, app->loop.dt);
 		impact = fmaxf(impact, app->car.impact);
+		if (app->car.hit.speed + app->car.hit.slide > hit.speed + hit.slide)
+			hit = app->car.hit;
 	}
 	app->otherCount = 0;
 	if (traffic_on) {
@@ -1605,6 +1609,7 @@ static void update_drive(F3DSApp *app, int steps)
 	}
 	if (steps > 0) {
 		app->car.impact = impact;
+		app->car.hit = hit;
 		app->ground.y = app->car.pos.y + BODY_HEIGHT;
 		const F3DSGround drawn = { .ctx = &app->ground, .height = app->worldReady ? drawn_height : NULL };
 		effects_update(&app->effects, current_def(app), &app->car, &drawn, steps * app->loop.dt);

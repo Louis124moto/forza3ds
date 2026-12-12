@@ -183,6 +183,84 @@ static void lay(F3DSEffects *fx, int wheel, const Source *src, uint8_t surface, 
 
 /* ----------------------------------------------------------------- update -- */
 
+/* What a blow throws off: sparks from metal, splinters from wood, chips of
+ * stone, dust off concrete, thrown out of the surface that was met and along
+ * the way the car was travelling over it. One burst per frame at the
+ * strongest contact, so a scrape that lasts keeps throwing. */
+static void impact_burst(F3DSEffects *fx, const F3DSVehicleState *car,
+	const F3DSGround *ground, const F3DSHit *hit)
+{
+	const float force = hit->speed + 0.4f * hit->slide;
+	if (force < 3.0f)
+		return;
+	const float intensity = clampf(force / 22.0f, 0.0f, 1.0f);
+	F3DSRng *r = &fx->rng;
+
+	/* The way the car was travelling along the surface it met. */
+	float sx = -hit->nz, sz = hit->nx;
+	if (car->vx * sx + car->vz * sz < 0.0f) {
+		sx = -sx;
+		sz = -sz;
+	}
+
+	F3DSParticleKind kind = F3DS_FX_CHIP;
+	F3DSColor colour = { 0.55f, 0.55f, 0.55f };
+	float sizeLo = 0.030f, sizeHi = 0.060f, lifeLo = 0.40f, lifeHi = 0.90f;
+	float kick = 5.0f;
+	switch (hit->material) {
+	case F3DS_MATTER_METAL:   /* paint burns off in sparks */
+		colour = (F3DSColor){ 1.00f, 0.82f, 0.30f };
+		sizeLo = 0.020f; sizeHi = 0.045f;
+		lifeLo = 0.25f; lifeHi = 0.55f;
+		kick = 8.0f;
+		break;
+	case F3DS_MATTER_WOOD:
+		colour = (F3DSColor){ 0.62f, 0.45f, 0.26f };
+		kick = 4.0f;
+		break;
+	case F3DS_MATTER_STONE:
+		colour = (F3DSColor){ 0.66f, 0.65f, 0.62f };
+		kick = 6.0f;
+		break;
+	default:                    /* concrete: a light blow dusts, a hard one chips */
+		kind = intensity > 0.45f ? F3DS_FX_CHIP : F3DS_FX_DUST;
+		colour = kind == F3DS_FX_DUST ?
+			(F3DSColor){ 0.78f, 0.77f, 0.75f } : (F3DSColor){ 0.52f, 0.52f, 0.53f };
+		if (kind == F3DS_FX_DUST) {
+			sizeLo = 0.24f; sizeHi = 0.46f;
+			lifeLo = 0.50f; lifeHi = 1.10f;
+		}
+		kick = 3.5f;
+		break;
+	}
+	const bool cloud = kind == F3DS_FX_DUST;
+	const float floor = floor_at(ground, hit->px, hit->pz);
+	const int count = 3 + (int)(intensity * (cloud ? 7.0f : 9.0f));
+	for (int k = 0; k < count; ++k) {
+		F3DSParticle *p = &fx->particle[fx->nextParticle];
+		fx->nextParticle = (fx->nextParticle + 1) % F3DS_FX_PARTICLES;
+		memset(p, 0, sizeof(*p));
+		p->kind = (uint8_t)kind;
+		p->colour = colour;
+		const float shade = rng_range(r, 0.80f, 1.20f);
+		p->colour.r *= shade;
+		p->colour.g *= shade;
+		p->colour.b *= shade;
+		p->pos = fvec3(hit->px + rng_range(r, -0.12f, 0.12f),
+			hit->py + rng_range(r, -0.06f, 0.16f), hit->pz + rng_range(r, -0.12f, 0.12f));
+		const float out = rng_range(r, 0.35f, 1.0f) * (kick * (0.4f + intensity));
+		const float along = rng_range(r, -1.0f, 1.0f) * (1.0f + 3.0f * intensity);
+		p->vel = fvec3(hit->nx * out + sx * along,
+			rng_range(r, 0.7f, 1.0f) * (1.4f + 3.5f * intensity),
+			hit->nz * out + sz * along);
+		p->size = rng_range(r, sizeLo, sizeHi);
+		p->grow = cloud ? rng_range(r, 0.5f, 1.1f) : 0.0f;
+		p->life = rng_range(r, lifeLo, lifeHi);
+		p->alpha = cloud ? 0.30f + 0.30f * intensity : 1.0f;
+		p->floor = floor;
+	}
+}
+
 static void advance(F3DSParticle *p, float dt)
 {
 	if (p->age >= p->life)
@@ -277,6 +355,10 @@ void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicl
 		}
 		lay(fx, i, &src, surface, clampf(opacity, 0.0f, 0.85f), ground);
 	}
+
+	/* What the blow of the frame threw off, if there was one. */
+	if (car->hit.speed + car->hit.slide > 0.0f)
+		impact_burst(fx, car, ground, &car->hit);
 }
 
 /* --------------------------------------------------------------- geometry -- */

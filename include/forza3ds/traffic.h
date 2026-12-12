@@ -63,7 +63,8 @@ void traffic_step(F3DSTraffic *t, const F3DSTrafficPlayer *player, F3DSScenery *
 /* Heights and orientations, once per frame. */
 void traffic_pose(F3DSTraffic *t);
 /* Pushes the player out of the traffic cars (shared momentum). */
-bool traffic_collide(F3DSTraffic *t, const F3DSVehicleDef *def, F3DSVehicleState *car);
+bool traffic_collide(F3DSTraffic *t, const F3DSVehicleDef *def, F3DSVehicleState *car,
+	float dt);
 /* Cars for the renderer. */
 int traffic_others(const F3DSTraffic *t, F3DSOtherCar *out, int max);
 

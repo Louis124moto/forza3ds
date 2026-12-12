@@ -373,7 +373,8 @@ void traffic_pose(F3DSTraffic *t)
 	}
 }
 
-bool traffic_collide(F3DSTraffic *t, const F3DSVehicleDef *def, F3DSVehicleState *car)
+bool traffic_collide(F3DSTraffic *t, const F3DSVehicleDef *def, F3DSVehicleState *car,
+	float dt)
 {
 	bool any = false;
 	for (int i = 0; i < TRAFFIC_MAX; ++i) {
@@ -381,14 +382,14 @@ bool traffic_collide(F3DSTraffic *t, const F3DSVehicleDef *def, F3DSVehicleState
 		if (!c->active || fabsf(c->x - car->pos.x) > 7.0f || fabsf(c->z - car->pos.z) > 7.0f)
 			continue;
 		F3DSCollider box = { c->x, c->z, BODY_HALF_WIDTH, BODY_HALF_LENGTH, c->yaw, c->y - 0.1f,
-			c->y + 1.5f, F3DS_COLLIDER_BOX };
+			c->y + 1.5f, F3DS_COLLIDER_BOX, F3DS_MATTER_METAL };
 		/* The other car moves: meet it at the speed relative to it. */
 		const float cvx = c->tx * c->speed, cvz = c->tz * c->speed;
 		const float vx = car->vx, vz = car->vz;
 		car->vx -= cvx;
 		car->vz -= cvz;
 		const float rx = car->vx, rz = car->vz;
-		if (collision_resolve(def, car, &box, 1)) {
+		if (collision_resolve(def, car, &box, 1, dt)) {
 			/* Whatever the player lost, the other car gained. */
 			const float dvx = car->vx - rx, dvz = car->vz - rz;
 			const float ratio = def->mass / TRAFFIC_MASS;

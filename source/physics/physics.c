@@ -1017,6 +1017,7 @@ void physics_step(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputS
 	Context ctx;
 	model_init(&ctx.model, d, s, h);
 	s->impact = 0.0f;
+	s->hit = (F3DSHit){ 0 };
 	s->wet = g ? clampf(g->wet, 0.0f, 1.0f) : 0.0f;
 	s->absActive = s->tcsActive = s->escActive = s->wheelsLocked = false;
 	s->wheelSpin = 0.0f;

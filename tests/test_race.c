@@ -228,6 +228,63 @@ static void ranking(void)
 	CHECK(course_ranking(&c, 10.0f, g, &rank) == RANK_MAX && rank == RANK_MAX);
 }
 
+/* A car that is hit turns and is marked where the blow landed: the player,
+ * caught by an opponent that comes in at an angle. */
+static void bump(const F3DSCourse *course)
+{
+	F3DSVehicleDef def;
+	catalog_def(1, &def);
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	F3DSGroundRef ref = { &s_world, 1e9f };
+	CHECK(race_start(&s_race, &s_world, &s_net, course, RACE_MODE_RACE, 3, RACE_MEDIUM, 1, NULL,
+		&ref, 0.0f));
+	float x, z, yaw;
+	race_player_start(&s_race, &x, &z, &yaw);
+	F3DSGround ground;
+	groundref_make(&ground, &ref, 0.0f);
+	physics_place(&def, &car, &ground, fvec3(x, 0.0f, z), yaw);
+	for (int i = 0; i < (int)(COUNTDOWN_SECONDS / DT) + 2 && s_race.state != RACE_RUNNING; ++i)
+		race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
+	CHECK(s_race.state == RACE_RUNNING);
+
+	/* Caught at the rear left of the first opponent, closing on it. */
+	const FVec3 foe = racer(0)->car.pos;
+	const float foeX = racer(0)->car.vx, foeZ = racer(0)->car.vz;
+	const float massB = racer(0)->def.mass;
+	car.pos.x = foe.x + 1.2f;
+	car.pos.z = foe.z + 1.6f;
+	car.vx = -6.0f;
+	car.vz = -9.0f;
+	car.yawRate = 0.0f;
+	car.impact = 0.0f;
+	race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
+
+	float damage = 0.0f;
+	for (int i = 0; i < 4; ++i)
+		damage += car.damage[i];
+	printf("  bump: yaw %.2f rad/s, player vx %.1f vz %.1f, impact %.1f, dent %d, damage %.3f\n",
+		car.yawRate, car.vx, car.vz, car.impact, car.dentCount, damage);
+	/* What one car loses the other gains: the blow is shared, not absorbed
+	 * by whichever of the two the module happened to resolve. */
+	const float along = def.mass * car.vz + massB * racer(0)->car.vz;
+	const float before = def.mass * -9.0f + massB * foeZ;
+	const float across = def.mass * car.vx + massB * racer(0)->car.vx;
+	const float acrossBefore = def.mass * -6.0f + massB * foeX;
+	printf("  bump: momentum along %.0f of %.0f, across %.0f of %.0f, foe vz %.1f\n",
+		along, before, across, acrossBefore, racer(0)->car.vz);
+	CHECKF(fabsf(along - before) < 0.02f * fabsf(before), "along %.0f of %.0f", along, before);
+	CHECKF(fabsf(across - acrossBefore) < 0.10f * fabsf(acrossBefore), "across %.0f of %.0f",
+		across, acrossBefore);
+	CHECKF(racer(0)->car.vz < -1.0f, "the other car barely moved: %f", racer(0)->car.vz);
+	CHECKF(fabsf(car.yawRate) > 0.05f, "the blow did not turn it: %f", car.yawRate);
+	CHECKF(car.vz > -7.0f, "still travelling at %f", car.vz);
+	CHECKF(car.impact > 5.0f, "impact %f", car.impact);
+	CHECK(car.dentCount > 0 && damage > 0.0f);
+	CHECK(car.hit.speed > 5.0f && car.hit.j > 0.0f);
+	race_stop(&s_race);
+}
+
 void test_race(void)
 {
 	ranking();
@@ -248,6 +305,7 @@ void test_race(void)
 		printf("race: easy %.1f m/s, hard %.1f m/s on %s (%.0f m)\n", easy, hard, c->name, c->length);
 		CHECK(easy > 8.0f);
 		CHECK(hard > easy * 1.1f);
+		bump(c);
 	}
 	/* Records on disk. */
 	F3DSRecords *a = calloc(1, sizeof(*a)), *b = calloc(1, sizeof(*b));
