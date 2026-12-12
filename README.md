@@ -42,7 +42,7 @@ Ne jamais déclarer une validation New 3DS sans essai réel documenté. Un test 
 - Circulation réglable Aucun/Faible/Normal, conduite à gauche et désactivée pendant les courses.
 - Courses point-à-point générées sur les routes, checkpoints, compte à rebours, classement, adversaires IA sur trois difficultés, contre-la-montre, fantôme et records.
 - Les pilotes de référence des classements de garage sont des temps calculés, pas des adversaires simulés en course.
-- Rallye complet, drift organisé et autres disciplines restent à développer.
+- Disciplines : route, rallye, montagne et drift (score) ; IA agressive et météo avancée restent à faire.
 
 ### Graphismes, météo et audio
 - Rendu Citro3D pour le GPU PICA200 ; styles réaliste et cel shading sélectionnables.
@@ -97,7 +97,7 @@ Pour chaque changement significatif, tester sur une vraie New 3DS les fonctions 
 - Le GPS ne constitue pas encore le système complet demandé : itinéraire libre, guidage directionnel et recalcul automatique restent à réaliser.
 - Les dégâts visuels de carrosserie existent ; les dégâts mécaniques complets et persistants des roues/suspensions doivent être approfondis.
 - L'IA existe, mais son agressivité, sa défense de position et ses dépassements doivent être améliorés.
-- Les courses point-à-point existent ; rallye, drift organisé et autres disciplines restent à réaliser.
+- Courses point-à-point, rallye, montagne et drift existent (validés sur PC) ; autres disciplines à réaliser.
 - La météo actuelle couvre principalement soleil, pluie, nuages et humidité du sol ; transitions dynamiques plus riches et effets associés restent à développer.
 - L'île existe déjà, mais les régions doivent être davantage différenciées.
 - Audio spatial et réverbération sont décrits dans les modules/TODO ; validation à l'écoute sur New 3DS requise.

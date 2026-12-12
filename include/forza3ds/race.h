@@ -11,7 +11,7 @@
 #include "physics.h"
 #include "roadnet.h"
 
-#define COURSE_MAX 6
+#define COURSE_MAX 12
 #define RACE_AI_MAX 5
 #define RACE_CP_MAX 48
 #define RACE_NEAR 24
@@ -29,7 +29,15 @@ const char *race_mode_name(int mode);
 
 /* ---------------------------------------------------------------- courses -- */
 
+/* The disciplines: between two places, a rally stage on dirt, a climb up to the
+ * heights, a twisty road to slide on (scored in points). */
+typedef enum { COURSE_ROAD = 0, COURSE_RALLY, COURSE_MOUNTAIN, COURSE_DRIFT, COURSE_KINDS } F3DSCourseKind;
+const char *course_kind_name(int kind);
+
 typedef struct {
+	int kind;
+	float startX, startZ, endX, endZ; /* where it starts and ends */
+	char startName[24], endName[24];  /* the nearest places */
 	int startSite, endSite;
 	int startSample, endSample;    /* world samples of the two ends */
 	float startT, endT;
@@ -47,6 +55,17 @@ typedef struct {
  * place to another, along real roads, checked and replaced by others when a
  * route does not hold. Returns how many were found. */
 int courses_build(F3DSCourseList *list, const F3DSWorld *world, const F3DSRoadNet *net);
+
+/* A drift run is scored in points; a record keeps the lower of two numbers, so
+ * it stores this base minus the score. */
+#define DRIFT_RECORD_BASE 1000000.0f
+static inline float drift_record_value(float score) { return DRIFT_RECORD_BASE - score; }
+static inline float drift_score_from_record(float best) { return DRIFT_RECORD_BASE - best; }
+
+/* Number of courses of a kind. */
+int courses_of_kind(const F3DSCourseList *list, int kind);
+/* Index in the list of the n-th course of a kind (0-based), or -1. */
+int course_nth_of_kind(const F3DSCourseList *list, int kind, int n);
 
 /* ---------------------------------------------------------------- ranking -- */
 
@@ -144,6 +163,10 @@ typedef struct {
 
 	uint32_t tick;
 	float finishedFor;      /* s since the player finished */
+
+	/* Drift runs: points, the multiplier of the chain and how long it has lasted. */
+	float driftScore, driftCombo, driftChain, driftLast;
+	bool drifting;
 } F3DSRace;
 
 void race_init(F3DSRace *r);

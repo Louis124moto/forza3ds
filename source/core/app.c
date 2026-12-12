@@ -607,9 +607,30 @@ static void update_race_menu(F3DSApp *app)
 			app->raceMode = (app->raceMode + step + RACE_MODE_COUNT) % RACE_MODE_COUNT;
 			touch(app);
 			break;
+		case RACEMENU_KIND:
+			/* The next discipline the island has a course for. */
+			if (app->courses.count > 0) {
+				int kind = app->courses.course[app->courseChoice].kind;
+				for (int i = 0; i < COURSE_KINDS; ++i) {
+					kind = (kind + step + COURSE_KINDS) % COURSE_KINDS;
+					const int first = course_nth_of_kind(&app->courses, kind, 0);
+					if (first >= 0) {
+						app->courseChoice = first;
+						break;
+					}
+				}
+				touch(app);
+			}
+			break;
 		case RACEMENU_COURSE:
 			if (app->courses.count > 0) {
-				app->courseChoice = (app->courseChoice + step + app->courses.count) % app->courses.count;
+				/* Round the courses of the discipline. */
+				const int kind = app->courses.course[app->courseChoice].kind;
+				const int of = courses_of_kind(&app->courses, kind);
+				int at = 0;
+				for (int i = 0; i < app->courseChoice; ++i)
+					at += app->courses.course[i].kind == kind;
+				app->courseChoice = course_nth_of_kind(&app->courses, kind, (at + step + of) % of);
 				touch(app);
 			}
 			break;
@@ -1324,8 +1345,8 @@ int app_board_rows(const F3DSApp *app, int out[BOARD_ROWS])
 	float dist[BOARD_ROWS];
 	int n = 0;
 	for (int i = 0; i < app->courses.count; ++i) {
-		const F3DSSite *s = &app->world.sites[app->courses.course[i].startSite];
-		const float d = hypotf(s->x - px, s->z - pz);
+		const F3DSCourse *cs = &app->courses.course[i];
+		const float d = hypotf(cs->startX - px, cs->startZ - pz);
 		int at = n < BOARD_ROWS ? n : BOARD_ROWS;
 		while (at > 0 && dist[at - 1] > d)
 			--at;

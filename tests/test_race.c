@@ -41,9 +41,87 @@ static void courses(void)
 		route_free(&route);
 		roadsearch_free(&search);
 	}
-	/* Shortest first. */
-	for (int i = 1; i < s_list.count; ++i)
-		CHECK(s_list.course[i].length >= s_list.course[i - 1].length);
+	/* Shortest first within a discipline; every course knows where it starts. */
+	int perKind[COURSE_KINDS] = { 0 };
+	for (int i = 0; i < s_list.count; ++i) {
+		const F3DSCourse *c = &s_list.course[i];
+		CHECK(c->kind >= 0 && c->kind < COURSE_KINDS);
+		CHECK(c->startName[0] != '\0' && c->endName[0] != '\0');
+		perKind[c->kind]++;
+		if (i > 0 && s_list.course[i - 1].kind == c->kind)
+			CHECK(c->length >= s_list.course[i - 1].length);
+	}
+	CHECK(perKind[COURSE_ROAD] > 0 && perKind[COURSE_ROAD] <= 6);
+	for (int k = 0; k < COURSE_KINDS; ++k) {
+		CHECK(courses_of_kind(&s_list, k) == perKind[k]);
+		for (int n = 0; n < perKind[k]; ++n) {
+			const int ci = course_nth_of_kind(&s_list, k, n);
+			CHECK(ci >= 0 && s_list.course[ci].kind == k);
+		}
+		CHECK(course_nth_of_kind(&s_list, k, perKind[k]) == -1);
+		CHECK(course_kind_name(k)[0] != '\0');
+	}
+}
+
+static void player_at(F3DSVehicleState *car, const F3DSRace *r, float dist);
+static void drift_play(void);
+static void drift_tests(void)
+{
+	CHECK(drift_score_from_record(drift_record_value(1234.0f)) == 1234);
+	CHECK(drift_record_value(2000.0f) < drift_record_value(1000.0f));   /* lower is better */
+	for (int k = 0; k < COURSE_KINDS; ++k) {
+		const int ci = course_nth_of_kind(&s_list, k, 0);
+		if (ci >= 0 && k == COURSE_DRIFT) {
+			const F3DSCourse *c = &s_list.course[ci];
+			F3DSRecords r;
+			records_clear(&r);
+			CHECK(records_offer(&r, c->key, drift_record_value(500.0f), 0, NULL, 0));
+			CHECK(!records_offer(&r, c->key, drift_record_value(400.0f), 0, NULL, 0));
+			CHECK(records_offer(&r, c->key, drift_record_value(900.0f), 0, NULL, 0));
+		}
+	}
+}
+
+static void drift_play(void)
+{
+	const int ci = course_nth_of_kind(&s_list, COURSE_DRIFT, 0);
+	if (ci < 0)
+		return;
+	const F3DSCourse *c = &s_list.course[ci];
+	F3DSVehicleDef def;
+	catalog_def(0, &def);
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	records_clear(s_records);
+	F3DSGroundRef ref = { &s_world, 1e9f };
+	CHECK(race_start(&s_race, &s_world, &s_net, c, RACE_MODE_RACE, 3, RACE_MEDIUM, 0, s_records, &ref, 0.0f));
+	CHECK(s_race.mode == RACE_MODE_TRIAL && s_race.driftScore == 0.0f);
+	player_at(&car, &s_race, s_race.startLine - 6.0f);
+	for (int i = 0; i < (int)(COUNTDOWN_SECONDS / DT) + 2; ++i)
+		race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);
+	CHECK(s_race.state == RACE_RUNNING);
+	/* Driving straight earns nothing; sliding does, and the chain grows. */
+	car.speed = 20.0f;
+	car.lateralSpeed = 0.0f;
+	for (int i = 0; i < 60; ++i)
+		race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);
+	CHECK(s_race.driftScore == 0.0f && !s_race.drifting);
+	car.lateralSpeed = 8.0f;
+	for (int i = 0; i < 60; ++i)
+		race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);
+	const float one = s_race.driftScore;
+	CHECK(s_race.drifting && one > 0.0f && s_race.driftCombo > 1.0f);
+	for (int i = 0; i < 60; ++i)
+		race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);
+	CHECK(s_race.driftScore - one > one);                /* the chain makes the second second worth more */
+	car.impact = 10.0f;                                  /* a knock loses the chain */
+	race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);
+	CHECK(s_race.driftChain < 0.1f);
+	car.impact = 0.0f;
+	car.lateralSpeed = 0.0f;
+	for (int i = 0; i < 90; ++i)
+		race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);
+	CHECK(s_race.driftCombo == 1.0f && !s_race.drifting);
 }
 
 static void gps_tests(void)
@@ -427,11 +505,13 @@ void test_race(void)
 	CHECK(roadnet_build(&s_net, &s_world));
 	scenery_reset(&s_scenery, &s_world, false);
 	courses();
+	drift_tests();
 	gps_tests();
 	if (s_list.count > 0) {
 		logic(&s_list.course[0]);
 		float away;
-		const F3DSCourse *c = &s_list.course[s_list.count > 1 ? 1 : 0];
+		const int second = course_nth_of_kind(&s_list, COURSE_ROAD, 1);
+		const F3DSCourse *c = &s_list.course[second >= 0 ? second : 0];
 		const float easy = opponents(c, RACE_EASY, 3, &away);
 		CHECKF(away < 14.0f, "easy opponents %.1f m off the road", away);
 		const float hard = opponents(c, RACE_HARD, 3, &away);
@@ -441,6 +521,7 @@ void test_race(void)
 		CHECK(hard > easy * 1.1f);
 		bump(c);
 	}
+	drift_play();
 	/* Records on disk. */
 	F3DSRecords *a = calloc(1, sizeof(*a)), *b = calloc(1, sizeof(*b));
 	float ghost[3][3] = { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } };

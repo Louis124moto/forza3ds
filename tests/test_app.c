@@ -859,8 +859,8 @@ static void fuel_flow(const char *dir)
 		const F3DSGarageSpot *gs = &a.world.garage[a.garageAt];
 		float last = -1.0f;
 		for (int i = 0; i < n; ++i) {
-			const F3DSSite *s = &a.world.sites[a.courses.course[rows[i]].startSite];
-			const float d = hypotf(s->x - gs->doorX, s->z - gs->doorZ);
+			const F3DSCourse *bc = &a.courses.course[rows[i]];
+			const float d = hypotf(bc->startX - gs->doorX, bc->startZ - gs->doorZ);
 			CHECK(d >= last);
 			last = d;
 			for (int j = 0; j < i; ++j)
@@ -950,7 +950,6 @@ static void gps_flow(const char *dir)
 	choose(&a, CAREER_DRIVE);
 	CHECK(a.screen == F3DS_SCREEN_DRIVE && a.gpsReady && !a.gps.active);
 	const F3DSCourse *course = &a.courses.course[a.courses.count - 1];
-	const F3DSSite *site = &a.world.sites[course->endSite];
 	draw_checked(&a);
 	press(&a, KEY_START);
 	CHECK(a.screen == F3DS_SCREEN_PAUSE);
@@ -978,8 +977,8 @@ static void gps_flow(const char *dir)
 	CHECK(a.mapVisible && (a.gps.active ? hypotf(a.gps.destX - a.mapCursorX, a.gps.destZ - a.mapCursorZ) < GPS_SNAP : true));
 	gps_clear(&a.gps);
 	/* At a place with a road: a route. */
-	a.mapCursorX = site->x;
-	a.mapCursorZ = site->z;
+	a.mapCursorX = course->endX;
+	a.mapCursorZ = course->endZ;
 	press(&a, KEY_A);
 	CHECK(a.gps.active && a.gps.route.length > 100.0f && a.mapVisible);
 	draw_checked(&a);

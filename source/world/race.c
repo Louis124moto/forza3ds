@@ -6,6 +6,7 @@
 #include "rng.h"
 #include "save_io.h"
 
+#define COURSE_ROAD_MAX 6   /* courses between places; the other disciplines come after */
 #define BODY_HEIGHT 0.6f
 #define GRID_ROW 7.0f
 #define GRID_LATERAL 1.7f
@@ -75,11 +76,183 @@ static void add_course(F3DSCourseList *list, const F3DSWorld *w, int a, int b, i
 	c->endT = tb;
 	c->length = route->length;
 	c->straight = straight;
+	c->kind = COURSE_ROAD;
+	if (route->count > 1) {
+		c->startX = route->point[0].x;
+		c->startZ = route->point[0].z;
+		c->endX = route->point[route->count - 1].x;
+		c->endZ = route->point[route->count - 1].z;
+	}
+	if (a >= 0)
+		snprintf(c->startName, sizeof(c->startName), "%.23s", w->sites[a].name);
+	if (b >= 0)
+		snprintf(c->endName, sizeof(c->endName), "%.23s", w->sites[b].name);
 	c->key = course_key(w, sa, sb);
 	if (a >= 0 && b >= 0)
 		snprintf(c->name, sizeof(c->name), "%s > %s", w->sites[a].name, w->sites[b].name);
 	else
 		snprintf(c->name, sizeof(c->name), "%s", fallbackName);
+	if (a < 0 || b < 0) {
+		/* Not between two places: named after the nearest ones. */
+		int na = 0, nb = 0;
+		float da = 1e30f, db = 1e30f;
+		for (int i = 0; i < w->siteCount; ++i) {
+			const float x = hypotf(w->sites[i].x - c->startX, w->sites[i].z - c->startZ);
+			const float y = hypotf(w->sites[i].x - c->endX, w->sites[i].z - c->endZ);
+			if (x < da) { da = x; na = i; }
+			if (y < db) { db = y; nb = i; }
+		}
+		if (w->siteCount > 0) {
+			snprintf(c->startName, sizeof(c->startName), "%.23s", w->sites[na].name);
+			snprintf(c->endName, sizeof(c->endName), "%.23s", w->sites[nb].name);
+		}
+	}
+}
+
+const char *course_kind_name(int kind)
+{
+	return kind == COURSE_RALLY ? "Rallye" : kind == COURSE_MOUNTAIN ? "Montagne" : kind == COURSE_DRIFT ? "Drift" : "Route";
+}
+
+int courses_of_kind(const F3DSCourseList *list, int kind)
+{
+	int n = 0;
+	for (int i = 0; i < list->count; ++i)
+		n += list->course[i].kind == kind;
+	return n;
+}
+
+int course_nth_of_kind(const F3DSCourseList *list, int kind, int n)
+{
+	for (int i = 0; i < list->count; ++i)
+		if (list->course[i].kind == kind && n-- == 0)
+			return i;
+	return -1;
+}
+
+/* A node of the road graph as a place on the roads of the world. */
+static void node_place(const F3DSRoadNet *net, int node, int *sample, float *t)
+{
+	const F3DSNetArm *arm = &net->node[node].arm[0];
+	const F3DSRoad *road = &net->world->roads[arm->road];
+	if (arm->end == 0) {
+		*sample = road->first;
+		*t = 0.0f;
+	} else {
+		*sample = road->first + road->count - 2;
+		*t = 1.0f;
+	}
+}
+
+/* Share of a route run on dirt, and how much it twists (radians per km). */
+static float dirt_share(const F3DSRoute *r)
+{
+	float dirt = 0.0f;
+	for (int i = 1; i < r->count; ++i)
+		if (r->point[i].type == F3DS_ROAD_DIRT)
+			dirt += r->point[i].dist - r->point[i - 1].dist;
+	return r->length > 1.0f ? dirt / r->length : 0.0f;
+}
+
+static float twist(const F3DSRoute *r)
+{
+	float total = 0.0f, prev = 0.0f;
+	bool have = false;
+	for (float d = 0.0f; d + 14.0f < r->length; d += 14.0f) {
+		float x, z, yaw;
+		route_at(r, d + 7.0f, &x, &z, &yaw);
+		if (have) {
+			float diff = yaw - prev;
+			while (diff > F3DS_PI) diff -= 2.0f * F3DS_PI;
+			while (diff < -F3DS_PI) diff += 2.0f * F3DS_PI;
+			total += fabsf(diff);
+		}
+		prev = yaw;
+		have = true;
+	}
+	return r->length > 1.0f ? total / r->length * 1000.0f : 0.0f;
+}
+
+/* Judges a route for a discipline: a score (> 0 to keep) among the candidates. */
+static float judge(int kind, const F3DSRoute *r, float straight)
+{
+	if (!course_ok(r, straight, 250.0f, false))
+		return 0.0f;
+	const float dirt = dirt_share(r);
+	switch (kind) {
+	case COURSE_RALLY:
+		return r->length >= 1200.0f && r->length <= 7000.0f && dirt >= 0.6f ? dirt + r->length / 20000.0f : 0.0f;
+	case COURSE_MOUNTAIN: {
+		const float gain = r->point[r->count - 1].y - r->point[0].y;
+		return r->length >= 1500.0f && r->length <= 8000.0f && gain >= 45.0f && r->length >= 1.2f * straight &&
+			dirt < 0.35f ? gain : 0.0f;
+	}
+	default: {
+		const float bends = twist(r);
+		return r->length >= 800.0f && r->length <= 3500.0f && dirt < 0.1f && bends >= 1.3f ? bends : 0.0f;
+	}
+	}
+}
+
+/* Looks for up to "want" courses of a discipline, each from a random place of the roads. */
+static void kind_courses(F3DSCourseList *list, const F3DSWorld *w, const F3DSRoadNet *net, F3DSRoadSearch *search,
+	F3DSRng *rng, int kind, int want)
+{
+	F3DSRoute route, bestRoute;
+	route_init(&route);
+	route_init(&bestRoute);
+	int found = 0;
+	for (int attempt = 0; attempt < 70 && found < want && list->count < COURSE_MAX && net->nodeCount > 2; ++attempt) {
+		const int from = rng_int(rng, net->nodeCount);
+		if (net->node[from].arms < 1)
+			continue;
+		int sa;
+		float ta;
+		node_place(net, from, &sa, &ta);
+		if (!roadsearch_run(search, net, sa, ta, NET_RACING))
+			continue;
+		float bestScore = 0.0f;
+		int bestSb = 0;
+		float bestTb = 0.0f, bestStraight = 0.0f;
+		for (int k = 0; k < 30; ++k) {
+			const int to = rng_int(rng, net->nodeCount);
+			if (to == from || net->node[to].arms < 1 || !isfinite(search->cost[to]))
+				continue;
+			int sb;
+			float tb;
+			node_place(net, to, &sb, &tb);
+			const float straight = hypotf(net->node[to].x - net->node[from].x, net->node[to].z - net->node[from].z);
+			if (straight < 500.0f || !roadsearch_route(search, net, sb, tb, &route))
+				continue;
+			const float score = judge(kind, &route, straight);
+			if (score > bestScore) {
+				bestScore = score;
+				bestSb = sb;
+				bestTb = tb;
+				bestStraight = straight;
+				route_free(&bestRoute);
+				bestRoute = route;
+				route_init(&route);
+			}
+		}
+		if (bestScore <= 0.0f)
+			continue;
+		const uint32_t key = course_key(w, sa, bestSb) ^ ((uint32_t)kind * 0x9E3779B1u);
+		bool dup = false;
+		for (int i = 0; i < list->count; ++i)
+			dup |= list->course[i].key == key;
+		if (dup)
+			continue;
+		add_course(list, w, -1, -1, sa, ta, bestSb, bestTb, &bestRoute, bestStraight, "");
+		F3DSCourse *c = &list->course[list->count - 1];
+		c->kind = kind;
+		c->key = key;
+		const char *label = kind == COURSE_RALLY ? "Spéciale" : kind == COURSE_MOUNTAIN ? "Montée" : "Drift";
+		snprintf(c->name, sizeof(c->name), "%s %.20s", label, kind == COURSE_MOUNTAIN ? c->endName : c->startName);
+		++found;
+	}
+	route_free(&route);
+	route_free(&bestRoute);
 }
 
 int courses_build(F3DSCourseList *list, const F3DSWorld *w, const F3DSRoadNet *net)
@@ -107,14 +280,14 @@ int courses_build(F3DSCourseList *list, const F3DSWorld *w, const F3DSRoadNet *n
 	F3DSRoute route;
 	route_init(&route);
 	/* Looser limits each time nothing was found. */
-	for (int relax = 0; relax < 4 && list->count < COURSE_MAX; ++relax) {
+	for (int relax = 0; relax < 4 && list->count < COURSE_ROAD_MAX; ++relax) {
 		const float minLength = fmaxf(250.0f, fmaxf(700.0f, 0.30f * w->size) * powf(0.6f, (float)relax));
 		const float minStraight = minLength * 0.45f;
-		for (int ia = 0; ia < sites && list->count < COURSE_MAX; ++ia) {
+		for (int ia = 0; ia < sites && list->count < COURSE_ROAD_MAX; ++ia) {
 			const int a = order[ia];
 			if (!hit[a].ok || uses[a] >= 2 || !roadsearch_run(&search, net, hit[a].sample, hit[a].t, NET_RACING))
 				continue;
-			for (int ib = 0; ib < sites && list->count < COURSE_MAX; ++ib) {
+			for (int ib = 0; ib < sites && list->count < COURSE_ROAD_MAX; ++ib) {
 				const int b = order[(ib + ia) % sites];
 				if (a == b || !hit[b].ok || uses[b] >= 2 || known(list, a, b))
 					continue;
@@ -147,6 +320,10 @@ int courses_build(F3DSCourseList *list, const F3DSWorld *w, const F3DSRoadNet *n
 			add_course(list, w, -1, -1, sa, 0.0f, sb, 0.0f, &route, straight, "Parcours de la route");
 	}
 	route_free(&route);
+	/* One or two courses of each other discipline, when the island has the roads. */
+	if (list->count > 0)
+		for (int kind = COURSE_RALLY; kind < COURSE_KINDS; ++kind)
+			kind_courses(list, w, net, &search, &rng, kind, 2);
 	roadsearch_free(&search);
 	/* Shortest first. */
 	for (int i = 1; i < list->count; ++i) {
@@ -400,7 +577,8 @@ bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F
 	race_init(r);
 	r->world = w;
 	r->course = *course;
-	r->mode = mode;
+	r->driftCombo = 1.0f;
+	r->mode = mode == RACE_MODE_RACE && course->kind == COURSE_DRIFT ? RACE_MODE_TRIAL : mode; /* nobody to slide against */
 	r->level = level < 0 ? 0 : level >= RACE_LEVEL_COUNT ? RACE_LEVEL_COUNT - 1 : level;
 	r->playerCar = playerCar;
 
@@ -565,6 +743,32 @@ static void rank(F3DSRace *r)
 	r->place = place;
 }
 
+/* Points for sliding: speed times the angle of the slide, multiplied by a chain
+ * that grows while the slide lasts and is lost after a pause or a hard knock. */
+static void drift_step(F3DSRace *r, const F3DSVehicleState *car, float dt)
+{
+	const float speed = fabsf(car->speed);
+	const float angle = atan2f(fabsf(car->lateralSpeed), fmaxf(speed, 2.0f));
+	const bool active = !car->airborne && speed > 7.0f && angle > 0.17f && angle < 1.4f;
+	if (car->impact > 3.0f) {
+		r->driftCombo = 1.0f;
+		r->driftChain = 0.0f;
+	}
+	if (active) {
+		r->driftChain += dt;
+		r->driftCombo = 1.0f + fminf(r->driftChain * 0.4f, 4.0f);
+		r->driftScore += speed * angle * 8.0f * r->driftCombo * dt;
+		r->driftLast = 0.0f;
+	} else {
+		r->driftLast += dt;
+		if (r->driftLast > 1.0f) {
+			r->driftCombo = 1.0f;
+			r->driftChain = 0.0f;
+		}
+	}
+	r->drifting = active;
+}
+
 void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *playerDef, F3DSVehicleState *player,
 	F3DSRecords *records, float wet, float dt)
 {
@@ -671,7 +875,8 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 							++r->ghostCount;
 						}
 						if (records)
-							r->newRecord = records_offer(records, r->course.key, r->finishTime, r->playerCar,
+							r->newRecord = records_offer(records, r->course.key,
+								r->course.kind == COURSE_DRIFT ? drift_record_value(r->driftScore) : r->finishTime, r->playerCar,
 								(const float (*)[3])r->ghost, r->ghostCount);
 					}
 				} else {
@@ -683,6 +888,9 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 	} else {
 		r->playerAway += dt;
 	}
+
+	if (r->course.kind == COURSE_DRIFT && r->state == RACE_RUNNING && r->finishTime < 0.0f)
+		drift_step(r, player, dt);
 
 	/* The ghost of this run. */
 	if (r->state == RACE_RUNNING) {
@@ -791,6 +999,8 @@ int course_ranking(const F3DSCourse *course, float playerBest, F3DSRankEntry out
 	static const char *const names[RANK_RIVALS] = { "Aoki", "Mori", "Kuroda", "Tanabe", "Ishii" };
 	/* Average speeds of the five, slowest to fastest, m/s. */
 	static const float speed[RANK_RIVALS] = { 15.5f, 18.0f, 20.5f, 23.0f, 25.5f };
+	/* Dirt and climbs are slower. */
+	const float slow = course->kind == COURSE_RALLY ? 0.72f : course->kind == COURSE_MOUNTAIN ? 0.8f : 1.0f;
 	F3DSRankEntry all[RANK_MAX];
 	int n = 0;
 	const float length = course->length > 1.0f ? course->length : 1.0f;
@@ -799,7 +1009,7 @@ int course_ranking(const F3DSCourse *course, float playerBest, F3DSRankEntry out
 		const float wobble = 1.0f + 0.04f * (float)((int)((course->key >> (i * 4)) & 15u) - 8) / 8.0f;
 		memset(&all[n], 0, sizeof(all[n]));
 		snprintf(all[n].name, sizeof(all[n].name), "%s", names[i]);
-		all[n].time = length / (speed[i] * wobble);
+		all[n].time = length / (speed[i] * slow * wobble);
 		++n;
 	}
 	if (playerBest > 0.0f && isfinite(playerBest)) {

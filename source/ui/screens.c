@@ -585,8 +585,24 @@ static void race_row(const void *ctx, int row, char *out, int size)
 {
 	const F3DSApp *app = ctx;
 	switch (row) {
-	case RACEMENU_MODE: snprintf(out, size, "Mode : < %s >", race_mode_name(app->raceMode)); break;
-	case RACEMENU_COURSE: snprintf(out, size, "Parcours : < %d / %d >", app->courseChoice + 1, app->courses.count); break;
+	case RACEMENU_MODE:
+		if (app->courses.count > 0 && app->courses.course[app->courseChoice].kind == COURSE_DRIFT)
+			snprintf(out, size, "Mode : Score (seul)");
+		else
+			snprintf(out, size, "Mode : < %s >", race_mode_name(app->raceMode));
+		break;
+	case RACEMENU_KIND:
+		snprintf(out, size, "Discipline : < %s >",
+			app->courses.count > 0 ? course_kind_name(app->courses.course[app->courseChoice].kind) : "-");
+		break;
+	case RACEMENU_COURSE: {
+		const int kind = app->courses.count > 0 ? app->courses.course[app->courseChoice].kind : 0;
+		int at = 1;
+		for (int i = 0; i < app->courseChoice; ++i)
+			at += app->courses.course[i].kind == kind;
+		snprintf(out, size, "Parcours : < %d / %d >", at, courses_of_kind(&app->courses, kind));
+		break;
+	}
 	case RACEMENU_OPPONENTS:
 		if (app->raceMode == RACE_MODE_TRIAL) snprintf(out, size, "Adversaires : aucun");
 		else snprintf(out, size, "Adversaires : < %d >", (int)app->settings.raceOpponents);
@@ -608,21 +624,29 @@ static void draw_race_menu(F3DSCanvas *c, const F3DSApp *app)
 		return;
 	const F3DSCourse *course = &app->courses.course[app->courseChoice];
 	char buf[64];
-	const F3DSWorld *w = &app->world;
-	snprintf(buf, sizeof(buf), "De : %.30s", w->sites[course->startSite].name);
-	canvas_text(c, 18, 128, 1, C_CYAN, buf);
-	snprintf(buf, sizeof(buf), "A  : %.30s", w->sites[course->endSite].name);
-	canvas_text(c, 18, 140, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "%.34s", course->name);
+	canvas_text(c, 18, 146, 1, C_YELLOW, buf);
+	snprintf(buf, sizeof(buf), "De : %.28s", course->startName);
+	canvas_text(c, 18, 158, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "A  : %.28s", course->endName);
+	canvas_text(c, 18, 170, 1, C_CYAN, buf);
 	snprintf(buf, sizeof(buf), "Route %.1f km, droit %.1f km", course->length / 1000.0f, course->straight / 1000.0f);
-	canvas_text(c, 18, 154, 1, C_TEXT, buf);
+	canvas_text(c, 18, 184, 1, C_TEXT, buf);
 	const F3DSRecord *best = records_find(&app->records, course->key);
 	char t[16];
-	format_time(t, sizeof(t), best ? best->best : -1.0f);
-	snprintf(buf, sizeof(buf), "Record : %s%s", t, best ? "  (fantôme)" : "");
-	canvas_text(c, 18, 166, 1, C_YELLOW, buf);
-	canvas_text(c, 18, 182, 1, C_DIM, "Pas de trafic pendant une course.");
-	canvas_text(c, 18, 194, 1, C_DIM, "Mêmes voitures et même physique");
-	canvas_text(c, 18, 206, 1, C_DIM, "pour les adversaires.");
+	if (course->kind == COURSE_DRIFT) {
+		snprintf(buf, sizeof(buf), "Record : %s", best ? "" : "-");
+		if (best)
+			snprintf(buf, sizeof(buf), "Record : %d points", (int)drift_score_from_record(best->best));
+	} else {
+		format_time(t, sizeof(t), best ? best->best : -1.0f);
+		snprintf(buf, sizeof(buf), "Record : %s%s", t, best ? "  (fantôme)" : "");
+	}
+	canvas_text(c, 18, 198, 1, C_YELLOW, buf);
+	canvas_text(c, 18, 212, 1, C_DIM,
+		course->kind == COURSE_DRIFT ? "Angle x vitesse x enchaînement." :
+		course->kind == COURSE_RALLY ? "Terre et gravier, peu d'adhérence." :
+		course->kind == COURSE_MOUNTAIN ? "Une montée : le départ est en bas." : "Pas de trafic pendant une course.");
 }
 
 static void draw_race_reward(F3DSCanvas *c, const F3DSApp *app)
@@ -637,7 +661,13 @@ static void draw_race_result(F3DSCanvas *c, const F3DSApp *app)
 	const F3DSRace *r = &app->race;
 	frame(c, "Résultats", "A : continuer");
 	char buf[64], t[16];
-	if (r->mode == RACE_MODE_TRIAL) {
+	if (r->course.kind == COURSE_DRIFT) {
+		snprintf(buf, sizeof(buf), "%d points", (int)r->driftScore);
+		canvas_text(c, 18, 50, 2, C_TEXT, buf);
+		format_time(t, sizeof(t), r->finishTime);
+		snprintf(buf, sizeof(buf), "Temps : %s", t);
+		canvas_text(c, 18, 80, 1, C_DIM, buf);
+	} else if (r->mode == RACE_MODE_TRIAL) {
 		format_time(t, sizeof(t), r->finishTime);
 		snprintf(buf, sizeof(buf), "Temps : %s", t);
 		canvas_text(c, 18, 50, 2, C_TEXT, buf);
@@ -662,8 +692,12 @@ static void draw_race_result(F3DSCanvas *c, const F3DSApp *app)
 	if (r->newRecord)
 		canvas_text(c, 18, 178, 1, C_GREEN, "NOUVEAU RECORD PERSONNEL !");
 	else if (r->bestBefore >= 0.0f) {
-		format_time(t, sizeof(t), r->bestBefore);
-		snprintf(buf, sizeof(buf), "Record à battre : %s", t);
+		if (r->course.kind == COURSE_DRIFT)
+			snprintf(buf, sizeof(buf), "Record à battre : %d pts", (int)drift_score_from_record(r->bestBefore));
+		else {
+			format_time(t, sizeof(t), r->bestBefore);
+			snprintf(buf, sizeof(buf), "Record à battre : %s", t);
+		}
 		canvas_text(c, 18, 178, 1, C_DIM, buf);
 	}
 }
@@ -682,7 +716,14 @@ static void draw_race_hud(F3DSCanvas *c, const F3DSApp *app)
 	} else if (r->state == RACE_RUNNING && r->time < 1.2f) {
 		canvas_text(c, 100 - canvas_text_width("GO", 8) / 2, 20, 8, C_GREEN, "GO");
 	}
-	if (r->mode == RACE_MODE_RACE) {
+	if (r->course.kind == COURSE_DRIFT) {
+		snprintf(buf, sizeof(buf), "%d pts", (int)r->driftScore);
+		canvas_text(c, 200, 134, 1, r->drifting ? C_GREEN : C_YELLOW, buf);
+		if (r->driftCombo > 1.05f) {
+			snprintf(buf, sizeof(buf), "x%.1f", r->driftCombo);
+			canvas_text(c, 276, 134, 1, C_ACCENT, buf);
+		}
+	} else if (r->mode == RACE_MODE_RACE) {
 		snprintf(buf, sizeof(buf), "Place %d/%d", r->place, r->racerCount + 1);
 		canvas_text(c, 200, 134, 1, C_YELLOW, buf);
 	} else {
@@ -701,8 +742,12 @@ static void draw_race_hud(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 200, 186, 1, C_GREEN, buf);
 	}
 	if (r->bestBefore >= 0.0f) {
-		format_time(t, sizeof(t), r->bestBefore);
-		snprintf(buf, sizeof(buf), "Record %s", t);
+		if (r->course.kind == COURSE_DRIFT)
+			snprintf(buf, sizeof(buf), "Rec %d pts", (int)drift_score_from_record(r->bestBefore));
+		else {
+			format_time(t, sizeof(t), r->bestBefore);
+			snprintf(buf, sizeof(buf), "Record %s", t);
+		}
 		canvas_text(c, 200, 196, 1, C_DIM, buf);
 	}
 	if (r->playerAway > 2.0f)
@@ -1014,14 +1059,20 @@ static void board_row(const void *ctx, int row, char *out, int size)
 	const F3DSRecord *best = records_find(&app->records, course->key);
 	F3DSRankEntry field[RANK_MAX];
 	int rank;
-	const int count = course_ranking(course, best ? best->best : -1.0f, field, &rank);
+	const int count = course_ranking(course, best && course->kind != COURSE_DRIFT ? best->best : -1.0f, field, &rank);
 	char place[16];
 	if (rank > 0)
 		snprintf(place, sizeof(place), "%d/%d", rank % 100, count % 10);
 	else
 		snprintf(place, sizeof(place), "--");
-	snprintf(out, size, "%.19s>%.8s %4.1f km %s", app->world.sites[course->startSite].name,
-		app->world.sites[course->endSite].name, course->length / 1000.0f, place);
+	if (course->kind == COURSE_DRIFT) {
+		if (best)
+			snprintf(place, sizeof(place), "%dp", (int)drift_score_from_record(best->best) % 100000);
+		else
+			snprintf(place, sizeof(place), "--");
+	}
+	snprintf(out, size, "%c %.12s>%.8s %3.1fkm %s", course_kind_name(course->kind)[0], course->startName,
+		course->endName, course->length / 1000.0f, place);
 }
 
 static void draw_board(F3DSCanvas *c, const F3DSApp *app)
@@ -1038,6 +1089,15 @@ static void draw_board(F3DSCanvas *c, const F3DSApp *app)
 		return;
 	const F3DSCourse *course = &app->courses.course[rows[app->selected]];
 	const F3DSRecord *best = records_find(&app->records, course->key);
+	if (course->kind == COURSE_DRIFT) {
+		char buf[48];
+		if (best)
+			snprintf(buf, sizeof(buf), "Record : %d points", (int)drift_score_from_record(best->best));
+		else
+			snprintf(buf, sizeof(buf), "Pas encore de score : glissez !");
+		canvas_text(c, 18, 134, 1, best ? C_YELLOW : C_CYAN, buf);
+		return;
+	}
 	F3DSRankEntry field[RANK_MAX];
 	int rank;
 	const int count = course_ranking(course, best ? best->best : -1.0f, field, &rank);

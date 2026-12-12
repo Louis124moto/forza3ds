@@ -84,9 +84,9 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Améliorer l'IA existante pour défendre sa position, dépasser et conduire agressivement mais de façon cohérente.
 - [ ] Ajouter anticipation des collisions, erreurs contrôlées et récupération après sortie de route.
 - [ ] Conserver la même base physique que le joueur : pas de triche de vitesse ou d'adhérence.
-- [ ] Créer de véritables épreuves de rallye : spéciales chronométrées, chemins, terre/gravier, checkpoints, départs, résultats et records.
+- [x] Épreuves de rallye : spéciales chronométrées de 1,2 à 7 km, ≥ 60 % de terre/gravier, avec checkpoints, départ/arrivée nommés, résultats et records (voir « disciplines » ci-dessous). Validé sur PC seulement.
 - [ ] Adapter trajectoires, pneus et réglages aux surfaces.
-- [ ] Développer drift et montagne en complément des courses point-à-point.
+- [x] Drift (score) et montagne (montée chronométrée) en complément des courses point-à-point.
 - [ ] Tester le nombre maximal d'adversaires sur New 3DS réelle.
 
 ### P5 — Mécanique, audio et immersion
@@ -523,3 +523,10 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 ## Ajouts du 12/12 (navigation GPS)
 - [x] Navigation : gps_set_destination / gps_update (source/world/gps.c), testée sur PC : routes sur 12 parcours conduits point par point (progression croissante, distance restante décroissante, arrivée), côté des virages comparé à la géométrie de la route (seulement pour les virages nets : les S peuvent se lire dans les deux sens), refus sans route, recalcul après sortie de route, annulation. Écran de test d'application : choix sur la carte, annulation, arrivée automatique.
 - [ ] Le GPS n'est pas essayé sur plusieurs graines ni sur console ; lisibilité de la flèche sur l'écran de la New 3DS non vérifiée. Les S sont signalés selon leur premier virage.
+
+## Ajouts du 12/12 (disciplines)
+- [x] Quatre disciplines (Route, Rallye, Montagne, Drift) : 2 parcours générés par discipline sur le graphe routier (NET_RACING, donc la route recalculée au départ est identique), noms « Spéciale/Montée/Drift <lieu> », clés de records distinctes. Menu de course : ligne Discipline, De/A, longueur, record. Classement par garage : lettre de discipline.
+- [x] Rallye : longueur 1,2–7 km, ≥ 60 % de terre ; montagne : 1,5–8 km, ≥ 45 m de dénivelé, route sinueuse, < 35 % de terre ; drift : 0,8–3,5 km, bitume, ≥ 1,3 rad/km de virage.
+- [x] Drift : points = vitesse × angle de glissement × enchaînement (jusqu'à ×5), perdu après 1 s sans glisse ou un choc ; mode essai seul ; record = plus de points (stocké comme 1 000 000 − score dans le format de records existant). Test drift_play : rien en ligne droite, score croissant, enchaînement, perte au choc.
+- [x] Adaptation limitée aux surfaces : les rivaux roulent à 72 % (rallye) / 80 % (montagne) de leur vitesse de route ; la physique des pneus sur terre est celle déjà en place.
+- [ ] Limites : RECORD_MAX 6 (les nouvelles disciplines évincent les plus anciens records) ; pas d'IA en drift ; réglages de pneus par surface non ajoutés ; rien validé sur console.
