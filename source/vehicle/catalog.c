@@ -429,7 +429,9 @@ static void build_def(const Spec *s, const Spec *e, F3DSVehicleDef *d)
 	memcpy(d->gearRatios, g->gears == 7 ? seven : g->gears == 4 ? four : six, sizeof(six));
 	d->idleRpm = e->idle; d->maxRpm = e->max;
 	d->torqueBase = e->torque; d->torquePeakRpm = e->peak;
-	d->turboInstalled = e->boost > 0.0f; d->turboBoostBar = e->boost;
+	d->inductionType = e->boost > 0.0f ? F3DS_INDUCTION_TURBO : F3DS_INDUCTION_NONE;
+	d->antiLag = 0;
+	d->turboBoostBar = e->boost;
 	d->cylinders = e->cylinders; d->displacementLitres = e->litres;
 	d->engineType = e->engine;
 	if (eElec) {

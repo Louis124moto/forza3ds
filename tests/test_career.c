@@ -126,12 +126,14 @@ static void test_turbo_and_restore(void)
 	fresh(0);
 	const int car = gar.selected;
 	cr.d.money = 20000;
-	if (!gar.def[car].turboInstalled) {
+	if (gar.def[car].inductionType == F3DS_INDUCTION_NONE) {
 		CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_TURBO, 1, msg));
-		CHECK(gar.def[car].turboInstalled && cr.d.money < 20000 - career_turbo_price() + 1);
+		CHECK(gar.def[car].inductionType != F3DS_INDUCTION_NONE && cr.d.money < 20000 - career_turbo_price() + 1);
 		const int paid = cr.d.money;
-		CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_TURBO, 1, msg) && !gar.def[car].turboInstalled);
-		CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_TURBO, 1, msg) && gar.def[car].turboInstalled);
+		/* Bought once: another induction kind costs nothing more. */
+		CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_TURBO, 1, msg));
+		CHECK(gar.def[car].inductionType != F3DS_INDUCTION_NONE);
+		CHECK(career_adjust(&cr, &gar, F3DS_PAGE_ENGINE, E_TURBO, -1, msg));
 		CHECK(cr.d.money == paid);
 	}
 	/* Restoring the stock setup keeps what was bought. */

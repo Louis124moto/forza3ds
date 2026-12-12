@@ -9,7 +9,7 @@ const char *workshop_page_name(F3DSWorkshopPage page)
 	return (unsigned)page < F3DS_PAGE_COUNT ? names[page] : "?";
 }
 
-enum { E_TORQUE, E_RPM, E_TURBO, E_BOOST, E_INTAKE, E_EXHAUST, E_CAM, E_INJECTORS, E_PISTONS, E_COUNT };
+enum { E_TORQUE, E_RPM, E_TURBO, E_BOOST, E_INTAKE, E_EXHAUST, E_CAM, E_INJECTORS, E_PISTONS, E_ANTILAG, E_COUNT };
 enum { G_MODE, G_COUNT_GEARS, G_FINAL, G_RATIO, G_COUNT = G_RATIO + F3DS_MAX_GEARS };
 enum { D_SPLIT, D_FRONT, D_CENTER, D_REAR, D_COUNT };
 enum { S_COUNT = 8 };
@@ -41,8 +41,9 @@ void workshop_item_text(const F3DSGarage *g, F3DSWorkshopPage page, int item, ch
 		switch (item) {
 		case E_TORQUE: snprintf(out, size, "Couple de base : %.0f Nm", d->torqueBase); break;
 		case E_RPM: snprintf(out, size, "Régime maximal : %.0f tr/min", d->maxRpm); break;
-		case E_TURBO: snprintf(out, size, "Turbo : %s", d->turboInstalled ? "monté" : "absent"); break;
-		case E_BOOST: snprintf(out, size, "Pression turbo : %.1f bar", d->turboBoostBar); break;
+		case E_TURBO: snprintf(out, size, "Suralimentation : %s", induction_name(d->inductionType)); break;
+		case E_BOOST: snprintf(out, size, "Pression : %.1f bar", d->turboBoostBar); break;
+		case E_ANTILAG: snprintf(out, size, "Anti-lag : %s", d->antiLag ? "activé" : "désactivé"); break;
 		case E_INTAKE: snprintf(out, size, "Admission : niveau %d", d->intakeLevel); break;
 		case E_EXHAUST: snprintf(out, size, "Échappement : niveau %d", d->exhaustLevel); break;
 		case E_CAM: snprintf(out, size, "Arbre à cames : niveau %d", d->camshaftLevel); break;
@@ -121,10 +122,11 @@ bool workshop_adjust(F3DSGarage *g, F3DSWorkshopPage page, int item, int dir)
 		case E_TORQUE: d->torqueBase = raise_value(d->torqueBase, dir, 5.0f, 40.0f); break;
 		case E_RPM: d->maxRpm = raise_value(d->maxRpm, dir, 100.0f, d->idleRpm + 1000.0f); break;
 		case E_TURBO:
-			d->turboInstalled = !d->turboInstalled;
-			if (d->turboInstalled && d->turboBoostBar <= 0.0f) d->turboBoostBar = 0.5f;
+			d->inductionType = (d->inductionType + dir + F3DS_INDUCTION_COUNT) % F3DS_INDUCTION_COUNT;
+			if (d->inductionType != F3DS_INDUCTION_NONE && d->turboBoostBar <= 0.0f) d->turboBoostBar = 0.5f;
 			break;
 		case E_BOOST: d->turboBoostBar = raise_value(d->turboBoostBar, dir, 0.1f, 0.0f); break;
+		case E_ANTILAG: d->antiLag = !d->antiLag; break;
 		case E_INTAKE: d->intakeLevel = level(d->intakeLevel, dir); break;
 		case E_EXHAUST: d->exhaustLevel = level(d->exhaustLevel, dir); break;
 		case E_CAM: d->camshaftLevel = level(d->camshaftLevel, dir); break;

@@ -336,14 +336,44 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 	const float limiter = clampf((d->maxRpm - connected) / fmaxf(0.012f * d->maxRpm, 1.0f), 0.0f, 1.0f);
 	s->revLimited = pedal > 0.05f && connected > d->maxRpm * 0.987f;
 
-	/* Turbo spool: pressure follows load and revs with a lag. */
-	float boostTarget = 0.0f;
-	if (d->turboInstalled) {
+	/* Forced induction: each kind spools its own way. A supercharger is
+	 * driven by the crank, so it has no lag and costs power; two turbos
+	 * light up earlier than one, a sequential pair earlier still down low.
+	 * Anti-lag keeps the turbine spinning when the throttle closes. */
+	float boostTarget = 0.0f, lag = 0.08f;
+	switch (d->inductionType) {
+	case F3DS_INDUCTION_TURBO: {
 		const float spool = smoothstepf((s->rpm - d->idleRpm) / fmaxf(range * 0.35f, 1.0f));
 		boostTarget = d->turboBoostBar * spool * pedal;
+		lag = 0.22f + 0.12f * fmaxf(d->turboBoostBar, 0.0f) / (1.0f + d->intakeLevel * 0.25f);
+		break;
 	}
-	const float lag = 0.22f + 0.12f * fmaxf(d->turboBoostBar, 0.0f) / (1.0f + d->intakeLevel * 0.25f);
-	const float k = boostTarget > s->boost ? dt / (lag + dt) : dt / (0.08f + dt);
+	case F3DS_INDUCTION_TWIN: {
+		const float spool = smoothstepf((s->rpm - d->idleRpm) / fmaxf(range * 0.22f, 1.0f));
+		boostTarget = d->turboBoostBar * spool * pedal;
+		lag = 0.14f + 0.08f * fmaxf(d->turboBoostBar, 0.0f) / (1.0f + d->intakeLevel * 0.25f);
+		break;
+	}
+	case F3DS_INDUCTION_SEQUENTIAL: {
+		const float spool = smoothstepf((s->rpm - d->idleRpm) / fmaxf(range * 0.12f, 1.0f));
+		boostTarget = d->turboBoostBar * spool * pedal;
+		lag = 0.10f + 0.06f * fmaxf(d->turboBoostBar, 0.0f) / (1.0f + d->intakeLevel * 0.25f);
+		break;
+	}
+	case F3DS_INDUCTION_SUPERCHARGER: {
+		const float drive = clampf((s->rpm - d->idleRpm * 0.5f) /
+			fmaxf(d->maxRpm - d->idleRpm * 0.5f, 1.0f), 0.0f, 1.0f);
+		boostTarget = d->turboBoostBar * drive * pedal;
+		lag = 0.02f;
+		break;
+	}
+	default:
+		break;
+	}
+	const bool holding = d->antiLag && pedal < 0.2f && s->rpm > d->idleRpm + range * 0.4f;
+	if (holding)
+		lag = fmaxf(lag, 0.55f);
+	const float k = boostTarget > s->boost ? dt / (lag + dt) : dt / ((holding ? lag : 0.08f) + dt);
 	s->boost += (boostTarget - s->boost) * clampf(k, 0.0f, 1.0f);
 
 	s->throttle = pedal;
@@ -361,6 +391,10 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 			clampf((connected - d->idleRpm) / fmaxf(range, 1.0f), 0.0f, 1.0f);
 		if (connected > d->maxRpm * 1.02f)
 			drag += d->torqueBase * 0.45f;
+		/* The supercharger is driven by the crank: it takes power with revs. */
+		if (d->inductionType == F3DS_INDUCTION_SUPERCHARGER)
+			drag += s->boost * d->torqueBase * 0.05f *
+				clampf(s->rpm / fmaxf(range, 1.0f), 0.0f, 1.2f);
 		out.drag = drag * ratio;
 	}
 	return out;

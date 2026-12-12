@@ -388,7 +388,7 @@ static void tuning(void)
 		CHECKF(two > stock && best > two, "part %d", part);
 	}
 	F3DSVehicleDef turbo = base;
-	turbo.turboInstalled = 1;
+	turbo.inductionType = F3DS_INDUCTION_TURBO;
 	turbo.turboBoostBar = 1.0f;
 	CHECK(vehicle_engine_torque(&turbo, rpm) > stock * 1.4f);
 	turbo.turboBoostBar = 30.0f;
@@ -737,7 +737,7 @@ static void abuse(void)
 		Rig r = rig(trial % F3DS_CAR_COUNT);
 		if (trial & 1) {
 			r.def.torqueBase = 20000.0f;
-			r.def.turboInstalled = 1;
+			r.def.inductionType = F3DS_INDUCTION_TURBO;
 			r.def.turboBoostBar = 50.0f;
 			r.def.maxRpm = 60000.0f;
 		}
@@ -1388,6 +1388,50 @@ static void full_lock(void)
 	CHECK(physics_steering_lock(&def, 2.0f) > 0.9f * def.maxSteerAngle);
 }
 
+/* Each kind of forced induction spools its own way: a supercharger answers at
+ * once, two turbos light up earlier than one, a sequential pair earlier still,
+ * and anti-lag holds the pressure when the throttle closes. */
+static void forced_induction(void)
+{
+	static const int kinds[4] = { F3DS_INDUCTION_TURBO, F3DS_INDUCTION_TWIN,
+		F3DS_INDUCTION_SEQUENTIAL, F3DS_INDUCTION_SUPERCHARGER };
+	float early[4], full[4];
+	for (int k = 0; k < 4; ++k) {
+		Rig r = rig(1);
+		r.def.inductionType = kinds[k];
+		r.def.turboBoostBar = 1.2f;
+		launch(&r, 12.0f, 2);
+		r.in.throttle = 1.0f;
+		run(&r, 0.25f);
+		early[k] = r.car.boost;
+		run(&r, 2.5f);
+		full[k] = r.car.boost;
+		CHECK(finite_state(&r.car));
+		CHECKF(full[k] > 0.9f, "kind %d only reached %.2f bar", k, full[k]);
+	}
+	printf("  induction: early turbo %.2f twin %.2f seq %.2f comp %.2f bar\n",
+		early[0], early[1], early[2], early[3]);
+	CHECKF(early[3] > early[0], "supercharger %.2f vs turbo %.2f", early[3], early[0]);
+	CHECKF(early[1] > early[0], "twin %.2f vs turbo %.2f", early[1], early[0]);
+	CHECKF(early[2] >= early[1] - 1e-4f, "sequential %.2f vs twin %.2f", early[2], early[1]);
+
+	float held[2];
+	for (int a = 0; a < 2; ++a) {
+		Rig r = rig(1);
+		r.def.inductionType = F3DS_INDUCTION_TURBO;
+		r.def.turboBoostBar = 1.2f;
+		r.def.antiLag = a;
+		launch(&r, 25.0f, 3);
+		r.in.throttle = 1.0f;
+		run(&r, 2.0f);
+		r.in.throttle = 0.0f;
+		run(&r, 0.6f);
+		held[a] = r.car.boost;
+	}
+	printf("  induction: lift-off boost %.2f bar, anti-lag %.2f bar\n", held[0], held[1]);
+	CHECKF(held[1] > held[0] * 1.5f, "anti-lag held %.2f, plain %.2f", held[1], held[0]);
+}
+
 void test_physics(void)
 {
 	full_lock();
@@ -1409,5 +1453,6 @@ void test_physics(void)
 	ruts_and_digging();
 	landings();
 	air_and_tread();
+	forced_induction();
 	abuse();
 }

@@ -141,7 +141,7 @@ int career_car_price(int car)
 	F3DSVehicleDef d;
 	catalog_def((unsigned)car < F3DS_CAR_COUNT ? car : 0, &d);
 	const float kw = vehicle_peak_power_kw(&d);
-	return round_to(1200.0f + kw * 25.0f + kw * kw * 0.035f + (d.turboInstalled ? 800.0f : 0.0f), 50);
+	return round_to(1200.0f + kw * 25.0f + kw * kw * 0.035f + (d.inductionType != F3DS_INDUCTION_NONE ? 800.0f : 0.0f), 50);
 }
 
 void career_starters(int out[3])
@@ -218,7 +218,7 @@ static void own(F3DSCareer *c, F3DSGarage *g, int car)
 	c->d.partLevel[car][2] = d->camshaftLevel;
 	c->d.partLevel[car][3] = d->injectorLevel;
 	c->d.partLevel[car][4] = d->pistonLevel;
-	if (d->turboInstalled)
+	if (d->inductionType != F3DS_INDUCTION_NONE)
 		c->d.turboOwned |= 1u << car;
 	c->d.statMax[car][0] = d->torqueBase;
 	c->d.statMax[car][1] = d->maxRpm;
@@ -295,7 +295,7 @@ bool career_fit_engine(F3DSCareer *c, F3DSGarage *g, int car, int engine)
 	c->d.statMax[car][0] = d->torqueBase;
 	c->d.statMax[car][1] = d->maxRpm;
 	c->d.statMax[car][2] = d->turboBoostBar;
-	if (d->turboInstalled)
+	if (d->inductionType != F3DS_INDUCTION_NONE)
 		c->d.turboOwned |= 1u << car;
 	else
 		c->d.turboOwned &= ~(1u << car);
@@ -326,7 +326,7 @@ static int64_t purchase(const F3DSCareer *c, int car, const F3DSGarage *before, 
 		if (stat[k] > grant->statMax[car][k])
 			grant->statMax[car][k] = stat[k];
 	}
-	if (a->turboInstalled && !(c->d.turboOwned >> car & 1u)) {
+	if (a->inductionType != F3DS_INDUCTION_NONE && !(c->d.turboOwned >> car & 1u)) {
 		cost += career_turbo_price();
 		grant->turboOwned |= 1u << car;
 	}

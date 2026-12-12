@@ -145,7 +145,7 @@ static void synth(void)
 	}
 	render(&p, a);
 	q = p;
-	q.turbo = 1;
+	q.induction = F3DS_INDUCTION_TURBO;
 	q.boost = 1.2f;
 	render(&q, b);
 	CHECK(difference(a, b) > energy(a) * 0.05);
@@ -195,7 +195,7 @@ static void synth(void)
 	q.rpm = 60000.0f;
 	q.maxRpm = 60000.0f;
 	q.boost = 50.0f;
-	q.turbo = 1;
+	q.induction = F3DS_INDUCTION_TURBO;
 	q.intake = q.exhaust = q.camshaft = q.injectors = q.pistons = 1000000;
 	q.impact = 100.0f;
 	q.speed = 500.0f;

@@ -1715,7 +1715,7 @@ static void update_preview_engine(F3DSApp *app, bool rev, float dt)
 	c->rpm = approachf(clampf(c->rpm, d->idleRpm, d->maxRpm), target, (rev ? 5200.0f : 3800.0f) * dt);
 	c->engineLoad = rev ? 0.9f : 0.08f;
 	const float spool = smoothstepf((c->rpm - d->idleRpm) / fmaxf((d->maxRpm - d->idleRpm) * 0.5f, 1.0f));
-	c->boost = approachf(c->boost, d->turboInstalled && rev ? d->turboBoostBar * spool : 0.0f,
+	c->boost = approachf(c->boost, d->inductionType != F3DS_INDUCTION_NONE && rev ? d->turboBoostBar * spool : 0.0f,
 		(rev ? 2.0f : 6.0f) * fmaxf(d->turboBoostBar, 0.5f) * dt);
 }
 

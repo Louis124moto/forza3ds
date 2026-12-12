@@ -29,6 +29,17 @@ typedef enum {
 	F3DS_SURFACE_COUNT
 } F3DSSurface;
 
+typedef enum {
+	F3DS_INDUCTION_NONE = 0,   /* naturally aspirated */
+	F3DS_INDUCTION_TURBO,     /* one turbocharger */
+	F3DS_INDUCTION_TWIN,      /* two turbochargers, in parallel */
+	F3DS_INDUCTION_SEQUENTIAL,/* a small turbo, then a big one */
+	F3DS_INDUCTION_SUPERCHARGER,
+	F3DS_INDUCTION_COUNT
+} F3DSInductionType;
+
+const char *induction_name(int type);
+
 /* Physical definition (SI units). Everything below "tunable" can be changed in
  * the workshop and is read by the simulation on the very next step. */
 typedef struct {
@@ -61,7 +72,8 @@ typedef struct {
 	/* Engine and replaceable parts (tunable). */
 	float idleRpm, maxRpm, torqueBase, torquePeakRpm;
 	float turboBoostBar;
-	int turboInstalled;
+	int inductionType;        /* F3DSInductionType */
+	int antiLag;              /* 0/1: holds the boost off the throttle, with bangs */
 	int intakeLevel, exhaustLevel, camshaftLevel, injectorLevel, pistonLevel;
 	int cylinders;
 	float displacementLitres;

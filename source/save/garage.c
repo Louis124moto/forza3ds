@@ -24,7 +24,7 @@ typedef struct {
 	float finalDrive, gearRatios[F3DS_MAX_GEARS];
 	int32_t gearCount, manualTransmission;
 	float maxRpm, torqueBase, turboBoostBar;
-	int32_t turboInstalled, intake, exhaust, camshaft, injectors, pistons;
+	int32_t induction, intake, exhaust, camshaft, injectors, pistons;
 	int32_t paint, rim;
 } Record;
 
@@ -62,7 +62,7 @@ typedef struct {
 	memcpy((dst)->gearRatios, (src)->gearRatios, sizeof((dst)->gearRatios)); \
 	(dst)->gearCount = (src)->gearCount; (dst)->manualTransmission = (src)->manualTransmission; \
 	(dst)->maxRpm = (src)->maxRpm; (dst)->torqueBase = (src)->torqueBase; \
-	(dst)->turboBoostBar = (src)->turboBoostBar; (dst)->turboInstalled = (src)->turboInstalled; \
+	(dst)->turboBoostBar = (src)->turboBoostBar; \
 } while (0)
 
 void garage_restore_car(F3DSGarage *g, int car)
@@ -126,6 +126,12 @@ static bool unpack(const Record *records, const int32_t *engines, int count, int
 			continue;
 		}
 		COPY_FIELDS(d, r);
+		/* The old turbo flag now carries the induction kind, and anti-lag
+		 * above it: 0/1 of older saves mean none/turbo. */
+		d->inductionType = r->induction & 0xFF;
+		d->antiLag = (r->induction >> 8) & 1;
+		if ((unsigned)d->inductionType >= F3DS_INDUCTION_COUNT)
+			return false;
 		d->tireType = (F3DSTireType)r->tireType;
 		d->intakeLevel = r->intake; d->exhaustLevel = r->exhaust; d->camshaftLevel = r->camshaft;
 		d->injectorLevel = r->injectors; d->pistonLevel = r->pistons;
@@ -203,6 +209,7 @@ static void pack(const F3DSGarage *g, File *f)
 		r->tireType = d->tireType;
 		r->intake = d->intakeLevel; r->exhaust = d->exhaustLevel; r->camshaft = d->camshaftLevel;
 		r->injectors = d->injectorLevel; r->pistons = d->pistonLevel;
+		r->induction = d->inductionType | (d->antiLag ? 0x100 : 0);
 		r->paint = g->paint[i];
 		r->rim = g->rim[i];
 		f->engine[i] = g->engine[i] + 1;

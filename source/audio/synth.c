@@ -44,7 +44,8 @@ void synth_params_from_car(F3DSSynthParams *p, const F3DSVehicleDef *d, const F3
 	p->maxRpm = d->maxRpm;
 	p->load = car->engineLoad;
 	p->boost = car->boost;
-	p->turbo = d->turboInstalled;
+	p->induction = d->inductionType;
+	p->antiLag = d->antiLag;
 	p->cylinders = d->cylinders;
 	p->engineType = d->engineType;
 	p->displacementLitres = d->displacementLitres;
@@ -94,8 +95,11 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float dRpm = (p->rpm - s->rpm) * inv;
 	const float dLoad = (p->load - s->load) * inv;
 	const float dBoost = (p->boost - s->boost) * inv;
-	/* Lifting off with pressure in the intake vents it. */
-	if (p->turbo && s->load > 0.5f && p->load < 0.2f && s->boost > 0.25f)
+	/* Lifting off with pressure in the intake vents it; anti-lag keeps
+	 * burning in the exhaust instead, with bangs. */
+	const bool blown = p->induction == F3DS_INDUCTION_TURBO ||
+		p->induction == F3DS_INDUCTION_TWIN || p->induction == F3DS_INDUCTION_SEQUENTIAL;
+	if (blown && s->load > 0.5f && p->load < 0.2f && s->boost > 0.25f)
 		s->blowoff = fminf(0.25f + s->boost * 0.25f, 0.8f);
 
 	const float intake = soft(p->intake), exhaust = soft(p->exhaust), cam = soft(p->camshaft);
@@ -266,12 +270,31 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->lpEngine2 += aEngine * (s->lpEngine - s->lpEngine2);
 		float engine = s->lpEngine2;
 
-		if (p->turbo) {
+		if (blown) {
 			const float pressure = fmaxf(s->boost, 0.0f);
 			const float amount = pressure / (pressure + 0.8f);
-			engine += osc(s->turboPhase) * amount * (p->cockpit ? 0.035f : 0.085f);
-			const float whistle = 900.0f + 2600.0f * amount + 1800.0f * revN;
+			float tone = osc(s->turboPhase);
+			if (p->induction == F3DS_INDUCTION_TWIN)
+				tone = 0.7f * tone + 0.3f * osc(s->turboPhase * 1.5f);
+			float whistle = 900.0f + 2600.0f * amount + 1800.0f * revN;
+			/* The second turbo of a sequential pair joins up top. */
+			if (p->induction == F3DS_INDUCTION_SEQUENTIAL && revN > 0.45f)
+				whistle *= 1.25f;
+			engine += tone * amount * (p->cockpit ? 0.035f : 0.085f);
 			s->turboPhase += fminf(whistle, rate * 0.45f) / rate;
+		} else if (p->induction == F3DS_INDUCTION_SUPERCHARGER) {
+			/* A blower whines with the crank, louder as the revs rise. */
+			const float drive = clampf(revN * 1.2f + load * 0.3f, 0.0f, 1.5f);
+			engine += (osc(s->turboPhase) + 0.35f * osc(s->turboPhase * 2.0f)) * drive *
+				(p->cockpit ? 0.04f : 0.10f);
+			s->turboPhase += fminf(180.0f + 900.0f * drive, rate * 0.45f) / rate;
+		}
+		/* Anti-lag: unburnt fuel lights in the exhaust while off the throttle. */
+		if (p->antiLag && load < 0.2f && revN > 0.35f && (s->rng & 1023u) == 0u)
+			s->bang = 0.9f;
+		if (s->bang > 0.001f) {
+			engine += (n - s->hpPrev * 0.5f) * s->bang * (p->cockpit ? 0.35f : 0.7f);
+			s->bang *= 1.0f - 30.0f / rate;
 		}
 		if (s->blowoff > 0.001f) {
 			engine += (n - s->hpPrev) * 0.5f * s->blowoff * (p->cockpit ? 0.4f : 0.8f);

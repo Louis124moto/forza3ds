@@ -118,7 +118,8 @@ static void draw_cars(F3DSCanvas *c, const F3DSApp *app)
 	else
 		snprintf(buf, sizeof(buf), "%s, %s, %.1f L", drive, engine_name(d->engineType), d->displacementLitres);
 	canvas_text(c, 18, 156, 1, C_TEXT, buf);
-	snprintf(buf, sizeof(buf), "Pneus %s%s", tire_name(d->tireType), d->turboInstalled ? ", turbo" : "");
+	snprintf(buf, sizeof(buf), "Pneus %s%s", tire_name(d->tireType),
+		d->inductionType != F3DS_INDUCTION_NONE ? ", suralimenté" : "");
 	canvas_text(c, 18, 170, 1, C_TEXT, buf);
 }
 
@@ -811,11 +812,11 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 100 - canvas_text_width(buf, 1) / 2, 172, 1, C_DIM, buf);
 	canvas_text(c, 4, 172, 1, C_DIM, d->manualTransmission ? "MAN" : "AUTO");
 
-	if (d->turboInstalled) {
+	if (d->inductionType != F3DS_INDUCTION_NONE) {
 		const float fill = clampf(car->boost / fmaxf(d->turboBoostBar, 0.1f), 0.0f, 1.0f);
 		canvas_fill(c, 20, 190, 160, 8, C_ROW);
 		canvas_fill(c, 20, 190, (int)(160.0f * fill), 8, C_YELLOW);
-		snprintf(buf, sizeof(buf), "Turbo %.1f bar", car->boost);
+		snprintf(buf, sizeof(buf), "%s %.1f bar", induction_name(d->inductionType), car->boost);
 		canvas_text(c, 20, 202, 1, C_DIM, buf);
 	}
 

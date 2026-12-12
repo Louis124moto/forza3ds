@@ -12,7 +12,8 @@ typedef struct {
 	float rpm, idleRpm, maxRpm;
 	float load;              /* 0..1 */
 	float boost;             /* bar */
-	int turbo;
+	int induction;           /* F3DSInductionType */
+	int antiLag;             /* 0/1 */
 	int cylinders;
 	int engineType;          /* F3DSEngineType */
 	float displacementLitres;
@@ -35,7 +36,7 @@ typedef struct {
 	float exc[2];            /* pressure of the last combustions, per exhaust bank */
 	float pipe[2][2];        /* exhaust resonators */
 	float intakeExc, intakeRes[2];
-	float tick, knock;
+	float tick, knock, bang;
 	float phase, subPhase, lopePhase, turboPhase, squealPhase, beatPhase, crackle;
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float splash, lpSplash;  /* spray and the hiss of a wet skid */

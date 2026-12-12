@@ -2,6 +2,14 @@
 #include "engines.h"
 #include <string.h>
 
+const char *induction_name(int type)
+{
+	static const char *const names[F3DS_INDUCTION_COUNT] = {
+		"Aucune", "Turbo", "Bi-turbo", "Turbo séquentiel", "Compresseur"
+	};
+	return (unsigned)type < F3DS_INDUCTION_COUNT ? names[type] : names[0];
+}
+
 void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos, float yaw)
 {
 	const int model = s->visualModelId;
@@ -48,7 +56,7 @@ float vehicle_torque_boosted(const F3DSVehicleDef *d, float rpm, float boostBar)
 		+ d->camshaftLevel * (0.060f * highRev)
 		+ d->injectorLevel * 0.040f
 		+ d->pistonLevel * 0.055f;
-	const float charge = 1.0f + (d->turboInstalled ? fmaxf(boostBar, 0.0f) * 0.55f : 0.0f);
+	const float charge = 1.0f + (d->inductionType != F3DS_INDUCTION_NONE ? fmaxf(boostBar, 0.0f) * 0.55f : 0.0f);
 	return d->torqueBase * curve * parts * charge;
 }
 
@@ -206,7 +214,8 @@ bool vehicle_def_valid(const F3DSVehicleDef *d)
 	return positive(d->idleRpm) && isfinite(d->maxRpm) && d->maxRpm > d->idleRpm &&
 		positive(d->torqueBase) && positive(d->torquePeakRpm) &&
 		non_negative(d->turboBoostBar) &&
-		(d->turboInstalled == 0 || d->turboInstalled == 1) &&
+		(unsigned)d->inductionType < F3DS_INDUCTION_COUNT &&
+		(d->antiLag == 0 || d->antiLag == 1) &&
 		d->intakeLevel >= 0 && d->exhaustLevel >= 0 && d->camshaftLevel >= 0 &&
 		d->injectorLevel >= 0 && d->pistonLevel >= 0 &&
 		(unsigned)d->engineType < F3DS_ENGINE_COUNT &&
