@@ -26,10 +26,10 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 | Collisions | Empreinte en boîte orientée, contacts multiples en deux passes, parcours anti-traversée, matériaux d'impact (béton, bois, pierre, métal), restitution avec écrasement, friction de contact sous pression, raclement (dégâts et secousse), point d'appui au coin sur choc oblique, réponse à deux corps à impulsion partagée et lacet, effets par matériau et intensité | Validation console ; mesurer le coût CPU des contacts et des bursts sur New 3DS |
 | Dégâts carrosserie | Bosses visuelles par impact et persistance en Progression | Améliorer et synchroniser avec dégâts mécaniques |
 | Dégâts roues/suspensions | Débattement perdu, ressort/amortisseur affaiblis, toe et camber pilotés par le coin touché ; réparation et sauvegarde en Progression (11/12) | Validation console |
-| GPS | Carte, destinations, réseau routier et routes de course | Itinéraire libre, guidage et recalcul |
-| Météo | Soleil/pluie/auto, nuages et sol mouillé | Transitions plus riches et effets sur visibilité/environnement |
+| GPS | Carte, destinations, itinéraire, guidage et recalcul sur le graphe routier | Essais de parcours variés et validation console |
+| Météo | Soleil/pluie/auto, brouillard, brumes, rafales, humidité, visibilité et sol mouillé | Validation console ; transitions et effets encore plus riches |
 | Monde | Île procédurale 2–12 km, biomes et réseau routier | Différencier davantage les régions |
-| IA | Trois difficultés, adversaires utilisant la physique du jeu | Agressivité, défense de position et dépassements |
+| IA | Trois difficultés, dépassement par le côté libre, défense de ligne, anticipation et erreurs contrôlées, même physique que le joueur | Validation console ; adaptation aux surfaces |
 | Circulation | Aucun/Faible/Normal, conduite à gauche, désactivée en course | Validation console |
 | Courses | Point-à-point, rallye, montagne, drift, contre-la-montre, checkpoints, fantôme et records | Validation console ; équilibrage et variété des parcours |
 | Mécanique | 32 moteurs interchangeables, pièces discrètes (admission, échappement, AAC, injecteurs, pistons, suralimentation, anti-lag), cinq suralimentations et anti-lag | Enrichir les pièces ; aucune usure générale |
@@ -53,12 +53,12 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Tester sur New 3DS réelle chaque scénario reproductible et mesurer l'impact CPU/stabilité.
 
 ### P1 — Simulation automobile
-- [ ] Vérifier transferts de charge, modèle de pneu, freinage, motricité et transitions grip/glisse.
-- [ ] Améliorer les suspensions sur bosses, compressions, sauts et réceptions.
-- [ ] Vérifier les réglages différentiels, boîte, pneus et suspensions sur des véhicules représentatifs.
-- [ ] Vérifier l'indépendance réelle des aides ABS, TCS et ESC.
-- [ ] Garder le contre-braquage au conducteur lorsque les aides sont désactivées.
-- [ ] Ne pas ajouter de système d'usure générale : seuls les dégâts sont souhaités.
+- [x] Vérifier transferts de charge, modèle de pneu, freinage, motricité et transitions grip/glisse. Couvert par les tests PC : `full_lock` (pneu près de son pic en virage serré), `braking_and_surfaces` (freinage sec/mouillé), `slides`, `understeer_and_saturation`, `oversteer_and_countersteer`. Reste à juger au volant sur console.
+- [x] Améliorer les suspensions sur bosses, compressions, sauts et réceptions. Tests PC `jumps`, `landings` (débattement, butée, dégâts d'un coin abîmé), `ruts_and_digging`. Reste la validation sur console.
+- [x] Vérifier les réglages différentiels, boîte, pneus et suspensions sur des véhicules représentatifs. Tests PC `gearbox`, `tuning`, `definitions` sur toutes les voitures, `test_workshop_audio` sur tout l'atelier. Reste la validation sur console.
+- [x] Vérifier l'indépendance réelle des aides ABS, TCS et ESC. Test PC `driving_aids` : chaque aide n'agit que si elle est activée, quelles que soient les autres, et l'ESC ne coupe que du couple moteur.
+- [x] Garder le contre-braquage au conducteur lorsque les aides sont désactivées. Test PC `oversteer_and_countersteer` : sans ESC, la glisse part et c'est le braquage du conducteur qui la rattrape.
+- [x] Ne pas ajouter de système d'usure générale : seuls les dégâts sont souhaités. Aucun système d'usure n'existe ; les dégâts de collision sont les seuls dommages persistants.
 - [ ] Valider les comportements sur New 3DS réelle, pas seulement avec les tests PC.
 
 ### P2 — GPS complet

@@ -4,7 +4,7 @@ Jeu de conduite 3D natif pour la famille **Nintendo 3DS**, écrit en C pour ARM1
 
 ## État du projet
 
-Le dépôt contient déjà un jeu de conduite jouable : île procédurale, simulation automobile, atelier, deux modes de jeu, circulation, courses point-à-point, progression, sauvegardes, import de carrosseries OBJ et audio procédural.
+Le dépôt contient déjà un jeu de conduite jouable : île procédurale, simulation automobile, atelier, deux modes de jeu, circulation, courses point-à-point, progression, sauvegardes, import de carrosseries OBJ, audio moteur échantillonné et synthèse pour le reste.
 
 Le code et les tests PC ne garantissent pas l'absence de bugs. « Implémenté », « testé automatiquement », « vérifié dans un émulateur » et « testé sur une vraie 3DS » sont des états distincts.
 
@@ -23,7 +23,7 @@ Ne jamais déclarer une validation New 3DS sans essai réel documenté. Un test 
 
 ### Véhicules, atelier et mécanique
 - Catalogue de **32 véhicules fictifs** et **32 moteurs interchangeables**.
-- Atelier : moteur, turbo, régime, admission, échappement, arbre à cames, injecteurs, pistons, boîte, différentiels, suspensions, pneus, freins, peinture et jantes.
+- Atelier : moteur, suralimentation (turbo, bi-turbo, turbo séquentiel, compresseur), anti-lag, régime, admission, échappement, arbre à cames, injecteurs, pistons, boîte, différentiels, suspensions, pneus, freins, peinture et jantes.
 - Banc de puissance avec courbes de couple et de puissance.
 - Import de carrosseries personnalisées OBJ/MTL depuis la carte SD, aperçu 3D, assignation et réglage du placement des roues. Sous-ensemble OBJ/MTL documenté ; textures MTL non chargées.
 - Les modifications mécaniques influencent la simulation et le son.
@@ -42,18 +42,18 @@ Ne jamais déclarer une validation New 3DS sans essai réel documenté. Un test 
 - Circulation réglable Aucun/Faible/Normal, conduite à gauche et désactivée pendant les courses.
 - Courses point-à-point générées sur les routes, checkpoints, compte à rebours, classement, adversaires IA sur trois difficultés, contre-la-montre, fantôme et records.
 - Les pilotes de référence des classements de garage sont des temps calculés, pas des adversaires simulés en course.
-- Disciplines : route, rallye, montagne et drift (score) ; IA agressive et météo avancée restent à faire.
+- Disciplines : route, rallye, montagne et drift (score).
 
 ### Graphismes, météo et audio
 - Rendu Citro3D pour le GPU PICA200 ; styles réaliste et cel shading sélectionnables.
 - Textures procédurales, ombres, reflets, cycle jour/nuit, éclairage dynamique, brume, nuages, particules, poussière, fumée, projections d'eau et traces de pneus.
 - Pluie, météo automatique/soleil/pluie et surfaces mouillées qui modifient l'adhérence. Une météo dynamique plus complète reste prévue.
-- Audio moteur synthétisé selon l'architecture du moteur, son des pneus et des surfaces, ambiances naturelles par biome, vue cockpit, pluie, spatialisation 3D et réverbération environnementale décrites dans le code et le TODO. Leur restitution doit être écoutée et validée sur console réelle.
+- Audio moteur joué depuis des banques échantillonnées par architecture (générateur hors-ligne, remplaçables par de vrais enregistrements), synthèse pour les pneus, les surfaces, la suralimentation et les ambiances naturelles par biome, vue cockpit, pluie, spatialisation 3D et réverbération environnementale. Leur restitution doit être écoutée et validée sur console réelle.
 - HUD et carte sur l'écran inférieur.
 
 ## Priorités de développement
 
-Priorité actuelle : **physique et collisions**, puis conséquences mécaniques des dégâts sur la carrosserie, les roues et les suspensions. Ensuite : GPS complet avec itinéraire et guidage, météo dynamique, régions plus distinctes sur une grande île, IA agressive qui défend sa position, véritables épreuves de rallye, enrichissement de la mécanique et réalisme visuel/sonore.
+Priorité actuelle : **validation sur New 3DS** des systèmes récents, puis enrichissement des pièces interchangeables et du réalisme sonore (suralimentation échantillonnée, vrais enregistrements), météo dynamique, régions plus distinctes sur une grande île et réalisme visuel.
 
 Voir [TODO.md](TODO.md) pour l'état détaillé, les règles de validation et la feuille de route.
 
@@ -94,13 +94,13 @@ GitHub Actions compile le 3DSX avec devkitARM/Citro3D, publie l'artefact, vérif
 Pour chaque changement significatif, tester sur une vraie New 3DS les fonctions concernées, les contrôles, le son, le rendu, la stabilité et les performances selon ce qui est testable. Consigner commit, modèle de console, réglages, scénario, résultat et bugs observés. Build réussi et tests PC ne remplacent pas ces essais.
 
 ## Limites connues et travaux restants
-- Le GPS ne constitue pas encore le système complet demandé : itinéraire libre, guidage directionnel et recalcul automatique restent à réaliser.
-- Les dégâts visuels de carrosserie existent ; les dégâts mécaniques complets et persistants des roues/suspensions doivent être approfondis.
+- Le GPS calcule l'itinéraire, guide et recalcule ; restent des essais de parcours variés et la validation sur console.
+- Les bosses visibles dérivent maintenant des dégâts mécaniques du coin touché ; chaque pièce n'a pas encore sa simulation complète.
 - L'IA existe, mais son agressivité, sa défense de position et ses dépassements doivent être améliorés.
-- Courses point-à-point, rallye, montagne et drift existent (validés sur PC) ; autres disciplines à réaliser.
+- Courses point-à-point, rallye, montagne et drift existent (validés sur PC) ; d'autres disciplines restent à réaliser.
 - La météo actuelle couvre principalement soleil, pluie, nuages et humidité du sol ; transitions dynamiques plus riches et effets associés restent à développer.
 - L'île existe déjà, mais les régions doivent être davantage différenciées.
-- Audio spatial et réverbération sont décrits dans les modules/TODO ; validation à l'écoute sur New 3DS requise.
+- Le moteur est échantillonné mais la suralimentation reste synthétisée ; l'écoute et la validation sur New 3DS sont requises.
 - Le parseur OBJ/MTL ne lit pas les textures et ne prend en charge qu'un sous-ensemble des directives.
 - Comportement, performances et budgets mémoire doivent être vérifiés sur les deux générations de consoles. Aucune affirmation d'absence de bugs.
 
