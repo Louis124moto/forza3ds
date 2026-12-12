@@ -17,6 +17,9 @@ typedef enum {
 	F3DS_ENGINE_ROTARY,
 	F3DS_ENGINE_ELECTRIC,
 	F3DS_ENGINE_DIESEL,
+	F3DS_ENGINE_V2,
+	F3DS_ENGINE_TWO_STROKE,
+	F3DS_ENGINE_W16,
 	F3DS_ENGINE_COUNT
 } F3DSEngineType;
 
@@ -44,7 +47,7 @@ typedef struct {
 /* Firing order of an engine: the crank angle of each combustion within the
  * four-stroke cycle (0..1 of 720 degrees) and the exhaust bank it blows into.
  * Returns the number of pulses (at most ENGINE_PULSES_MAX); an electric motor has none. */
-#define ENGINE_PULSES_MAX 12
+#define ENGINE_PULSES_MAX 16
 int engine_firing(int type, int cylinders, float angle[ENGINE_PULSES_MAX], uint8_t bank[ENGINE_PULSES_MAX]);
 
 const F3DSEngineKind *engine_kind(int type);

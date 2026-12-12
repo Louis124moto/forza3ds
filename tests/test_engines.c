@@ -112,7 +112,7 @@ static Level voice(int type, int cylinders, float rpmShare, float load)
 
 static void sound(void)
 {
-	const int cyl[F3DS_ENGINE_COUNT] = { 4, 4, 3, 6, 6, 8, 10, 12, 2, 0, 4 };
+	const int cyl[F3DS_ENGINE_COUNT] = { 4, 4, 3, 6, 6, 8, 10, 12, 2, 0, 4, 2, 3, 16 };
 	float rms[F3DS_ENGINE_COUNT];
 	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t) {
 		const Level l = voice(t, cyl[t], 0.5f, 0.8f);
@@ -154,6 +154,7 @@ static void firing_orders(void)
 		{ F3DS_ENGINE_I4, 4, 4 }, { F3DS_ENGINE_BOXER4, 4, 4 }, { F3DS_ENGINE_I3, 3, 3 }, { F3DS_ENGINE_V6, 6, 6 },
 		{ F3DS_ENGINE_I6, 6, 6 }, { F3DS_ENGINE_V8, 8, 8 }, { F3DS_ENGINE_V10, 10, 10 },
 		{ F3DS_ENGINE_V12, 12, 12 }, { F3DS_ENGINE_ROTARY, 2, 4 }, { F3DS_ENGINE_DIESEL, 4, 4 },
+		{ F3DS_ENGINE_V2, 2, 2 }, { F3DS_ENGINE_TWO_STROKE, 3, 6 }, { F3DS_ENGINE_W16, 16, 16 },
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
 		const int n = engine_firing(cases[i].type, cases[i].cyl, a, b);

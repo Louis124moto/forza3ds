@@ -61,7 +61,7 @@ static void definitions(void)
 		F3DSVehicleDef d;
 		catalog_def(i, &d);
 		CHECKF(vehicle_def_valid(&d), "car %d", i);
-		CHECK(vehicle_peak_power_kw(&d) > 40.0f && vehicle_peak_power_kw(&d) < 500.0f);
+		CHECKF(vehicle_peak_power_kw(&d) > 40.0f && vehicle_peak_power_kw(&d) < 500.0f, "car %d: %.0f kW", i, vehicle_peak_power_kw(&d));
 	}
 }
 

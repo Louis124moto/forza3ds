@@ -32,7 +32,7 @@ G.711 mu-law, end crossfaded into the start).
 
 ## Engine banks
 
-`data/eng_banks.bin` holds one bank per engine family (11 today): four 0.5 s mono
+`data/eng_banks.bin` holds one bank per engine family (14 today): four 0.5 s mono
 16-bit loops at 22050 Hz, recorded at four RPM bands. At play time the player picks
 the two bands around the current RPM, crossfades them and shifts each loop's rate
 with the RPM; exhaust and intake levels only filter the result. The format is

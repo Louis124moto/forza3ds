@@ -34,6 +34,15 @@ static const F3DSEngineKind s_kind[F3DS_ENGINE_COUNT] = {
 	/* Diesel: low revs, a lot of torque, a knock at every stroke. */
 	[F3DS_ENGINE_DIESEL] = { "Diesel", 0.92f, 0.90f, 0.70f, 0.0f,
 		{ 1.2f, 0.9f, 0.7f, 0.4f, 0.3f }, 1.4f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.80f },
+	/* V-twin: strong uneven thump, one bank after the other. */
+	[F3DS_ENGINE_V2] = { "V2", 0.86f, 0.90f, 1.20f, 0.0f,
+		{ 1.2f, 0.9f, 0.6f, 0.5f, 0.4f }, 1.8f, 0.8f, 0.0f, 0.10f, 0.45f, 0.0f, 0.0f, 1.0f, 0.85f },
+	/* Two stroke: a pulse every turn, bright and busy. */
+	[F3DS_ENGINE_TWO_STROKE] = { "2 temps", 0.62f, 0.80f, 1.30f, 0.0f,
+		{ 1.3f, 1.0f, 0.8f, 0.5f, 0.4f }, 1.2f, 0.0f, 0.0f, 0.50f, 0.25f, 0.0f, 0.0f, 2.0f, 1.10f },
+	/* W16: four banks of four, silky and enormous. */
+	[F3DS_ENGINE_W16] = { "W16", 0.80f, 1.25f, 1.10f, 0.0f,
+		{ 0.7f, 0.9f, 1.0f, 1.2f, 1.3f }, 0.3f, 0.0f, 0.0f, 0.20f, 0.10f, 0.0f, 0.0f, 1.0f, 1.15f },
 };
 
 const F3DSEngineKind *engine_kind(int type)
@@ -77,6 +86,20 @@ int engine_firing(int type, int cylinders, float angle[ENGINE_PULSES_MAX], uint8
 		/* Unequal headers: the banks fire in pairs, a rumble. */
 		for (int i = 0; i < n; ++i)
 			bank[i] = (uint8_t)((i >> 1) & 1);
+		break;
+	case F3DS_ENGINE_V2: {
+		/* V-twin: two blows 315 degrees apart, one per bank. */
+		static const float a[2] = { 0.0f, 315.0f };
+		for (int i = 0; i < 2 && n == 2; ++i) {
+			angle[i] = a[i] / 720.0f;
+			bank[i] = (uint8_t)i;
+		}
+		break;
+	}
+	case F3DS_ENGINE_W16:
+		/* Four banks of four, taken as alternating here. */
+		for (int i = 0; i < n; ++i)
+			bank[i] = (uint8_t)(i & 1);
 		break;
 	case F3DS_ENGINE_V10:
 	case F3DS_ENGINE_V12:
