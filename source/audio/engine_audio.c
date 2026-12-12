@@ -1,6 +1,7 @@
 /* Buffers are refilled on a dedicated high-priority thread woken by the DSP
  * frame callback, so audio does not depend on the video frame rate. */
 #include "engine_audio.h"
+#include "engines.h"
 #include "amb_birds_bin.h"
 #include "amb_crickets_bin.h"
 #include "amb_stream_bin.h"
