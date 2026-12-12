@@ -7,6 +7,7 @@
 #include "synth.h"
 
 #define RATE 22050.0f
+#define PHASES (F3DS_BANK_BANDS * F3DS_BANK_LAYERS)
 
 static uint8_t s_blob[4096] __attribute__((aligned(4)));
 
@@ -22,32 +23,35 @@ static void put32(uint8_t *p, unsigned v)
 	put16(p + 2, (v >> 16) & 0xFFFF);
 }
 
-/* A blob with one I4 bank of two constant loops: 1000 at 1000 rpm, 3000 at
- * 2000 rpm. Returns its size. */
+/* Writes one version-2 entry: two bands, two layers. Band 0 is (1000, 2000),
+ * band 1 (3000, 5000), all constant loops of 16 samples. */
 static size_t build_const(void)
 {
 	memset(s_blob, 0, sizeof(s_blob));
 	memcpy(s_blob, "F3EB", 4);
-	put16(s_blob + 4, 1);
+	put16(s_blob + 4, 2);
 	put16(s_blob + 6, 1);
 	put16(s_blob + 8, F3DS_ENGINE_I4);
-	put16(s_blob + 10, 2);
+	s_blob[10] = 2;   /* bands */
+	s_blob[11] = 2;   /* layers */
 	put32(s_blob + 12, 16);
 	put32(s_blob + 16, 1000);
 	put32(s_blob + 20, 2000);
+	static const int16_t values[2][2] = { { 1000, 2000 }, { 3000, 5000 } };
 	size_t at = 24;
-	for (int band = 0; band < 2; ++band) {
-		put32(s_blob + at, 16);
-		int16_t *pcm = (int16_t *)(s_blob + at + 4);
-		for (int i = 0; i < 16; ++i)
-			pcm[i] = (int16_t)(band ? 3000 : 1000);
-		at += 4 + 16 * 2;
-	}
+	for (int band = 0; band < 2; ++band)
+		for (int layer = 0; layer < 2; ++layer) {
+			put32(s_blob + at, 16);
+			int16_t *pcm = (int16_t *)(s_blob + at + 4);
+			for (int i = 0; i < 16; ++i)
+				pcm[i] = values[band][layer];
+			at += 4 + 16 * 2;
+		}
 	return at;
 }
 
-/* A one-band I4 bank holding a sine, for the synthesiser. */
-static size_t build_sine(void)
+/* A version-1 blob: one band, one layer, a sine. */
+static size_t build_sine_v1(void)
 {
 	memset(s_blob, 0, sizeof(s_blob));
 	memcpy(s_blob, "F3EB", 4);
@@ -69,11 +73,16 @@ static void format(void)
 	const size_t size = build_const();
 	F3DSEngineBank b;
 	CHECK(engine_bank_find(&b, s_blob, size, F3DS_ENGINE_I4));
-	CHECK(b.bands == 2 && b.rpm[0] == 1000 && b.rpm[1] == 2000);
-	CHECK(b.length[0] == 16 && b.length[1] == 16);
-	CHECK(b.pcm[0][0] == 1000 && b.pcm[1][0] == 3000);
+	CHECK(b.bands == 2 && b.layers == 2);
+	CHECK(b.rpm[0] == 1000 && b.rpm[1] == 2000);
+	CHECK(b.length[0][0] == 16 && b.length[1][1] == 16);
+	CHECK(b.pcm[0][0][0] == 1000 && b.pcm[1][1][0] == 5000);
+	/* The old one-layer format still reads. */
+	const size_t old = build_sine_v1();
+	CHECK(engine_bank_find(&b, s_blob, old, F3DS_ENGINE_I4));
+	CHECK(b.bands == 1 && b.layers == 1 && b.length[0][0] == 64);
 	/* Another engine has no bank here. */
-	CHECK(!engine_bank_find(&b, s_blob, size, F3DS_ENGINE_V8));
+	CHECK(!engine_bank_find(&b, s_blob, old, F3DS_ENGINE_V8));
 	/* Broken blobs are refused, never read out of bounds. */
 	uint8_t bad[128];
 	memcpy(bad, s_blob, sizeof(bad));
@@ -82,7 +91,10 @@ static void format(void)
 	CHECK(!engine_bank_find(&b, s_blob, 10, F3DS_ENGINE_I4));
 	CHECK(!engine_bank_find(&b, NULL, 0, F3DS_ENGINE_I4));
 	memcpy(bad, s_blob, sizeof(bad));
-	put16(bad + 10, 0); /* no bands */
+	bad[10] = 0; /* no bands */
+	CHECK(!engine_bank_find(&b, bad, sizeof(bad), F3DS_ENGINE_I4));
+	memcpy(bad, s_blob, sizeof(bad));
+	bad[11] = 9; /* more layers than the player holds */
 	CHECK(!engine_bank_find(&b, bad, sizeof(bad), F3DS_ENGINE_I4));
 	memcpy(bad, s_blob, sizeof(bad));
 	put16(bad + 6, 99); /* more entries than the blob holds */
@@ -100,30 +112,31 @@ static void playback(void)
 	const size_t size = build_const();
 	F3DSEngineBank b;
 	CHECK(engine_bank_find(&b, s_blob, size, F3DS_ENGINE_I4));
-	float phase[F3DS_BANK_BANDS] = { 0 };
-	/* At a band's RPM its own loop is heard, unshifted. */
-	CHECK(fabsf(engine_bank_sample(&b, phase, 1000.0f) - 1000.0f / 32768.0f) < 1e-6f);
-	CHECK(fabsf(phase[0] - 1.0f) < 1e-5f);
-	/* Halfway, the two loops are mixed halfway. */
-	CHECK(fabsf(engine_bank_sample(&b, phase, 1500.0f) - 2000.0f / 32768.0f) < 1e-6f);
+	float phase[PHASES] = { 0 };
+	/* At a band's RPM its own loop is heard, at the load's layer. */
+	CHECK(fabsf(engine_bank_sample(&b, phase, 1000.0f, 0.0f) - 1000.0f / 32768.0f) < 1e-6f);
+	CHECK(fabsf(engine_bank_sample(&b, phase, 1000.0f, 1.0f) - 2000.0f / 32768.0f) < 1e-6f);
+	CHECK(fabsf(engine_bank_sample(&b, phase, 1000.0f, 0.5f) - 1500.0f / 32768.0f) < 1e-6f);
+	/* Halfway between bands, everything is mixed halfway. */
+	CHECK(fabsf(engine_bank_sample(&b, phase, 1500.0f, 0.0f) - 2000.0f / 32768.0f) < 1e-6f);
+	CHECK(fabsf(engine_bank_sample(&b, phase, 1500.0f, 0.5f) - 2750.0f / 32768.0f) < 1e-6f);
 	/* Above the last band the last loop holds, played faster. */
-	const float top = engine_bank_sample(&b, phase, 10000.0f);
-	CHECK(fabsf(top - 3000.0f / 32768.0f) < 1e-6f);
-	CHECK(fabsf(phase[1] - 5.25f) < 1e-4f); /* 2000 rpm: +1, then clamped to 4x */
-	/* The position wraps inside the loop and stays in range. */
+	CHECK(fabsf(engine_bank_sample(&b, phase, 10000.0f, 0.0f) - 3000.0f / 32768.0f) < 1e-6f);
+	CHECK(fabsf(phase[1 * F3DS_BANK_LAYERS] - 7.0f) < 1e-4f);
+	/* The positions wrap inside the loops and stay in range. */
 	for (int i = 0; i < 1000; ++i) {
-		(void)engine_bank_sample(&b, phase, 2500.0f);
-		CHECK(phase[0] >= 0.0f && phase[0] < (float)b.length[0]);
-		CHECK(phase[1] >= 0.0f && phase[1] < (float)b.length[1]);
+		(void)engine_bank_sample(&b, phase, 2500.0f, 0.3f);
+		for (int k = 0; k < PHASES; ++k)
+			CHECK(phase[k] >= 0.0f && phase[k] < 16.0f);
 	}
-	/* Nonsense RPMs are finite. */
-	CHECK(isfinite(engine_bank_sample(&b, phase, -5.0f)));
-	CHECK(isfinite(engine_bank_sample(&b, phase, NAN)));
+	/* Nonsense inputs are finite. */
+	CHECK(isfinite(engine_bank_sample(&b, phase, -5.0f, 2.0f)));
+	CHECK(isfinite(engine_bank_sample(&b, phase, NAN, -1.0f)));
 }
 
 static void sampled_voice(void)
 {
-	const size_t size = build_sine();
+	const size_t size = build_sine_v1();
 	F3DSEngineBank b;
 	CHECK(engine_bank_find(&b, s_blob, size, F3DS_ENGINE_I4));
 	F3DSSynth s;

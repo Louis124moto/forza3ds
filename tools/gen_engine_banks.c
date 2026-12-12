@@ -22,6 +22,7 @@
 #define SETTLE 11025      /* discarded before the loop: filters and phases settle */
 #define TOTAL (SETTLE + LOOP + FADE)
 #define BANDS F3DS_BANK_BANDS
+#define LAYERS F3DS_BANK_LAYERS
 
 typedef struct {
 	int type, cylinders;
@@ -45,9 +46,9 @@ static const Family FAMILY[F3DS_ENGINE_COUNT] = {
 	[F3DS_ENGINE_W16] = { F3DS_ENGINE_W16, 16, 700.0f, 6800.0f },
 };
 
-static int16_t s_loop[F3DS_ENGINE_COUNT][BANDS][LOOP];
+static int16_t s_loop[F3DS_ENGINE_COUNT][BANDS][LAYERS][LOOP];
 
-static void render_loop(const Family *f, float rpm, int16_t *out)
+static void render_loop(const Family *f, float rpm, float load, int16_t *out)
 {
 	static int16_t buf[TOTAL];
 	F3DSSynth s;
@@ -58,7 +59,7 @@ static void render_loop(const Family *f, float rpm, int16_t *out)
 	p.rpm = rpm;
 	p.idleRpm = f->idle;
 	p.maxRpm = f->max;
-	p.load = 0.8f;
+	p.load = load;
 	p.cylinders = f->cylinders;
 	p.engineType = f->type;
 	p.displacementLitres = 2.5f;
@@ -98,10 +99,14 @@ int main(int argc, char **argv)
 		const Family *f = &FAMILY[t];
 		for (int b = 0; b < BANDS; ++b) {
 			const float share = (float)b / (float)(BANDS - 1);
-			render_loop(f, f->idle + (f->max - f->idle) * share, s_loop[t][b]);
-			for (int i = 0; i < LOOP; ++i) {
-				const int v = abs(s_loop[t][b][i]);
-				peak = v > peak ? v : peak;
+			for (int l = 0; l < LAYERS; ++l) {
+				/* Closed throttle, then open: the player blends them. */
+				const float load = l ? 0.9f : 0.15f;
+				render_loop(f, f->idle + (f->max - f->idle) * share, load, s_loop[t][b][l]);
+				for (int i = 0; i < LOOP; ++i) {
+					const int v = abs(s_loop[t][b][l][i]);
+					peak = v > peak ? v : peak;
+				}
 			}
 		}
 	}
@@ -117,14 +122,15 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	fwrite("F3EB", 1, 4, f);
-	put16(f, 1);
+	put16(f, 2);
 	put16(f, F3DS_ENGINE_COUNT);
 	unsigned long off = 8 + 8 * F3DS_ENGINE_COUNT;
 	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t) {
 		put16(f, (unsigned)FAMILY[t].type);
-		put16(f, BANDS);
+		fputc(BANDS, f);
+		fputc(LAYERS, f);
 		put32(f, off);
-		off += 4 * BANDS + BANDS * (4 + LOOP * 2 + 2);
+		off += 4 * BANDS + BANDS * LAYERS * (4 + LOOP * 2 + 2);
 	}
 	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t) {
 		const Family *fam = &FAMILY[t];
@@ -133,12 +139,13 @@ int main(int argc, char **argv)
 			const float rpm = fam->idle + (fam->max - fam->idle) * share;
 			put32(f, (unsigned long)(rpm + 0.5f));
 		}
-		for (int b = 0; b < BANDS; ++b) {
-			put32(f, LOOP);
-			for (int i = 0; i < LOOP; ++i)
-				put16(f, (unsigned)(int16_t)lrintf((float)s_loop[t][b][i] * gain));
-			put16(f, 0); /* pad to a 4-byte boundary */
-		}
+		for (int b = 0; b < BANDS; ++b)
+			for (int l = 0; l < LAYERS; ++l) {
+				put32(f, LOOP);
+				for (int i = 0; i < LOOP; ++i)
+					put16(f, (unsigned)(int16_t)lrintf((float)s_loop[t][b][l][i] * gain));
+				put16(f, 0); /* pad to a 4-byte boundary */
+			}
 	}
 	const int ok = !ferror(f);
 	fclose(f);
@@ -146,6 +153,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "gen_engine_banks: write failed\n");
 		return 1;
 	}
-	printf("gen_engine_banks: %d families x %d bands -> %s\n", F3DS_ENGINE_COUNT, BANDS, path);
+	printf("gen_engine_banks: %d families x %d bands x %d layers -> %s\n", F3DS_ENGINE_COUNT, BANDS, LAYERS, path);
 	return 0;
 }

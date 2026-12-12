@@ -186,7 +186,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		if (p->bank && p->bank->bands > 0) {
 			/* Sampled engine: the loops already carry the character of
 			 * the engine, only the level follows the load. */
-			e = engine_bank_sample(p->bank, s->bankPhase, s->rpm) * (0.55f + 0.45f * load);
+			e = engine_bank_sample(p->bank, s->bankPhase, s->rpm, load) * (0.55f + 0.45f * load);
 		} else if (electric) {
 			/* Inverter whine rising with the speed, nearly silent at a standstill. */
 			const float drive = 0.04f + 0.60f * revN + 0.30f * load * revN;

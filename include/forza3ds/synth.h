@@ -41,7 +41,7 @@ typedef struct {
 	float rpm, load, boost, wind, squeal, roll, scrub, thump, blowoff;
 	float splash, lpSplash;  /* spray and the hiss of a wet skid */
 	float lpEngine, lpEngine2, lpWind, lpRoll, hpPrev, lpOut;
-	float bankPhase[F3DS_BANK_BANDS]; /* sampled engine: per-band loop position */
+	float bankPhase[F3DS_BANK_BANDS * F3DS_BANK_LAYERS]; /* sampled engine: loop positions */
 	uint32_t rng;
 	bool primed;
 } F3DSSynth;

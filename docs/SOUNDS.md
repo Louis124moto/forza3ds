@@ -32,11 +32,12 @@ G.711 mu-law, end crossfaded into the start).
 
 ## Engine banks
 
-`data/eng_banks.bin` holds one bank per engine family (14 today): four 0.5 s mono
-16-bit loops at 22050 Hz, recorded at four RPM bands. At play time the player picks
-the two bands around the current RPM, crossfades them and shifts each loop's rate
-with the RPM; exhaust and intake levels only filter the result. The format is
-documented in `include/forza3ds/enginebank.h`.
+`data/eng_banks.bin` holds one bank per engine family (14 today): four RPM bands,
+each with two 0.5 s mono 16-bit loops at 22050 Hz (closed and open throttle). At
+play time the player picks the two bands around the current RPM, crossfades them,
+blends the two load layers and shifts each loop's rate with the RPM; exhaust and
+intake levels only filter the result. The format is documented in
+`include/forza3ds/enginebank.h`.
 
 The loops are generated, not recorded: `tools/gen_engine_banks.c` renders the same
 engine voice the game synthesises, folds each loop's end into its start and
