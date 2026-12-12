@@ -174,10 +174,46 @@ static void sampled_voice(void)
 	CHECK(sqrt(sum2 / 11025.0) / 32768.0 > 0.01);
 }
 
+/* The bank shipped in data/ must parse for every family and play in range:
+ * the generated asset is checked by the same tests as the player. */
+static void shipped_bank(void)
+{
+	FILE *f = fopen("data/eng_banks.bin", "rb");
+	CHECK(f != NULL);
+	if (!f)
+		return;
+	fseek(f, 0, SEEK_END);
+	const long size = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	uint8_t *blob = malloc((size_t)size);
+	CHECK(blob && fread(blob, 1, (size_t)size, f) == (size_t)size);
+	fclose(f);
+	if (!blob)
+		return;
+	float phase[PHASES] = { 0 };
+	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t) {
+		F3DSEngineBank b;
+		CHECKF(engine_bank_find(&b, blob, (size_t)size, t), "engine %d missing", t);
+		if (!engine_bank_find(&b, blob, (size_t)size, t))
+			continue;
+		CHECK(b.bands >= 1 && b.layers == F3DS_BANK_LAYERS);
+		for (int i = 0; i < 20000; ++i) {
+			const float rpm = 600.0f + 12400.0f * (float)(i % 1000) / 1000.0f;
+			const float s = engine_bank_sample(&b, phase, rpm, (float)(i % 100) / 100.0f);
+			if (!(s > -1.5f && s < 1.5f)) {
+				CHECKF(0, "engine %d out of range: %f", t, s);
+				break;
+			}
+		}
+	}
+	free(blob);
+}
+
 void test_enginebank(void)
 {
 	printf("enginebank\n");
 	format();
 	playback();
 	sampled_voice();
+	shipped_bank();
 }

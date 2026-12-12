@@ -1,13 +1,18 @@
 /* Renders the sampled engine banks of data/eng_banks.bin.
  *
- *     cc -O2 -Iinclude/forza3ds tools/gen_engine_banks.c \
- *        source/audio/synth.c source/vehicle/engines.c -lm -o gen_engine_banks
+ *     cc -O2 -Itests -Iinclude/forza3ds tools/gen_engine_banks.c \
+ *        source/audio/synth.c source/audio/enginebank.c source/vehicle/engines.c \
+ *        -lm -o gen_engine_banks
  *     ./gen_engine_banks data/eng_banks.bin
  *
- * Each engine family gets four seamless loops (one per RPM band), rendered by
- * the same voice the game synthesises, crossfaded end into start and
- * normalised together. Replacing these loops by real recordings later needs
- * no code change: only this tool and the blob are replaced.
+ * Each engine family gets four RPM bands, each with two load layers (closed
+ * and open throttle), rendered by the same voice the game synthesises. A loop
+ * holds a whole number of firing cycles and starts on a cycle boundary, so
+ * bands stay in phase when the player crossfades them; its end is folded into
+ * its start and the family is normalised together.
+ *
+ * Replacing these loops by real recordings later needs no code change: only
+ * this tool and the blob are replaced.
  */
 #include "synth.h"
 #include "engines.h"
@@ -17,12 +22,10 @@
 #include <math.h>
 
 #define RATE 22050
-#define LOOP 11025        /* 0.5 s at the mixer rate */
-#define FADE 2205         /* 0.1 s folded from the tail into the head */
-#define SETTLE 11025      /* discarded before the loop: filters and phases settle */
-#define TOTAL (SETTLE + LOOP + FADE)
 #define BANDS F3DS_BANK_BANDS
 #define LAYERS F3DS_BANK_LAYERS
+#define LOOP_MAX 13000
+#define TOTAL_MAX 26000
 
 typedef struct {
 	int type, cylinders;
@@ -46,11 +49,22 @@ static const Family FAMILY[F3DS_ENGINE_COUNT] = {
 	[F3DS_ENGINE_W16] = { F3DS_ENGINE_W16, 16, 700.0f, 6800.0f },
 };
 
-static int16_t s_loop[F3DS_ENGINE_COUNT][BANDS][LAYERS][LOOP];
+static int16_t s_loop[F3DS_ENGINE_COUNT][BANDS][LAYERS][LOOP_MAX];
+static int s_len[F3DS_ENGINE_COUNT][BANDS];
 
-static void render_loop(const Family *f, float rpm, float load, int16_t *out)
+/* How many samples one firing cycle lasts at this RPM. */
+static float firing_cycle(const Family *f, float rpm)
 {
-	static int16_t buf[TOTAL];
+	const F3DSEngineKind *kind = engine_kind(f->type);
+	const float hz = engine_is_electric(f->type) ? rpm * 6.0f / 60.0f
+		: rpm * (float)(f->cylinders > 0 ? f->cylinders : 4) * kind->pitch / 120.0f;
+	return RATE / fmaxf(hz, 20.0f);
+}
+
+/* Renders one loop of about half a second and returns its length. */
+static int render_loop(const Family *f, float rpm, float load, int16_t *out)
+{
+	static int16_t buf[TOTAL_MAX];
 	F3DSSynth s;
 	F3DSSynthParams p;
 	synth_init(&s);
@@ -67,16 +81,36 @@ static void render_loop(const Family *f, float rpm, float load, int16_t *out)
 	p.ambienceVolume = 0.0f;
 	p.grounded = 1;
 	p.surface = F3DS_SURFACE_ASPHALT;
-	synth_render(&s, &p, buf, TOTAL, RATE);
 
-	memcpy(out, buf + SETTLE, sizeof(int16_t) * LOOP);
+	const float cycle = firing_cycle(f, rpm);
+	int loopCycles = (int)(0.5f * (float)RATE / cycle + 0.5f);
+	if (loopCycles < 1)
+		loopCycles = 1;
+	int loop = (int)(cycle * (float)loopCycles + 0.5f);
+	if (loop > LOOP_MAX) { loop = LOOP_MAX; loopCycles = (int)((float)loop / cycle); }
+	if (loop < 512) { loop = 512; loopCycles = 1; }
+	int settleCycles = (int)(0.5f * (float)RATE / cycle + 0.5f);
+	if (settleCycles < 1)
+		settleCycles = 1;
+	int settle = (int)(cycle * (float)settleCycles + 0.5f);
+	int fade = loop / 4;
+	if (fade > 2205)
+		fade = 2205;
+	while (settle + loop + fade > TOTAL_MAX && settleCycles > 1) {
+		--settleCycles;
+		settle = (int)(cycle * (float)settleCycles + 0.5f);
+	}
+	synth_render(&s, &p, buf, settle + loop + fade, RATE);
+
+	memcpy(out, buf + settle, sizeof(int16_t) * (size_t)loop);
 	/* Equal-power fold of the tail into the head: the loop flows into itself. */
-	for (int i = 0; i < FADE; ++i) {
-		const float th = 0.5f * F3DS_PI * (float)i / (float)FADE;
+	for (int i = 0; i < fade; ++i) {
+		const float th = 0.5f * F3DS_PI * (float)i / (float)fade;
 		const float a = (float)out[i] * cosf(th);
-		const float b = (float)buf[SETTLE + LOOP + i] * sinf(th);
+		const float b = (float)buf[settle + loop + i] * sinf(th);
 		out[i] = (int16_t)(a + b);
 	}
+	return loop;
 }
 
 static void put16(FILE *f, unsigned v)
@@ -99,11 +133,15 @@ int main(int argc, char **argv)
 		const Family *f = &FAMILY[t];
 		for (int b = 0; b < BANDS; ++b) {
 			const float share = (float)b / (float)(BANDS - 1);
+			const float rpm = f->idle + (f->max - f->idle) * share;
 			for (int l = 0; l < LAYERS; ++l) {
 				/* Closed throttle, then open: the player blends them. */
-				const float load = l ? 0.9f : 0.15f;
-				render_loop(f, f->idle + (f->max - f->idle) * share, load, s_loop[t][b][l]);
-				for (int i = 0; i < LOOP; ++i) {
+				const int len = render_loop(f, rpm, l ? 0.9f : 0.15f, s_loop[t][b][l]);
+				if (l == 0)
+					s_len[t][b] = len;
+				else if (len != s_len[t][b])
+					fprintf(stderr, "gen_engine_banks: layers of different lengths\n");
+				for (int i = 0; i < len; ++i) {
 					const int v = abs(s_loop[t][b][l][i]);
 					peak = v > peak ? v : peak;
 				}
@@ -130,7 +168,10 @@ int main(int argc, char **argv)
 		fputc(BANDS, f);
 		fputc(LAYERS, f);
 		put32(f, off);
-		off += 4 * BANDS + BANDS * LAYERS * (4 + LOOP * 2 + 2);
+		unsigned long bankSize = 4 * BANDS;
+		for (int b = 0; b < BANDS; ++b)
+			bankSize += (unsigned long)LAYERS * (4 + (unsigned long)s_len[t][b] * 2);
+		off += bankSize;
 	}
 	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t) {
 		const Family *fam = &FAMILY[t];
@@ -141,10 +182,9 @@ int main(int argc, char **argv)
 		}
 		for (int b = 0; b < BANDS; ++b)
 			for (int l = 0; l < LAYERS; ++l) {
-				put32(f, LOOP);
-				for (int i = 0; i < LOOP; ++i)
+				put32(f, (unsigned long)s_len[t][b]);
+				for (int i = 0; i < s_len[t][b]; ++i)
 					put16(f, (unsigned)(int16_t)lrintf((float)s_loop[t][b][l][i] * gain));
-				put16(f, 0); /* pad to a 4-byte boundary */
 			}
 	}
 	const int ok = !ferror(f);
@@ -153,6 +193,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "gen_engine_banks: write failed\n");
 		return 1;
 	}
-	printf("gen_engine_banks: %d families x %d bands x %d layers -> %s\n", F3DS_ENGINE_COUNT, BANDS, LAYERS, path);
+	printf("gen_engine_banks: %d families x %d bands x %d layers -> %s\n",
+		F3DS_ENGINE_COUNT, BANDS, LAYERS, path);
 	return 0;
 }
