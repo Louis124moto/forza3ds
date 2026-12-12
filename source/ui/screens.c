@@ -395,6 +395,13 @@ static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 		const int y = MAP_Y + (int)((half - app->world.ramps[i].z) * scale);
 		canvas_fill(c, x - 1, y - 1, 3, 3, C_ACCENT);
 	}
+	for (int i = 0; i < app->regions.count; ++i) {
+		static const uint16_t tint[REGION_KINDS] = { C_TEXT, C_CYAN, C_GREEN, C_GREEN, C_YELLOW };
+		const F3DSRegion *g = &app->regions.region[i];
+		const char letter[2] = { "ACPFM"[g->kind], 0 };
+		canvas_text(c, MAP_X + (int)((half - g->x) * scale) - 3, MAP_Y + (int)((half - g->z) * scale) - 4, 1,
+			tint[g->kind], letter);
+	}
 	for (int i = 0; i < app->world.siteCount; ++i) {
 		const float x = MAP_X + (half - app->world.sites[i].x) * scale;
 		const float y = MAP_Y + (half - app->world.sites[i].z) * scale;
@@ -466,6 +473,14 @@ static void draw_map(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 200, 194, 1, C_TEXT, "Ici :");
 		canvas_text(c, 200, 206, 1, C_GREEN,
 			world_biome_name(world_biome(&app->world, app->car.pos.x, app->car.pos.z)));
+		const int rg = region_at(&app->regions, app->car.pos.x, app->car.pos.z);
+		if (rg >= 0) {
+			char line[16];
+			canvas_text(c, 200, 218, 1, C_CYAN, region_kind_name(app->regions.region[rg].kind));
+			const char *of = strstr(app->regions.region[rg].name, " de ");
+			snprintf(line, sizeof(line), "%.15s", of ? of + 1 : "");
+			canvas_text(c, 200, 229, 1, C_DIM, line);
+		}
 	}
 }
 
@@ -644,6 +659,11 @@ static void draw_race_menu(F3DSCanvas *c, const F3DSApp *app)
 		snprintf(buf, sizeof(buf), "Record : %s%s", t, best ? "  (fantôme)" : "");
 	}
 	canvas_text(c, 18, 198, 1, C_YELLOW, buf);
+	const int rg = region_at(&app->regions, course->startX, course->startZ);
+	if (rg >= 0) {
+		snprintf(buf, sizeof(buf), "Région : %.28s", app->regions.region[rg].name);
+		canvas_text(c, 18, 226, 1, C_CYAN, buf);
+	}
 	canvas_text(c, 18, 212, 1, C_DIM,
 		course->kind == COURSE_DRIFT ? "Angle x vitesse x enchaînement." :
 		course->kind == COURSE_RALLY ? "Terre et gravier, peu d'adhérence." :
@@ -756,8 +776,9 @@ static void draw_race_hud(F3DSCanvas *c, const F3DSApp *app)
 }
 
 /* Next turn as an arrow with its distance, and what is left of the trip. */
-static void gps_hud(F3DSCanvas *c, const F3DSGps *g)
+static void gps_hud(F3DSCanvas *c, const F3DSApp *app)
 {
+	const F3DSGps *g = &app->gps;
 	const float x = 206.0f, y = 139.0f;
 	if (g->lost) {
 		canvas_text(c, 200, 134, 1, C_ACCENT, "Hors route");
@@ -781,6 +802,13 @@ static void gps_hud(F3DSCanvas *c, const F3DSGps *g)
 	canvas_text(c, 218, 134, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "%.1fkm", g->remaining / 1000.0f);
 	canvas_text(c, 268, 134, 1, C_YELLOW, buf);
+	const int rg = region_at(&app->regions, g->destX, g->destZ);
+	if (rg >= 0)
+	{
+		char kind[13];
+		snprintf(kind, sizeof(kind), "%.12s", region_kind_name(app->regions.region[rg].kind));
+		canvas_text(c, 218, 146, 1, C_DIM, kind);
+	}
 }
 
 static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
@@ -792,6 +820,13 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		char buf[16];
 		snprintf(buf, sizeof(buf), "%d FPS", app->loop.fps);
 		canvas_text(c, 4, 4, 1, C_YELLOW, buf);
+	}
+	if (app->regionBanner > 0.0f && app->regionNow >= 0 && app->regionNow < app->regions.count) {
+		char name[40];
+		snprintf(name, sizeof(name), "%.36s", app->regions.region[app->regionNow].name);
+		const int w = (int)strlen(name) * 8;
+		canvas_fill(c, (CANVAS_W - w) / 2 - 6, 24, w + 12, 16, C_BLACK);
+		canvas_text(c, (CANVAS_W - w) / 2, 28, 1, C_TEXT, name);
 	}
 	if (!app->settings.showHud) {
 		canvas_text(c, 76, 225, 1, C_LINE, "START : pause");
@@ -881,7 +916,7 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		}
 		car_marker(c, 256.0f + zoom * (u - floorf(u)), 68.0f + zoom * (v - floorf(v)), car->yaw, 11.0f);
 		if (app->gps.active && !app->race.active)
-			gps_hud(c, &app->gps);
+			gps_hud(c, app);
 		else if (!app->race.active)
 			canvas_text(c, 200, 134, 1, C_CYAN,
 				world_biome_name(world_biome(&app->world, car->pos.x, car->pos.z)));

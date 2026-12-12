@@ -10,6 +10,7 @@
 #include "mapimage.h"
 #include "settings.h"
 #include "weather.h"
+#include "region.h"
 #include "ambience.h"
 #include "synth.h"
 #include "physics.h"
@@ -96,6 +97,9 @@ typedef struct {
 	bool netReady;
 	F3DSGps gps;               /* route to the destination picked on the map */
 	bool gpsReady;
+	F3DSRegions regions;       /* named regions of the island */
+	int regionNow;             /* the one the car is in, -1 before the first look */
+	float regionBanner;        /* s left to show its name */
 	float mapCursorX, mapCursorZ; /* picked place while the map has the input */
 	F3DSTraffic traffic;
 	F3DSOtherCar others[OTHERS_MAX]; /* traffic, opponents and ghost, as drawn */

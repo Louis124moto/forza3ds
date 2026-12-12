@@ -7,6 +7,7 @@
 #include "app.h"
 #include "race.h"
 #include "gps.h"
+#include "region.h"
 
 #define DT (1.0f / 60.0f)
 
@@ -65,6 +66,41 @@ static void courses(void)
 
 static void player_at(F3DSVehicleState *car, const F3DSRace *r, float dist);
 static void drift_play(void);
+static void regions_test(void)
+{
+	F3DSRegions r, again;
+	CHECK(regions_build(&r, &s_world) >= 2);
+	CHECK(regions_build(&again, &s_world) == r.count);
+	CHECK(r.count <= REGION_MAX);
+	bool kinds[REGION_KINDS] = { false };
+	for (int i = 0; i < r.count; ++i) {
+		CHECK(!strcmp(r.region[i].name, again.region[i].name) && r.region[i].kind == again.region[i].kind);
+		CHECK(r.region[i].kind >= 0 && r.region[i].kind < REGION_KINDS && r.region[i].name[0] != '\0');
+		CHECK(fabsf(r.region[i].x) < s_world.half && fabsf(r.region[i].z) < s_world.half);
+		kinds[r.region[i].kind] = true;
+		for (int j = 0; j < i; ++j)
+			CHECK(strcmp(r.region[i].name, r.region[j].name) != 0);
+		/* A region's own centre lies in it. */
+		CHECK(region_at(&r, r.region[i].x, r.region[i].z) == i);
+	}
+	int distinct = 0;
+	for (int k = 0; k < REGION_KINDS; ++k)
+		distinct += kinds[k];
+	CHECKF(distinct >= 2, "only %d kinds of region", distinct);
+	/* Mixing: pure at a centre, half way on the border between two. */
+	const F3DSRegionMix at = region_mix(&r, r.region[0].x, r.region[0].z);
+	CHECK(at.a == 0 && at.t == 0.0f);
+	float seen = 0.0f;
+	for (float x = -s_world.half; x < s_world.half; x += 60.0f) {
+		const F3DSRegionMix m = region_mix(&r, x, 0.0f);
+		CHECK(m.a >= 0 && m.t >= 0.0f && m.t <= 0.5f);
+		seen = fmaxf(seen, m.t);
+	}
+	CHECK(seen > 0.05f);
+	for (int k = 0; k < REGION_KINDS; ++k)
+		CHECK(region_kind_name(k)[0] != '\0');
+}
+
 static void drift_tests(void)
 {
 	CHECK(drift_score_from_record(drift_record_value(1234.0f)) == 1234);
@@ -571,6 +607,7 @@ void test_race(void)
 	scenery_reset(&s_scenery, &s_world, false);
 	courses();
 	drift_tests();
+	regions_test();
 	gps_tests();
 	if (s_list.count > 0) {
 		logic(&s_list.course[0]);

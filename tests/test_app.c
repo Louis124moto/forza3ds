@@ -1009,6 +1009,17 @@ static void gps_flow(const char *dir)
 	for (int i = 0; i < 10 && a.gps.active; ++i) frame(&a, 0, 0, FRAME);
 	CHECK(!a.gps.active);
 	draw_checked(&a);
+	/* Regions: the name shows on entering one, then goes. */
+	CHECK(a.regions.count >= 2 && a.regionNow >= 0);
+	const int other = (a.regionNow + 1) % a.regions.count;
+	a.car.pos.x = a.regions.region[other].x;
+	a.car.pos.z = a.regions.region[other].z;
+	a.car.vx = a.car.vz = a.car.speed = 0.0f;
+	frame(&a, 0, 0, FRAME);
+	CHECK(a.regionNow == other && a.regionBanner > 3.0f);
+	draw_checked(&a);
+	for (int i = 0; i < 160 && a.regionBanner > 0.0f; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.regionBanner <= 0.0f);
 	app_free(&a);
 }
 

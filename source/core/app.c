@@ -417,6 +417,9 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	app->netReady = roadnet_build(&app->net, &app->world);
 	if (app->netReady)
 		app->gpsReady = gps_init(&app->gps, &app->net);
+	regions_build(&app->regions, &app->world);
+	app->regionNow = -1;
+	app->regionBanner = 0.0f;
 	traffic_init(&app->traffic, &app->world, &app->net, seed);
 	app->otherCount = 0;
 	race_stop(&app->race);
@@ -797,6 +800,20 @@ static void refresh_wreck_marks(F3DSApp *app)
 			app->wreckMarkCount++;
 		}
 	touch(app);
+}
+
+/* Entering another region shows its name for a few seconds. */
+static void region_tick(F3DSApp *app, float dt)
+{
+	if (app->regionBanner > 0.0f)
+		app->regionBanner -= dt;
+	if (app->regions.count <= 0)
+		return;
+	const int now = region_at(&app->regions, app->car.pos.x, app->car.pos.z);
+	if (now != app->regionNow) {
+		app->regionNow = now;
+		app->regionBanner = 4.0f;
+	}
 }
 
 /* The navigation follows the car; reaching the destination ends it. */
@@ -1687,6 +1704,8 @@ static void update_drive(F3DSApp *app, int steps)
 	}
 	if (steps > 0 && !app->race.active)
 		gps_tick(app, steps * app->loop.dt);
+	if (steps > 0)
+		region_tick(app, steps * app->loop.dt);
 	if (steps > 0) {
 		app->car.impact = impact;
 		app->car.hit = hit;
