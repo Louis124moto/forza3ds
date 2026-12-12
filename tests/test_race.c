@@ -96,6 +96,7 @@ static void drift_play(void)
 	F3DSGroundRef ref = { &s_world, 1e9f };
 	CHECK(race_start(&s_race, &s_world, &s_net, c, RACE_MODE_RACE, 3, RACE_MEDIUM, 0, s_records, &ref, 0.0f));
 	CHECK(s_race.mode == RACE_MODE_TRIAL && s_race.driftScore == 0.0f);
+	CHECK(s_race.racerCount == 0);                      /* nobody to slide against */
 	player_at(&car, &s_race, s_race.startLine - 6.0f);
 	for (int i = 0; i < (int)(COUNTDOWN_SECONDS / DT) + 2; ++i)
 		race_update(&s_race, &s_scenery, &def, &car, s_records, 0.0f, DT);

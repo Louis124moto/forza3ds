@@ -596,7 +596,8 @@ bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F
 		return false;
 	}
 
-	const int count = mode == RACE_MODE_RACE ? (opponents < 0 ? 0 : opponents > RACE_AI_MAX ? RACE_AI_MAX : opponents) : 0;
+	/* Drift is a solo trial (r->mode), even when asked for as a race. */
+	const int count = r->mode == RACE_MODE_RACE ? (opponents < 0 ? 0 : opponents > RACE_AI_MAX ? RACE_AI_MAX : opponents) : 0;
 	const int slots = count + 1, rows = (slots + 1) / 2;
 	r->startLine = 12.0f + GRID_ROW * (float)rows;
 	if (r->startLine > r->route.length * 0.3f)
