@@ -82,6 +82,25 @@ static void drift_tests(void)
 	}
 }
 
+static void tyres_by_surface(void)
+{
+	for (int k = 0; k < COURSE_KINDS; ++k) {
+		const int ci = course_nth_of_kind(&s_list, k, 0);
+		if (ci < 0)
+			continue;
+		F3DSGroundRef ref = { &s_world, 1e9f };
+		CHECK(race_start(&s_race, &s_world, &s_net, &s_list.course[ci], RACE_MODE_RACE, 2, RACE_MEDIUM, 0, s_records, &ref, 0.0f));
+		for (int i = 0; i < s_race.racerCount; ++i) {
+			F3DSVehicleDef stock;
+			catalog_def(s_race.racer[i].carId, &stock);
+			if (k == COURSE_RALLY)
+				CHECK(s_race.racer[i].def.tireType == F3DS_TIRE_RALLY);
+			else
+				CHECK(s_race.racer[i].def.tireType == stock.tireType);
+		}
+	}
+}
+
 static void drift_play(void)
 {
 	const int ci = course_nth_of_kind(&s_list, COURSE_DRIFT, 0);
@@ -569,6 +588,7 @@ void test_race(void)
 		behaviour(c);
 	}
 	drift_play();
+	tyres_by_surface();
 	/* Records on disk. */
 	F3DSRecords *a = calloc(1, sizeof(*a)), *b = calloc(1, sizeof(*b));
 	float ghost[3][3] = { { 1, 2, 3 }, { 4, 5, 6 }, { 7, 8, 9 } };

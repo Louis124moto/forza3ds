@@ -85,7 +85,7 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [x] Anticipation des collisions (freinage si temps avant choc < 1,6 s), erreurs contrôlées (survitesse de 14 % pendant 1,2 s, fréquence selon le niveau), récupération après sortie de route (retour progressif à ≤ 14 m/s avant le repositionnement existant).
 - [x] Même base physique que le joueur : l'IA ne modifie que sa ligne (≈ 1,6 m/s latéral) et un plafond de vitesse ; aucune adhérence ni puissance ajoutée.
 - [x] Épreuves de rallye : spéciales chronométrées de 1,2 à 7 km, ≥ 60 % de terre/gravier, avec checkpoints, départ/arrivée nommés, résultats et records (voir « disciplines » ci-dessous). Validé sur PC seulement.
-- [ ] Adapter trajectoires, pneus et réglages aux surfaces.
+- [x] Adaptation de l'IA aux surfaces : limites de virage selon l'adhérence par surface et par pneu (existant), vitesse des rivaux réduite en rallye/montagne, pneus rallye montés quand la route est à ≥ 50 % de terre (test tyres_by_surface). Pas de réglages de suspension par surface ; validé sur PC seulement.
 - [x] Drift (score) et montagne (montée chronométrée) en complément des courses point-à-point.
 - [ ] Tester le nombre maximal d'adversaires sur New 3DS réelle.
 

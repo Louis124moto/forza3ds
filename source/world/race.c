@@ -644,6 +644,9 @@ bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F
 		a->carId = chosen[i];
 		a->paint = rng_int(&rng, F3DS_PAINT_COUNT);
 		catalog_def(a->carId, &a->def);
+		/* On a route that is mostly dirt the driver fits rally tyres, as a player could. */
+		if (dirt_share(&r->route) >= 0.5f)
+			a->def.tireType = F3DS_TIRE_RALLY;
 		a->limit = malloc(sizeof(float) * (size_t)r->route.count);
 		if (!a->limit) {
 			race_stop(r);
