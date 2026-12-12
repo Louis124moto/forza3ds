@@ -237,6 +237,24 @@ static void hurt(F3DSVehicleState *car, float tw, float wb, float ax, float az, 
 		car->damage[i] = clampf(car->damage[i] + total * w[i] / sum, 0.0f, 1.0f);
 }
 
+/* One blow on the bodywork. The corner nearest the contact takes the
+ * mechanical damage, and the panel bends by the very amount it just took, so
+ * the dents the player sees are the mechanical state, not a parallel story:
+ * repair the damage and the dents go with it. A knock too light to bend a
+ * corner still leaves a cosmetic mark. */
+static void bend(F3DSVehicleState *car, const Body *b, float ax, float az,
+	float pushX, float pushZ, float speed)
+{
+	const float dmg = speed >= DAMAGE_AT ? fminf((speed - DAMAGE_AT) * 0.02f, 0.30f) : 0.0f;
+	if (dmg > 0.0f) {
+		hurt(car, b->tw, b->wb, ax, az, dmg);
+		dent_add_patch(car, ax, az, pushX, pushZ, dmg * 1.5f + 0.02f,
+			fminf(0.45f + 0.05f * speed, 1.4f));
+	} else if (speed > 0.0f) {
+		dent_add(car, ax, az, pushX, pushZ, speed);
+	}
+}
+
 /* n: unit normal pointing out of the obstacle, depth: penetration, dt: the
  * frame the penetration happened over. "other", when given, is the car that
  * was hit rather than the ground: it shares the impulse, turning about its
@@ -337,16 +355,18 @@ static float respond(Body *b, float px, float pz, float nx, float nz, float dept
 	const FVec3 at = basis_to_body(&b->basis, fvec3(px + nx * depth - car->pos.x, 0.0f,
 		pz + nz * depth - car->pos.z));
 	const FVec3 push = basis_to_body(&b->basis, fvec3(nx, 0.0f, nz));
-	dent_add(car, at.x, at.z, push.x, push.z, closing);
-	if (closing >= DAMAGE_AT)
-		hurt(car, b->tw, b->wb, at.x, at.z, fminf((closing - DAMAGE_AT) * 0.02f, 0.30f));
+	bend(car, b, at.x, at.z, push.x, push.z, closing);
 
 	/* Grinding along the surface tears the bodywork too, in proportion to
 	 * the friction that rubs it, and shakes the car while it lasts. */
 	const float slide = fabsf(vt);
 	const float work = fabsf(jt) * slide;
 	if (slide > SCRAPE_AT && work > 0.0f) {
-		hurt(car, b->tw, b->wb, at.x, at.z, fminf(work * SCRAPE_DMG, 0.05f));
+		const float worn = fminf(work * SCRAPE_DMG, 0.05f);
+		hurt(car, b->tw, b->wb, at.x, at.z, worn);
+		/* The wear shows: a long rub leaves a patch at least as visible
+		 * as the corner damage it just added. */
+		dent_add_patch(car, at.x, at.z, push.x, push.z, worn * 1.8f, 0.7f);
 		car->impact = fmaxf(car->impact, fminf(slide * SCRAPE_SHAKE, 6.0f));
 	}
 
@@ -497,9 +517,7 @@ void collision_injure(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3
 	const FVec3 at = basis_to_body(&b.basis,
 		fvec3(hit->px - car->pos.x, 0.0f, hit->pz - car->pos.z));
 	const FVec3 push = basis_to_body(&b.basis, fvec3(hit->nx, 0.0f, hit->nz));
-	dent_add(car, at.x, at.z, push.x, push.z, hit->speed);
-	if (hit->speed >= DAMAGE_AT)
-		hurt(car, b.tw, b.wb, at.x, at.z, fminf((hit->speed - DAMAGE_AT) * 0.02f, 0.30f));
+	bend(car, &b, at.x, at.z, push.x, push.z, hit->speed);
 	car->impact = fmaxf(car->impact, hit->speed);
 	/* The strongest contact of the frame is what the sparks read. */
 	if (hit->speed + hit->slide > car->hit.speed + car->hit.slide)

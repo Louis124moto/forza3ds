@@ -12,15 +12,16 @@ float dent_worst(const F3DSVehicleState *s)
 	return worst;
 }
 
-void dent_add(F3DSVehicleState *s, float x, float z, float pushX, float pushZ, float speed)
+void dent_add_patch(F3DSVehicleState *s, float x, float z, float pushX, float pushZ,
+	float depth, float radius)
 {
-	if (speed < MIN_SPEED || !isfinite(x + z + pushX + pushZ + speed))
+	if (!(depth > 0.0f) || !isfinite(x + z + pushX + pushZ + depth + radius))
 		return;
 	const float len = sqrtf(pushX * pushX + pushZ * pushZ);
 	if (len < 1e-4f)
 		return;
-	const float depth = fminf((speed - MIN_SPEED) * 0.03f + 0.02f, 0.30f);
-	const float radius = fminf(0.45f + 0.05f * speed, 1.4f);
+	depth = fminf(depth, DEPTH_MAX);
+	radius = clampf(radius, 0.2f, 1.4f);
 	F3DSDent *hit = NULL;
 	for (int i = 0; i < s->dentCount; ++i) {
 		const float dx = s->dent[i].x - x, dz = s->dent[i].z - z;
@@ -47,6 +48,15 @@ void dent_add(F3DSVehicleState *s, float x, float z, float pushX, float pushZ, f
 				hit = &s->dent[i];
 	}
 	*hit = (F3DSDent){ x, z, pushX / len, pushZ / len, depth, radius };
+}
+
+void dent_add(F3DSVehicleState *s, float x, float z, float pushX, float pushZ, float speed)
+{
+	if (speed < MIN_SPEED || !isfinite(speed))
+		return;
+	const float depth = fminf((speed - MIN_SPEED) * 0.03f + 0.02f, 0.30f);
+	const float radius = fminf(0.45f + 0.05f * speed, 1.4f);
+	dent_add_patch(s, x, z, pushX, pushZ, depth, radius);
 }
 
 static float hash01(uint32_t i)

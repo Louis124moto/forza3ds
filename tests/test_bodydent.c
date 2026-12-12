@@ -40,6 +40,23 @@ static void dents(void)
 	CHECK(s.dentCount == F3DS_DENTS);
 }
 
+static void patch(void)
+{
+	F3DSVehicleState s;
+	memset(&s, 0, sizeof(s));
+	/* A slow rub can leave a small patch even without one fast blow. */
+	dent_add_patch(&s, 1.0f, -1.0f, 1.0f, 0.0f, 0.08f, 0.6f);
+	CHECK(s.dentCount == 1 && fabsf(s.dent[0].depth - 0.08f) < 1e-5f);
+	CHECK(fabsf(s.dent[0].nx - 1.0f) < 1e-4f && s.dent[0].nz == 0.0f);
+	const float first = s.dent[0].depth;
+	dent_add_patch(&s, 1.05f, -1.0f, 1.0f, 0.0f, 0.08f, 0.6f);
+	CHECK(s.dentCount == 1 && s.dent[0].depth > first);
+	dent_add_patch(&s, 1.0f, -1.0f, 1.0f, 0.0f, 0.0f, 0.6f);
+	dent_add_patch(&s, NAN, 0.0f, 1.0f, 0.0f, 0.1f, 0.6f);
+	dent_add_patch(&s, 0.0f, 0.0f, 0.0f, 0.0f, 0.1f, 0.6f);
+	CHECK(s.dentCount == 1);
+}
+
 static void crumple(void)
 {
 	F3DSVertex src[3] = { vertex(0.0f, 0.5f, 2.0f), vertex(0.2f, 0.5f, 2.3f), vertex(0.0f, 0.5f, -2.0f) }, dst[3];
@@ -70,6 +87,7 @@ static void room(void)
 void test_bodydent(void)
 {
 	dents();
+	patch();
 	crumple();
 	room();
 }

@@ -4,6 +4,7 @@
 #include "test.h"
 #include <math.h>
 #include <string.h>
+#include "bodydent.h"
 #include "catalog.h"
 #include "physics.h"
 
@@ -432,6 +433,8 @@ static void grind(void)
 	CHECKF(r.car.vz < 15.0f, "the rub only took it to %f", r.car.vz);
 	CHECKF(damage > 0.05f, "worn down to %f", damage);
 	CHECKF(r.car.impact > 3.0f, "shaken only to %f", r.car.impact);
+	CHECKF(r.car.dentCount > 0 && dent_worst(&r.car) > 0.005f,
+		"the rub left no mark (%d dents, worst %f)", r.car.dentCount, dent_worst(&r.car));
 	CHECK(box_penetration(&r, &wall) < 0.06f);
 }
 
@@ -640,6 +643,42 @@ static void pair(void)
 	CHECK(headHit.speed > 20.0f);
 }
 
+/* The dents the player sees are the mechanical damage itself: a corner bent
+ * by a blow shows a dent of matching depth, a light knock only a cosmetic
+ * mark, and repairing the car clears both together. */
+static void synced(void)
+{
+	Rig r = rig(0);
+	float hw, hl;
+	footprint_size(&r, &hw, &hl);
+	(void)hw;
+	const F3DSCollider wall = { 0.0f, 20.0f, 6.0f, 0.2f, 0.0f, 0.0f, 3.0f,
+		F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
+	r.car.pos.z = wall.z - wall.hz - hl + 0.05f;   /* nose 5 cm inside */
+	physics_set_speed(&r.def, &r.car, 30.0f);
+	F3DSHit hit = { 0 };
+	CHECK(collision_resolve_hit(&r.def, &r.car, &wall, 1, DT, &hit));
+	float total = 0.0f;
+	for (int i = 0; i < 4; ++i)
+		total += r.car.damage[i];
+	printf("  synced: damage %.2f, dent %d, worst %.3f m\n", total, r.car.dentCount,
+		dent_worst(&r.car));
+	CHECK(total > 0.1f && r.car.dentCount > 0);
+	/* Every dent comes from damage taken, never deeper than the damage that
+	 * made it: no visual wound without a mechanical one behind it. */
+	CHECKF(dent_worst(&r.car) <= total * 1.5f + 0.05f, "dent %.3f for damage %.2f",
+		dent_worst(&r.car), total);
+	/* A knock under the damage threshold only marks the paint. */
+	Rig soft = rig(0);
+	soft.car.pos.z = wall.z - wall.hz - hl + 0.05f;
+	physics_set_speed(&soft.def, &soft.car, 3.0f);
+	CHECK(collision_resolve_hit(&soft.def, &soft.car, &wall, 1, DT, &hit));
+	float softDamage = 0.0f;
+	for (int i = 0; i < 4; ++i)
+		softDamage += soft.car.damage[i];
+	CHECK(softDamage == 0.0f && soft.car.dentCount > 0);
+}
+
 void test_collision(void)
 {
 	printf("collision\n");
@@ -659,4 +698,5 @@ void test_collision(void)
 	struck();
 	pair();
 	spin();
+	synced();
 }
