@@ -23,7 +23,7 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 | Système | État du code | Travail restant / validation |
 |---|---|---|
 | Physique | Simulation 6-DOF, quatre roues, pneus combinés, suspensions, transmission, aides, appui aérodynamique et poussée latérale, camber et trainée d'alignement (11/12), collisions réalistes par matériau et à deux corps (12/12) | Reste les tests console |
-| Collisions | Empreinte en boîte orientée, contacts multiples en deux passes, parcours anti-traversée, matériaux d'impact (béton, bois, pierre, métal), restitution avec écrasement, friction de contact sous pression, raclement (dégâts et secousse), réponse à deux corps à impulsion partagée et lacet, effets par matériau et intensité | Validation console ; mesurer le coût CPU des contacts et des bursts sur New 3DS |
+| Collisions | Empreinte en boîte orientée, contacts multiples en deux passes, parcours anti-traversée, matériaux d'impact (béton, bois, pierre, métal), restitution avec écrasement, friction de contact sous pression, raclement (dégâts et secousse), point d'appui au coin sur choc oblique, réponse à deux corps à impulsion partagée et lacet, effets par matériau et intensité | Validation console ; mesurer le coût CPU des contacts et des bursts sur New 3DS |
 | Dégâts carrosserie | Bosses visuelles par impact et persistance en Progression | Améliorer et synchroniser avec dégâts mécaniques |
 | Dégâts roues/suspensions | Débattement perdu, ressort/amortisseur affaiblis, toe et camber pilotés par le coin touché ; réparation et sauvegarde en Progression (11/12) | Validation console |
 | GPS | Carte, destinations, réseau routier et routes de course | Itinéraire libre, guidage et recalcul |
@@ -519,6 +519,12 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Effets par matériau et intensité : étincelles chaudes du métal, éclats de bois, de pierre ou de béton, poussière de béton sur choc léger, entraînés par la direction de glissement ; un seul burst par frame au contact le plus fort, lu depuis car->hit (test « blow » dans tests/test_effects.c).
 - [x] Tests déterministes dédiés : bounce, crush, matter, grind, squeeze, struck, pair, spin (tests/test_collision.c), blow (tests/test_effects.c), bump (tests/test_race.c). Chaque mécanisme a été cassé volontairement (14 mutations) et la suite tombe à chaque fois, puis le code restauré. Suite complète : 2 639 115 vérifications, 0 échec (PC uniquement).
 - [ ] Validation console : coût CPU des contacts à deux corps et des bursts non mesuré sur New 3DS réelle.
+
+## Ajouts du 12/12 (chocs obliques : point d'appui)
+- [x] Point d'appui réel : la réaction est prise au coin de la carrosserie qui touche, et non à la projection du centre sur la normale. Un choc en biais pousse donc sur un bras qui fait pivoter le nez le long du mur ; bien droit, le contact reste au milieu de la face (fondu CORNER_BLEND à 0,75 sur l'angle, quelques flops par contact). Avant, dès ~30° par rapport au mur, la friction au coin donnait un couple de sens opposé et la voiture faisait un tête-à-queue.
+- [x] Test « oblique » (tests/test_collision.c) : 30° et 50° par rapport au mur à 18 m/s. Le premier coup de lacet est positif (+1,7 et +1,6 rad/s), la voiture pivote de +26° et +42° le long du mur, garde 16,5 et 10,5 m/s, pic sous 1,8 rad/s. Sur l'ancien code le test échoue 7 fois (premier coup −3,3 / −4,2 rad/s, tête-à-queue à +95° / +172°, voiture arrêtée ou repartie en arrière).
+- [ ] Chocs quasi frontaux (≥ 60° par rapport au mur) : la voiture peut encore repartir en rotation ; c'est un choc violent assumé, pas le défaut de glissade signalé.
+- [ ] Validation console : le comportement et le coût (quelques flops par contact) ne sont pas vérifiés sur New 3DS réelle.
 
 ## Ajouts du 12/12 (navigation GPS)
 - [x] Navigation : gps_set_destination / gps_update (source/world/gps.c), testée sur PC : routes sur 12 parcours conduits point par point (progression croissante, distance restante décroissante, arrivée), côté des virages comparé à la géométrie de la route (seulement pour les virages nets : les S peuvent se lire dans les deux sens), refus sans route, recalcul après sortie de route, annulation. Écran de test d'application : choix sur la carte, annulation, arrivée automatique.

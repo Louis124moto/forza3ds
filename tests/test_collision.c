@@ -274,6 +274,55 @@ static void corner(void)
 	CHECK(r.car.pos.z < 6.0f && r.car.pos.x < 2.2f);
 }
 
+/* Driving into a wall at an angle: the front corner meets it. The blow must
+ * turn the car along the wall (it glances off) instead of catching the nose
+ * and spinning the car the other way. */
+static void oblique(void)
+{
+	const float fromWall[2] = { 30.0f, 50.0f };
+	const float deg = 3.14159265f / 180.0f;
+	for (int k = 0; k < 2; ++k) {
+		/* A long building face at z = 32, so the car can run along it. */
+		const F3DSCollider wall = { 0.0f, 42.0f, 200.0f, 10.0f, 0.0f, 0.0f, 3.0f,
+			F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
+		Rig r = rig(0);
+		const float th = (90.0f - fromWall[k]) * deg;   /* heading from the normal */
+		physics_place(&r.def, &r.car, NULL,
+			fvec3(-sinf(th) * 10.0f, 0.0f, 32.0f - cosf(th) * 10.0f), th);
+		physics_set_speed(&r.def, &r.car, 18.0f);
+		r.car.gear = 3;
+		r.in.throttle = 1.0f;
+		float peak = 0.0f, first = 0.0f;
+		bool met = false;
+		/* A second and a half: the blow and the glance that follows it. */
+		for (int i = 0; i < 90; ++i) {
+			const FVec3 from = r.car.pos;
+			physics_step(&r.def, &r.car, &r.in, NULL, DT);
+			if (collision_resolve_swept(&r.def, &r.car, &wall, 1, from, DT) && !met) {
+				met = true;
+				first = r.car.yawRate;
+			}
+			peak = fmaxf(peak, fabsf(r.car.yawRate));
+			CHECK(finite_car(&r.car));
+		}
+		float turn = r.car.yaw - th;
+		while (turn > 3.14159265f) turn -= 6.2831853f;
+		while (turn < -3.14159265f) turn += 6.2831853f;
+		turn /= deg;
+		printf("  oblique %.0f deg from the wall: first blow %+.1f rad/s, turned %+.0f, kept %.1f m/s, peak %.1f\n",
+			fromWall[k], first, turn, r.car.speed, peak);
+		/* The wall turns the nose along itself, not the other way round. */
+		CHECK(met);
+		CHECKF(first > 0.1f, "%.0f deg: the blow hooked the nose (%+.1f rad/s)",
+			fromWall[k], first);
+		CHECKF(turn > 5.0f, "%.0f deg: did not glance along the wall (%+.0f)", fromWall[k], turn);
+		CHECKF(turn < 80.0f, "%.0f deg: swung past the wall (%+.0f)", fromWall[k], turn);
+		CHECKF(peak < 4.5f, "%.0f deg: yawed at %.1f rad/s", fromWall[k], peak);
+		CHECKF(r.car.speed > (fromWall[k] < 40.0f ? 10.0f : 5.0f),
+			"%.0f deg: lost the car, %.1f m/s", fromWall[k], r.car.speed);
+	}
+}
+
 /* Charging the same wall at three speeds: nothing may pass through, settle
  * deep inside it, or leave the car past repair. */
 static void repeated(void)
@@ -601,6 +650,7 @@ void test_collision(void)
 	swept_path();
 	grazing();
 	corner();
+	oblique();
 	repeated();
 	crush();
 	matter();

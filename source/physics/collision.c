@@ -25,6 +25,7 @@
 #define SCRAPE_AT 5.0f            /* m/s of slide that wears the bodywork */
 #define SCRAPE_DMG 1.5e-6f        /* corner damage per joule of friction */
 #define SCRAPE_SHAKE 0.2f         /* impact felt per m/s of grinding slide */
+#define CORNER_BLEND 0.75f        /* cosine of the lean at which the contact reaches the corner */
 #define PRESS_AT 6.0f             /* m/s of squeeze a rubbing contact may spend */
 
 /* How each material answers a blow: restitution and friction. */
@@ -201,14 +202,18 @@ static bool against(Body *b, const F3DSCollider *o, Contact *out)
 			bnZ = sign * nz;
 		}
 	}
-	const float sup = b->hl * fabsf(bnX * b->ux + bnZ * b->uz) +
-		b->hw * fabsf(bnX * b->lx + bnZ * b->lz);
 	out->nx = bnX;
 	out->nz = bnZ;
 	out->depth = best;
 	out->material = o->material;
-	out->px = b->cx - bnX * sup;
-	out->pz = b->cz - bnZ * sup;
+	/* Where the faces are really in touch: on an oblique blow the corner
+	 * meets first, so the wall pushes on an arm that turns the car away
+	 * from it; square on, it is the middle of the face. The blend keeps
+	 * the point from jumping as the angle goes through zero. */
+	const float du = clampf((bnX * b->ux + bnZ * b->uz) / CORNER_BLEND, -1.0f, 1.0f);
+	const float dl = clampf((bnX * b->lx + bnZ * b->lz) / CORNER_BLEND, -1.0f, 1.0f);
+	out->px = b->cx - du * b->hl * b->ux - dl * b->hw * b->lx;
+	out->pz = b->cz - du * b->hl * b->uz - dl * b->hw * b->lz;
 	return true;
 }
 
