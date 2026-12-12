@@ -549,3 +549,12 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 ## Ajouts du 12/12 (météo)
 - [x] F3DSWeather.fog, weather_fog_schedule, weather_visibility ; réglage « brouillard » ; scène : portée de brume, couleur d'horizon et de ciel. Tests « fog » (part de brume, montée progressive, visibilité, retour au sec, gamme des valeurs, rafales, déterminisme). Suite complète : 2 824 310 vérifications, 0 échec.
 - [ ] Limites : l'IA et le GPS n'adaptent pas leur vitesse à la visibilité ; l'aspect du brouillard (couleur, densité) n'a pas été regardé sur l'émulateur ni la console ; pas de mesure de performance.
+
+## Décisions du 12/12 (régions et améliorations) — à réaliser
+Réponses de l'utilisateur : régions en grandes zones nommées, ~2-3 km (visibles en ~1 min de route), priorité Alpes japonaises (montagne, neige, cèdres), côte et ville portuaire, campagne et rizières ; différences de végétation/couleurs, architecture, routes et ambiance ; fidélité avant les FPS ; noms affichés en bandeau à l'entrée, sur la carte et dans le GPS/classement.
+Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, suspension et barres, différentiel et embrayage, allègement et aéro (en plus des pièces moteur existantes). Visuel : finitions de peinture (mat/métal/nacré), jantes (modèles, couleur, taille), bodykit (pare-chocs, jupes, aileron), vinyles/numéros. Économie : prix croissants par niveau, revente à 50 %. Indice de performance (PI) affiché, adversaires choisis selon le PI de la voiture améliorée. Obtention : achat avec l'argent.
+- [ ] Régions nommées : modèle de données (région par point, frontières douces), bandeau, carte, GPS/classement.
+- [ ] Régions : végétation/couleurs, architecture, routes, ambiance par région (Alpes, côte/port, campagne/rizières, puis autres).
+- [ ] Pièces mécaniques : freins, suspension/barres, différentiel/embrayage, allègement/aéro, avec effets physiques testés.
+- [ ] Visuel : finitions de peinture, jantes, bodykit, vinyles ; sauvegarde garage.
+- [ ] Économie : prix par niveau, revente 50 %, PI affiché, rivaux choisis selon le PI.
