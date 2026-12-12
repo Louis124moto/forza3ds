@@ -81,9 +81,9 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Tester plusieurs graines, tailles et conditions sur New 3DS réelle.
 
 ### P4 — IA et disciplines
-- [ ] Améliorer l'IA existante pour défendre sa position, dépasser et conduire agressivement mais de façon cohérente.
-- [ ] Ajouter anticipation des collisions, erreurs contrôlées et récupération après sortie de route.
-- [ ] Conserver la même base physique que le joueur : pas de triche de vitesse ou d'adhérence.
+- [x] IA : dépasse une voiture lente par le côté libre, défend sa ligne face à une voiture qui arrive derrière (niveaux moyen/difficile), voir « IA » ci-dessous. Validé sur PC seulement.
+- [x] Anticipation des collisions (freinage si temps avant choc < 1,6 s), erreurs contrôlées (survitesse de 14 % pendant 1,2 s, fréquence selon le niveau), récupération après sortie de route (retour progressif à ≤ 14 m/s avant le repositionnement existant).
+- [x] Même base physique que le joueur : l'IA ne modifie que sa ligne (≈ 1,6 m/s latéral) et un plafond de vitesse ; aucune adhérence ni puissance ajoutée.
 - [x] Épreuves de rallye : spéciales chronométrées de 1,2 à 7 km, ≥ 60 % de terre/gravier, avec checkpoints, départ/arrivée nommés, résultats et records (voir « disciplines » ci-dessous). Validé sur PC seulement.
 - [ ] Adapter trajectoires, pneus et réglages aux surfaces.
 - [x] Drift (score) et montagne (montée chronométrée) en complément des courses point-à-point.
@@ -530,3 +530,8 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Drift : points = vitesse × angle de glissement × enchaînement (jusqu'à ×5), perdu après 1 s sans glisse ou un choc ; mode essai seul ; record = plus de points (stocké comme 1 000 000 − score dans le format de records existant). Test drift_play : rien en ligne droite, score croissant, enchaînement, perte au choc.
 - [x] Adaptation limitée aux surfaces : les rivaux roulent à 72 % (rallye) / 80 % (montagne) de leur vitesse de route ; la physique des pneus sur terre est celle déjà en place.
 - [ ] Limites : RECORD_MAX 6 (les nouvelles disciplines évincent les plus anciens records) ; pas d'IA en drift ; réglages de pneus par surface non ajoutés ; rien validé sur console.
+
+## Ajouts du 12/12 (IA)
+- [x] plan() dans source/world/race.c : état par pilote (voie, plafond, humeur : suit / dépasse / défend / récupère, erreur en cours). Facile ne dépasse pas ; moyen 60 % d'amplitude ; difficile 100 % et défend.
+- [x] Test « behaviour » (tests/test_race.c) : une voiture lente à 6 m/s sur la ligne de l'IA difficile → elle se décale (> 1 m), ne la touche pas (> 1,8 m) et la dépasse ; l'IA facile commet des erreurs de ≤ 1,2 s. Mutation vérifiée : sans dépassement, le test échoue (2 échecs). Suite complète : 2 657 979 vérifications, 0 échec.
+- [ ] Limites : la défense n'est pas testée en course réelle ; réglages d'agressivité à ajuster à la manette ; pas de mesure du coût CPU sur New 3DS avec 7 adversaires ; pas d'IA en drift.

@@ -491,8 +491,8 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 	const float look = clampf(5.0f + speed * 0.42f, 6.0f, 30.0f);
 	float tx, tz, yaw;
 	route_at(rt, a->progress + look, &tx, &tz, &yaw);
-	tx += cosf(yaw) * a->lateral;
-	tz -= sinf(yaw) * a->lateral;
+	tx += cosf(yaw) * (a->lateral + a->lane);
+	tz -= sinf(yaw) * (a->lateral + a->lane);
 	const float dx = tx - c->pos.x, dz = tz - c->pos.z;
 	const float fx = sinf(c->yaw), fz = cosf(c->yaw);
 	const float forward = dx * fx + dz * fz, left = dx * fz - dz * fx;
@@ -507,6 +507,9 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 	const int last = rt->count - 1;
 	float target = a->limit[ahead > last ? last : ahead];
 	target *= 1.0f - 0.22f * wet;
+	if (a->mistake > 0.0f)
+		target *= 1.0f + 0.14f * fminf(a->mistake, 1.0f);   /* too much speed into the bend */
+	target = fminf(target, a->cap);
 	if (a->finishTime >= 0.0f) {
 		target = 0.0f;
 		in->steer *= 0.3f;
@@ -648,6 +651,11 @@ bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F
 		speed_profile(&r->route, &a->def, r->level, a->limit);
 		a->finishTime = -1.0f;
 		a->lateral = ((i % 2) == 0 ? 1.0f : -1.0f) * GRID_LATERAL;
+		a->lane = a->laneAim = 0.0f;
+		a->cap = INFINITY;
+		a->mistake = 0.0f;
+		a->mistakeIn = (level == RACE_EASY ? 10.0f : level == RACE_MEDIUM ? 25.0f : 50.0f) * (0.6f + 0.3f * (float)i);
+		a->mood = 0;
 		settle(a, w, &r->route, r->startLine - 6.0f - GRID_ROW * (float)(i / 2), a->lateral);
 	}
 	r->playerIndex = count;
@@ -769,6 +777,104 @@ static void drift_step(F3DSRace *r, const F3DSVehicleState *car, float dt)
 	r->drifting = active;
 }
 
+
+/* ------------------------------------------------------ among other cars -- */
+
+typedef struct {
+	float progress, lateral, speed;
+} F3DSOpp;
+
+static float lateral_of(const F3DSRoute *rt, float progress, float x, float z)
+{
+	float rx, rz, yaw;
+	route_at(rt, progress, &rx, &rz, &yaw);
+	return (x - rx) * cosf(yaw) - (z - rz) * sinf(yaw);
+}
+
+static uint32_t hash2(uint32_t a, uint32_t b)
+{
+	uint32_t h = a * 0x9E3779B1u ^ (b + 0x7F4A7C15u) * 0x85EBCA6Bu;
+	h ^= h >> 15;
+	h *= 0x2C1B3C6Du;
+	h ^= h >> 13;
+	return h;
+}
+
+/* What one driver does about the others: pass a slower car by the side with
+ * room, hold the inside against one closing from behind, brake before a
+ * crash it can see coming, and sometimes carry too much speed into a bend.
+ * It only moves its line and caps its speed: the car obeys the same physics. */
+static void plan(F3DSRace *r, int i, const F3DSVehicleState *player, float dt)
+{
+	F3DSRacer *a = &r->racer[i];
+	static const float eager[RACE_LEVEL_COUNT] = { 0.0f, 0.6f, 1.0f };
+	const float level = eager[r->level];
+	F3DSOpp opp[RACE_AI_MAX + 1];
+	int n = 0;
+	for (int j = 0; j < r->racerCount; ++j) {
+		if (j == i)
+			continue;
+		const F3DSRacer *b = &r->racer[j];
+		opp[n].progress = b->progress;
+		opp[n].lateral = lateral_of(&r->route, b->progress, b->car.pos.x, b->car.pos.z);
+		opp[n++].speed = b->car.speed;
+	}
+	opp[n].progress = r->playerProgress;
+	opp[n].lateral = lateral_of(&r->route, r->playerProgress, player->pos.x, player->pos.z);
+	opp[n++].speed = player->speed;
+
+	const float mine = lateral_of(&r->route, a->progress, a->car.pos.x, a->car.pos.z);
+	const float speed = fmaxf(a->car.speed, 0.0f);
+	float aim = 0.0f, cap = INFINITY;
+	int mood = 0;
+	/* Off the road: rejoin it gently before anything else. */
+	if (fabsf(mine - a->lateral) > 7.0f && a->finishTime < 0.0f) {
+		aim = -(mine - a->lateral) * 0.5f;
+		cap = fminf(cap, 14.0f);
+		mood = 3;
+	}
+	for (int j = 0; j < n && mood != 3; ++j) {
+		const float gap = opp[j].progress - a->progress;   /* > 0: it is ahead */
+		const float side = opp[j].lateral - mine;
+		if (gap > 0.0f && gap < 8.0f + speed * 1.4f && fabsf(side) < 3.4f) {
+			/* A car ahead on my line. */
+			const float closing = speed - opp[j].speed;
+			if (level > 0.0f && closing > -1.0f) {
+				const float room = opp[j].lateral > 0.0f ? -1.0f : 1.0f;   /* pass on the roomier side */
+				aim = room * 3.2f * level - a->lateral;
+				mood = 1;
+			}
+			/* It is still close and no gap opens yet: do not drive into it. */
+			if (gap < 4.0f + speed * 0.5f && fabsf(side) < 2.2f)
+				cap = fminf(cap, fmaxf(opp[j].speed - 0.5f * (4.0f + speed * 0.5f - gap), 2.0f));
+			else if (closing > 0.0f && fabsf(side) < 2.2f && gap < closing * 1.6f + 3.0f)
+				cap = fminf(cap, opp[j].speed + 1.0f);   /* time to collision under 1.6 s */
+		} else if (gap < 0.0f && gap > -(10.0f + speed * 0.9f) && level > 0.5f && a->mood != 1 && fabsf(side) < 5.0f
+			&& opp[j].speed > speed - 1.5f) {
+			/* One closing from behind: take its line, within the road. */
+			aim = clampf(side, -2.6f, 2.6f) * 0.8f - a->lateral;
+			mood = 2;
+		}
+	}
+	/* Moves of the line are smooth: about 1.6 m/s sideways. */
+	a->laneAim = aim;
+	a->lane += clampf(a->laneAim - a->lane, -1.6f * dt, 1.6f * dt);
+	a->cap = cap;
+	a->mood = mood;
+	/* A mistake now and then: harder levels are cleaner. */
+	if (a->mistake > 0.0f) {
+		a->mistake -= dt;
+	} else if (r->state == RACE_RUNNING) {
+		a->mistakeIn -= dt;
+		if (a->mistakeIn <= 0.0f) {
+			static const float every[RACE_LEVEL_COUNT] = { 14.0f, 30.0f, 60.0f };
+			const uint32_t h = hash2((uint32_t)i + 1u, r->tick);
+			a->mistake = 1.2f;
+			a->mistakeIn = every[r->level] * (0.5f + (float)(h & 1023u) / 1023.0f);
+		}
+	}
+}
+
 void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *playerDef, F3DSVehicleState *player,
 	F3DSRecords *records, float wet, float dt)
 {
@@ -803,6 +909,7 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 			else
 				a->nearCount = 0;
 		}
+		plan(r, i, player, dt);
 		drive(&r->route, a, r->state, wet);
 		a->ref.y = a->car.pos.y + BODY_HEIGHT;
 		F3DSGround g;

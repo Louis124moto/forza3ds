@@ -339,6 +339,51 @@ static void logic(const F3DSCourse *course)
 }
 
 /* Opponents drive the course on their own. */
+
+/* A slow car in the way: the driver pulls out to pass it, does not hit it,
+ * and a driver on the easy level slips up now and then. */
+static void behaviour(const F3DSCourse *course)
+{
+	F3DSVehicleDef def;
+	catalog_def(1, &def);
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	F3DSGroundRef ref = { &s_world, 1e9f };
+	CHECK(race_start(&s_race, &s_world, &s_net, course, RACE_MODE_RACE, 1, RACE_HARD, 1, NULL, &ref, 0.0f));
+	for (int i = 0; i < (int)(COUNTDOWN_SECONDS / DT) + 2; ++i) {
+		player_at(&car, &s_race, s_race.startLine + 40.0f);
+		race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
+	}
+	CHECK(s_race.state == RACE_RUNNING);
+	float dist = racer(0)->progress + 30.0f;
+	float nearest = 1e9f, widest = 0.0f;
+	bool pulled = false, passed = false;
+	for (int i = 0; i < (int)(30.0f / DT) && !passed && s_race.state == RACE_RUNNING; ++i) {
+		dist += 6.0f * DT;
+		player_at(&car, &s_race, dist);
+		car.speed = 6.0f;
+		race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
+		nearest = fminf(nearest, hypotf(racer(0)->car.pos.x - car.pos.x, racer(0)->car.pos.z - car.pos.z));
+		pulled |= racer(0)->mood == 1;
+		widest = fmaxf(widest, fabsf(racer(0)->lane));
+		passed = racer(0)->progress > s_race.playerProgress + 5.0f;
+	}
+	CHECKF(pulled && widest > 1.0f, "no pull-out (widest %.2f)", widest);
+	CHECKF(nearest > 1.8f, "touched the car ahead (%.2f m)", nearest);
+	CHECK(passed);
+	/* The easy level makes mistakes, which only last a moment. */
+	CHECK(race_start(&s_race, &s_world, &s_net, course, RACE_MODE_RACE, 1, RACE_EASY, 1, NULL, &ref, 0.0f));
+	bool slipped = false;
+	for (int i = 0; i < (int)(40.0f / DT); ++i) {
+		player_at(&car, &s_race, s_race.startLine - 6.0f);
+		race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
+		if (s_race.state == RACE_RUNNING && racer(0)->mistake > 0.0f)
+			slipped = true;
+		CHECK(racer(0)->mistake <= 1.21f);
+	}
+	CHECK(slipped);
+}
+
 static float opponents(const F3DSCourse *course, int level, int count, float *worstAway)
 {
 	F3DSVehicleDef def;
@@ -520,6 +565,7 @@ void test_race(void)
 		CHECK(easy > 8.0f);
 		CHECK(hard > easy * 1.1f);
 		bump(c);
+		behaviour(c);
 	}
 	drift_play();
 	/* Records on disk. */

@@ -119,6 +119,11 @@ typedef struct {
 	float finishTime;       /* < 0 while racing */
 	float lateral;          /* where it keeps to on the road, m (left positive) */
 	float stuck, away;
+	/* Behaviour among other cars: where it moves to (m beside its line), the
+	 * speed it will not exceed because of a car ahead, and a mistake in progress. */
+	float lane, laneAim, cap;
+	float mistake, mistakeIn;
+	int mood;               /* 0 following its line, 1 overtaking, 2 defending, 3 recovering */
 	F3DSCollider near[RACE_NEAR];
 	int nearCount;
 	FVec3 prevPos;
