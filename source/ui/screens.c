@@ -408,13 +408,36 @@ static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 			MAP_Y + (half - app->world.station[i].doorZ) * scale);
 	for (int i = 0; i < app->wreckMarkCount; ++i)
 		wreck_mark(c, MAP_X + (half - app->wreckMark[i][0]) * scale, MAP_Y + (half - app->wreckMark[i][1]) * scale);
+	if (app->gps.active && app->gps.route.count > 1) {
+		const F3DSRoute *r = &app->gps.route;
+		float px = 0.0f, py = 0.0f;
+		for (int i = 0; i < r->count; i += 6) {
+			const int k = i + 6 >= r->count ? r->count - 1 : i;
+			const float x = MAP_X + (half - r->point[k].x) * scale, y = MAP_Y + (half - r->point[k].z) * scale;
+			if (i > 0)
+				canvas_line(c, px, py, x, y, 2, C_CYAN);
+			px = x;
+			py = y;
+		}
+		const float dx = MAP_X + (half - app->gps.destX) * scale, dy = MAP_Y + (half - app->gps.destZ) * scale;
+		canvas_disc(c, dx, dy, 5.5f, C_BLACK);
+		canvas_disc(c, dx, dy, 3.5f, C_YELLOW);
+	}
 	car_marker(c, MAP_X + (half - app->car.pos.x) * scale,
 		MAP_Y + (half - app->car.pos.z) * scale, app->car.yaw, 10.0f);
+	if (app->mapVisible && app->screen != F3DS_SCREEN_DRIVE && highlight < 0) {
+		const int cx = MAP_X + (int)((half - app->mapCursorX) * scale), cy = MAP_Y + (int)((half - app->mapCursorZ) * scale);
+		canvas_fill(c, cx - 7, cy - 1, 15, 3, C_BLACK);
+		canvas_fill(c, cx - 1, cy - 7, 3, 15, C_BLACK);
+		canvas_fill(c, cx - 6, cy, 13, 1, C_TEXT);
+		canvas_fill(c, cx, cy - 6, 1, 13, C_TEXT);
+	}
 }
 
 static void draw_map(F3DSCanvas *c, const F3DSApp *app)
 {
-	frame(c, "Carte de l'île", "SELECT : fermer la carte");
+	frame(c, "Carte de l'île",
+		app->screen == F3DS_SCREEN_DRIVE ? "SELECT : fermer la carte" : "+:viser A:route B:fermer");
 	draw_overview(c, app, -1);
 	char buf[48];
 	canvas_text(c, 200, 40, 1, C_TEXT, "N en haut");
@@ -686,6 +709,34 @@ static void draw_race_hud(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 200, 208, 1, C_ACCENT, "Hors parcours !");
 }
 
+/* Next turn as an arrow with its distance, and what is left of the trip. */
+static void gps_hud(F3DSCanvas *c, const F3DSGps *g)
+{
+	const float x = 206.0f, y = 139.0f;
+	if (g->lost) {
+		canvas_text(c, 200, 134, 1, C_ACCENT, "Hors route");
+		return;
+	}
+	if (g->turn == GPS_LEFT || g->turn == GPS_RIGHT) {
+		const float s = g->turn == GPS_LEFT ? -1.0f : 1.0f;
+		canvas_line(c, x - s * 5.0f, y, x + s * 5.0f, y, 2, C_CYAN);
+		canvas_line(c, x + s * 5.0f, y, x + s * 1.0f, y - 4.0f, 2, C_CYAN);
+		canvas_line(c, x + s * 5.0f, y, x + s * 1.0f, y + 4.0f, 2, C_CYAN);
+	} else {
+		canvas_line(c, x, y + 5.0f, x, y - 5.0f, 2, C_CYAN);
+		canvas_line(c, x, y - 5.0f, x - 4.0f, y - 1.0f, 2, C_CYAN);
+		canvas_line(c, x, y - 5.0f, x + 4.0f, y - 1.0f, 2, C_CYAN);
+	}
+	char buf[24];
+	if (g->toTurn < 1000.0f)
+		snprintf(buf, sizeof(buf), "%d m", (int)(g->toTurn / 10.0f) * 10);
+	else
+		snprintf(buf, sizeof(buf), "%.1fk", g->toTurn / 1000.0f);
+	canvas_text(c, 218, 134, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "%.1fkm", g->remaining / 1000.0f);
+	canvas_text(c, 268, 134, 1, C_YELLOW, buf);
+}
+
 static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 {
 	const F3DSVehicleState *car = &app->car;
@@ -759,8 +810,33 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 			if (mx > 202.0f && mx < 310.0f && my > 14.0f && my < 122.0f)
 				wreck_mark(c, mx, my);
 		}
+		if (app->gps.active) {
+			float px = 0.0f, py = 0.0f;
+			bool have = false;
+			for (float a = 0.0f; a < 1400.0f; a += 14.0f) {
+				float x, z;
+				if (!gps_point_ahead(&app->gps, a, &x, &z))
+					break;
+				const float mx = 256.0f + zoom * ((app->world.half - x) / metres - u);
+				const float my = 68.0f + zoom * ((app->world.half - z) / metres - v);
+				const bool in = mx > 198.0f && mx < 314.0f && my > 10.0f && my < 126.0f;
+				if (have && in)
+					canvas_line(c, px, py, mx, my, 2, C_CYAN);
+				px = mx;
+				py = my;
+				have = in || have;
+			}
+			const float dxm = 256.0f + zoom * ((app->world.half - app->gps.destX) / metres - u);
+			const float dym = 68.0f + zoom * ((app->world.half - app->gps.destZ) / metres - v);
+			if (dxm > 202.0f && dxm < 310.0f && dym > 14.0f && dym < 122.0f) {
+				canvas_disc(c, dxm, dym, 5.0f, C_BLACK);
+				canvas_disc(c, dxm, dym, 3.0f, C_YELLOW);
+			}
+		}
 		car_marker(c, 256.0f + zoom * (u - floorf(u)), 68.0f + zoom * (v - floorf(v)), car->yaw, 11.0f);
-		if (!app->race.active)
+		if (app->gps.active && !app->race.active)
+			gps_hud(c, &app->gps);
+		else if (!app->race.active)
 			canvas_text(c, 200, 134, 1, C_CYAN,
 				world_biome_name(world_biome(&app->world, car->pos.x, car->pos.z)));
 	}
@@ -1006,7 +1082,7 @@ static void draw_dyno(F3DSCanvas *c, const F3DSApp *app)
 	snprintf(buf, sizeof(buf), "%.0f", rpm[0]);
 	canvas_text(c, GX, GY + GH + 4, 1, C_DIM, buf);
 	snprintf(buf, sizeof(buf), "%.0f tr/min", rpm[N - 1]);
-	canvas_text(c, GX + GW - 52, GY + GH + 4, 1, C_DIM, buf);
+	canvas_text(c, GX + GW - 88, GY + GH + 4, 1, C_DIM, buf);
 	char eng[48];
 	catalog_engine_label(app->garage.engine[app->garage.selected], eng, sizeof(eng));
 	canvas_text(c, 18, 194, 1, C_TEXT, eng);

@@ -938,6 +938,81 @@ static void fuel_flow(const char *dir)
 	app_free(&a);
 }
 
+/* Navigation: pick a place on the map from the pause menu, follow it, arrive. */
+static void gps_flow(const char *dir)
+{
+	static F3DSApp a;
+	launch(&a, dir);
+	choose(&a, MAIN_PROGRESSION);
+	choose(&a, PROG_NEW);
+	press(&a, KEY_A);
+	CHECK(app_load_world(&a, NULL, NULL));
+	choose(&a, CAREER_DRIVE);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE && a.gpsReady && !a.gps.active);
+	const F3DSCourse *course = &a.courses.course[a.courses.count - 1];
+	const F3DSSite *site = &a.world.sites[course->endSite];
+	draw_checked(&a);
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE);
+	int rows[PAUSE_COUNT];
+	const int n = app_pause_rows(&a, rows);
+	int mapRow = -1;
+	for (int i = 0; i < n; ++i)
+		if (rows[i] == PAUSE_MAP) mapRow = i;
+	CHECK(mapRow >= 0);
+	choose(&a, mapRow);
+	CHECK(a.mapVisible && fabsf(a.mapCursorX - a.car.pos.x) < 0.01f);
+	/* The d-pad moves the cursor: east is to the left on the map. */
+	const float cx = a.mapCursorX, cz = a.mapCursorZ;
+	press(&a, KEY_DUP);
+	CHECK(a.mapCursorZ > cz && a.mapCursorX == cx);
+	press(&a, KEY_DLEFT);
+	CHECK(a.mapCursorX > cx);
+	press(&a, KEY_DRIGHT);
+	press(&a, KEY_DRIGHT);
+	CHECK(a.mapCursorX < cx);
+	/* Out in the sea: refused. */
+	a.mapCursorX = -a.world.half;
+	a.mapCursorZ = -a.world.half;
+	press(&a, KEY_A);
+	CHECK(a.mapVisible && (a.gps.active ? hypotf(a.gps.destX - a.mapCursorX, a.gps.destZ - a.mapCursorZ) < GPS_SNAP : true));
+	gps_clear(&a.gps);
+	/* At a place with a road: a route. */
+	a.mapCursorX = site->x;
+	a.mapCursorZ = site->z;
+	press(&a, KEY_A);
+	CHECK(a.gps.active && a.gps.route.length > 100.0f && a.mapVisible);
+	draw_checked(&a);
+	/* A second A on the same spot cancels it; once more brings it back. */
+	press(&a, KEY_A);
+	CHECK(!a.gps.active);
+	press(&a, KEY_A);
+	CHECK(a.gps.active);
+	press(&a, KEY_B);
+	CHECK(!a.mapVisible && a.screen == F3DS_SCREEN_PAUSE);
+	press(&a, KEY_START);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.gps.active && a.gps.remaining > 100.0f);
+	draw_checked(&a);
+	/* The map on SELECT while driving shows the route and does not take the input. */
+	press(&a, KEY_SELECT);
+	CHECK(a.mapVisible && a.screen == F3DS_SCREEN_DRIVE);
+	draw_checked(&a);
+	press(&a, KEY_SELECT);
+	CHECK(!a.mapVisible);
+	/* Drive it: the car put near the end, the trip ends by itself. */
+	float x, z, yaw;
+	route_at(&a.gps.route, a.gps.route.length - 12.0f, &x, &z, &yaw);
+	a.car.pos.x = x;
+	a.car.pos.z = z;
+	a.car.vx = a.car.vz = a.car.speed = 0.0f;
+	for (int i = 0; i < 10 && a.gps.active; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(!a.gps.active);
+	draw_checked(&a);
+	app_free(&a);
+}
+
 static void fuzz(const char *dir)
 {
 	static F3DSApp a;
@@ -948,7 +1023,12 @@ static void fuzz(const char *dir)
 	srand(1234);
 	int visited = 0, bad = 0, islands = 0;
 	u32 held = 0;
-	for (int i = 0; i < 200000; ++i) {
+	const int allScreens = (1 << (F3DS_SCREEN_BOARD + 1)) - 1;
+	const int rareScreens = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
+		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) |
+		(1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD);
+	/* At least 200000 frames, more until every screen random input can reach has been seen. */
+	for (int i = 0; i < 1500000 && (i < 200000 || (visited | rareScreens) != allScreens); ++i) {
 		F3DSRawInput raw;
 		memset(&raw, 0, sizeof(raw));
 		if (rand() % 4 == 0) {
@@ -993,6 +1073,7 @@ void test_app(const char *dir)
 	{ char c2[160]; snprintf(c2, sizeof(c2), "%s/career", dir); career_flow(c2); }
 	{ char c3[160]; snprintf(c3, sizeof(c3), "%s/marks", dir); wreck_marks_flow(c3); }
 	{ char c4[160]; snprintf(c4, sizeof(c4), "%s/fuel", dir); fuel_flow(c4); }
+	{ char c5[160]; snprintf(c5, sizeof(c5), "%s/gps", dir); gps_flow(c5); }
 	models_flow(sub);
 	install_demo(other);
 	fuzz(other);

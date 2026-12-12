@@ -411,8 +411,12 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 		world_find_stations(&app->world);
 	}
 	scenery_reset(&app->scenery, &app->world, false);
+	gps_free(&app->gps);
+	app->gpsReady = false;
 	roadnet_free(&app->net);
 	app->netReady = roadnet_build(&app->net, &app->world);
+	if (app->netReady)
+		app->gpsReady = gps_init(&app->gps, &app->net);
 	traffic_init(&app->traffic, &app->world, &app->net, seed);
 	app->otherCount = 0;
 	race_stop(&app->race);
@@ -440,6 +444,8 @@ void app_free(F3DSApp *app)
 	app->worldReady = false;
 	app->netReady = false;
 	race_stop(&app->race);
+	gps_free(&app->gps);
+	app->gpsReady = false;
 	roadnet_free(&app->net);
 	world_free(&app->world);
 	map_images_free(&app->map);
@@ -770,6 +776,18 @@ static void refresh_wreck_marks(F3DSApp *app)
 			app->wreckMarkCount++;
 		}
 	touch(app);
+}
+
+/* The navigation follows the car; reaching the destination ends it. */
+static void gps_tick(F3DSApp *app, float dt)
+{
+	if (!app->gpsReady || !app->gps.active || !app->netReady)
+		return;
+	gps_update(&app->gps, &app->net, app->car.pos.x, app->car.pos.z, dt);
+	if (app->gps.turn == GPS_ARRIVED) {
+		gps_clear(&app->gps);
+		notify(app, "Vous êtes arrivé");
+	}
 }
 
 /* Fuel: burnt while driving, poured at a pump when stopped beside one. */
@@ -1341,6 +1359,40 @@ static void update_board(F3DSApp *app)
 	}
 }
 
+/* Moves the map cursor and sets or cancels the destination of the navigation. */
+static void map_pick(F3DSApp *app)
+{
+	if (!app->worldReady)
+		return;
+	const float step = app->world.size / (float)MAP_OVERVIEW * 4.0f;
+	const float lim = app->world.half;
+	if (app->input.menuUp) app->mapCursorZ += step;
+	if (app->input.menuDown) app->mapCursorZ -= step;
+	if (app->input.menuLeft) app->mapCursorX += step; /* east is to the left of the map */
+	if (app->input.menuRight) app->mapCursorX -= step;
+	app->mapCursorX = clampf(app->mapCursorX, -lim, lim);
+	app->mapCursorZ = clampf(app->mapCursorZ, -lim, lim);
+	if (!app->input.menuConfirm || !app->gpsReady)
+		return;
+	const float reach = app->world.size / (float)MAP_OVERVIEW * 7.0f;
+	if (app->gps.active && hypotf(app->gps.destX - app->mapCursorX, app->gps.destZ - app->mapCursorZ) < reach) {
+		gps_clear(&app->gps);
+		notify(app, "Itinéraire annulé");
+		return;
+	}
+	static const char *const why[] = { "", "Aucune route ici", "Rejoignez une route d'abord", "Lieu inaccessible",
+		"Mémoire insuffisante" };
+	const int r = gps_set_destination(&app->gps, &app->net, app->mapCursorX, app->mapCursorZ, app->car.pos.x,
+		app->car.pos.z);
+	if (r == GPS_OK) {
+		char text[48];
+		snprintf(text, sizeof(text), "Itinéraire : %.1f km", app->gps.route.length / 1000.0f);
+		notify(app, text);
+	} else {
+		notify(app, why[r]);
+	}
+}
+
 static void update_dyno(F3DSApp *app)
 {
 	if (app->input.menuBack || app->input.menuConfirm)
@@ -1463,7 +1515,12 @@ static void update_pause(F3DSApp *app)
 		notify(app, text);
 		break;
 	}
-	case PAUSE_MAP: app->mapVisible = true; touch(app); break;
+	case PAUSE_MAP:
+		app->mapVisible = true;
+		app->mapCursorX = app->car.pos.x;
+		app->mapCursorZ = app->car.pos.z;
+		touch(app);
+		break;
 	case PAUSE_SETTINGS: open_settings(app); break;
 	case PAUSE_AIDS: open_aids(app); break;
 	case PAUSE_WORKSHOP:
@@ -1607,6 +1664,8 @@ static void update_drive(F3DSApp *app, int steps)
 		career_check_wrecks(app);
 		career_check_garage(app);
 	}
+	if (steps > 0 && !app->race.active)
+		gps_tick(app, steps * app->loop.dt);
 	if (steps > 0) {
 		app->car.impact = impact;
 		app->car.hit = hit;
@@ -1686,10 +1745,14 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	const bool binding = app->screen == F3DS_SCREEN_SETTINGS && app->rebindAction >= 0;
 	if (app->input.mapPressed && !binding) {
 		app->mapVisible = !app->mapVisible;
+		app->mapCursorX = app->car.pos.x;
+		app->mapCursorZ = app->car.pos.z;
 		touch(app);
 	} else if (app->mapVisible && app->screen != F3DS_SCREEN_DRIVE) {
-		/* In menus the map takes the input until closed. */
-		if (app->input.menuBack || app->input.menuConfirm || app->input.pausePressed) {
+		/* In menus the map takes the input until closed; the d-pad moves a cursor
+		 * and A sends the navigation there (or cancels it, on the same spot). */
+		map_pick(app);
+		if (app->input.menuBack || app->input.pausePressed) {
 			app->mapVisible = false;
 			touch(app);
 		}

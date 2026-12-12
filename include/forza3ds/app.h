@@ -17,6 +17,7 @@
 #include "workshop.h"
 #include "custom.h"
 #include "roadnet.h"
+#include "gps.h"
 #include "traffic.h"
 #include "others.h"
 #include "race.h"
@@ -93,6 +94,9 @@ typedef struct {
 	bool worldReady;
 	F3DSRoadNet net;           /* roads as a graph, for traffic and races */
 	bool netReady;
+	F3DSGps gps;               /* route to the destination picked on the map */
+	bool gpsReady;
+	float mapCursorX, mapCursorZ; /* picked place while the map has the input */
 	F3DSTraffic traffic;
 	F3DSOtherCar others[OTHERS_MAX]; /* traffic, opponents and ghost, as drawn */
 	int otherCount;

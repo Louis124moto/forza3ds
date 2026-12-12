@@ -6,6 +6,7 @@
 #include <string.h>
 #include "app.h"
 #include "race.h"
+#include "gps.h"
 
 #define DT (1.0f / 60.0f)
 
@@ -43,6 +44,138 @@ static void courses(void)
 	/* Shortest first. */
 	for (int i = 1; i < s_list.count; ++i)
 		CHECK(s_list.course[i].length >= s_list.course[i - 1].length);
+}
+
+static void gps_tests(void)
+{
+	F3DSGps g;
+	CHECK(gps_init(&g, &s_net));
+	CHECK(!g.active);
+	gps_update(&g, &s_net, 0.0f, 0.0f, 0.1f); /* idle: nothing happens */
+	CHECK(!g.active && g.turn == GPS_STRAIGHT);
+	int turns = 0, straights = 0;
+	for (int i = 0; i < s_list.count && i < 12; ++i) {
+		const F3DSCourse *c = &s_list.course[i];
+		float sx, sz, ex, ez, yaw;
+		/* The start and end of the course, taken from its own route. */
+		F3DSRoadSearch search;
+		F3DSRoute route;
+		CHECK(roadsearch_init(&search, &s_net));
+		route_init(&route);
+		CHECK(roadsearch_run(&search, &s_net, c->startSample, c->startT, NET_RACING));
+		CHECK(roadsearch_route(&search, &s_net, c->endSample, c->endT, &route));
+		route_at(&route, 0.0f, &sx, &sz, &yaw);
+		route_at(&route, route.length, &ex, &ez, &yaw);
+		CHECK(gps_set_destination(&g, &s_net, ex, ez, sx, sz) == GPS_OK && g.active);
+		CHECK(fabsf(g.route.length - c->length) < c->length * 0.03f + 5.0f);
+		CHECK(hypotf(g.destX - ex, g.destZ - ez) < 6.0f);
+		CHECK(g.remaining > 0.9f * g.route.length);
+		/* The car drives it, point by point: progress rises, what is left falls. */
+		float lastProgress = -1.0f, lastLeft = 1e9f;
+		bool arrived = false;
+		for (float d = 0.0f; d < g.route.length - 1.0f && !arrived; d += 6.0f) {
+			float x, z, y;
+			route_at(&g.route, d, &x, &z, &y);
+			gps_update(&g, &s_net, x, z, 0.1f);
+			CHECK(g.progress >= lastProgress - 0.01f && g.remaining <= lastLeft + 0.01f);
+			CHECK(fabsf(g.progress + g.remaining - g.route.length) < 0.01f);
+			CHECK(g.toTurn >= 0.0f && g.toTurn <= g.remaining + 0.01f);
+			lastProgress = g.progress;
+			lastLeft = g.remaining;
+			if (g.turn == GPS_ARRIVED) {
+				arrived = true;
+				break;
+			}
+			if (g.turn == GPS_STRAIGHT) {
+				++straights;
+				continue;
+			}
+			++turns;
+			/* The side of a reported turn agrees with the shape of the route ahead. */
+			float px, pz, qx, qz, rx, rz, yy;
+			const float at = g.progress + g.toTurn;
+			route_at(&g.route, fmaxf(at - 20.0f, 0.0f), &px, &pz, &yy);
+			route_at(&g.route, at, &qx, &qz, &yy);
+			route_at(&g.route, fminf(at + 30.0f, g.route.length), &rx, &rz, &yy);
+			const float cross = (qx - px) * (rz - qz) - (qz - pz) * (rx - qx);
+			/* Only clear bends: an S in the window can read either way. */
+			if (fabsf(cross) > 450.0f)
+				CHECKF((g.turn == GPS_LEFT) == (cross < 0.0f), "turn %d cross %.0f toTurn %.0f prog %.0f", g.turn, cross, g.toTurn, g.progress);
+		}
+		CHECK(arrived);
+		route_free(&route);
+		roadsearch_free(&search);
+	}
+	CHECK(turns > 5 && straights > 5);
+	/* Cancelling and refusing. */
+	const F3DSCourse *c0 = &s_list.course[0];
+	float sx, sz, ex, ez;
+	{
+		F3DSRoadSearch search;
+		F3DSRoute route;
+		float yaw;
+		CHECK(roadsearch_init(&search, &s_net));
+		route_init(&route);
+		CHECK(roadsearch_run(&search, &s_net, c0->startSample, c0->startT, NET_RACING));
+		CHECK(roadsearch_route(&search, &s_net, c0->endSample, c0->endT, &route));
+		route_at(&route, 0.0f, &sx, &sz, &yaw);
+		route_at(&route, route.length, &ex, &ez, &yaw);
+		route_free(&route);
+		roadsearch_free(&search);
+	}
+	CHECK(gps_set_destination(&g, &s_net, ex, ez, sx, sz) == GPS_OK);
+	const int keep = g.route.count;
+	const float keepX = g.destX;
+	/* Somewhere with no road within reach: refused, and the old route stays. */
+	const float far = s_world.half * 0.995f;
+	const float corners[4][2] = { { far, far }, { -far, far }, { far, -far }, { -far, -far } };
+	int refused = 0;
+	for (int k = 0; k < 4; ++k) {
+		F3DSRoadHit hit;
+		if (world_road_search(&s_world, corners[k][0], corners[k][1], &hit) && hit.distance <= GPS_SNAP)
+			continue;
+		CHECK(gps_set_destination(&g, &s_net, corners[k][0], corners[k][1], sx, sz) == GPS_NO_ROAD);
+		CHECK(gps_set_destination(&g, &s_net, ex, ez, corners[k][0], corners[k][1]) == GPS_NO_START);
+		CHECK(g.active && g.route.count == keep && g.destX == keepX);
+		++refused;
+	}
+	CHECKF(refused > 0, "no corner of the island is away from the roads");
+	/* Leaving the route: after a couple of seconds a new one starts from where the car is. */
+	{
+		float x, z, y;
+		route_at(&g.route, g.route.length * 0.5f, &x, &z, &y);
+		gps_update(&g, &s_net, x, z, 0.1f);
+		CHECK(g.progress > g.route.length * 0.4f && !g.lost);
+		/* A different road altogether, far from the route. */
+		float ox = sx, oz = sz;
+		F3DSRoadHit hit;
+		bool found = false;
+		for (int k = 0; k < s_world.roadCount && !found; ++k) {
+			const F3DSRoad *rd = &s_world.roads[k];
+			const F3DSRoadSample *pt = &s_world.samples[rd->first + rd->count / 2];
+			float best = 1e9f;
+			for (int i = 0; i < g.route.count; i += 4)
+				best = fminf(best, hypotf(g.route.point[i].x - pt->x, g.route.point[i].z - pt->z));
+			if (best > 3.0f * GPS_OFF_ROUTE && world_road_nearest(&s_world, pt->x, pt->z, 20.0f, &hit)) {
+				ox = pt->x;
+				oz = pt->z;
+				found = true;
+			}
+		}
+		CHECK(found);
+		const int before = g.reroutes;
+		for (int i = 0; i < 60; ++i)
+			gps_update(&g, &s_net, ox, oz, 0.1f);
+		CHECK(g.reroutes > before || g.lost);
+		if (!g.lost) {
+			CHECK(g.progress < 80.0f && g.offTime == 0.0f);
+			CHECK(hypotf(g.route.point[0].x - ox, g.route.point[0].z - oz) < 40.0f);
+			CHECK(hypotf(g.destX - ex, g.destZ - ez) < 6.0f);
+		}
+	}
+	gps_clear(&g);
+	CHECK(!g.active && g.route.count == 0);
+	gps_free(&g);
 }
 
 static F3DSRacer *racer(int i) { return &s_race.racer[i]; }
@@ -294,6 +427,7 @@ void test_race(void)
 	CHECK(roadnet_build(&s_net, &s_world));
 	scenery_reset(&s_scenery, &s_world, false);
 	courses();
+	gps_tests();
 	if (s_list.count > 0) {
 		logic(&s_list.course[0]);
 		float away;

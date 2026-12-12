@@ -62,12 +62,12 @@ Format conseillé : `[date] [commit] [console/modèle] [réglages] [scénario] [
 - [ ] Valider les comportements sur New 3DS réelle, pas seulement avec les tests PC.
 
 ### P2 — GPS complet
-- [ ] Réutiliser le graphe routier existant pour calculer un itinéraire entre joueur et destination.
-- [ ] Permettre de choisir une destination sur la carte.
-- [ ] Afficher l'itinéraire sur carte et mini-carte.
-- [ ] Afficher direction, distance jusqu'au prochain changement de route et distance restante.
-- [ ] Recalculer l'itinéraire si le joueur quitte le parcours.
-- [ ] Gérer intersections, routes inaccessibles et destinations hors réseau.
+- [x] Réutiliser le graphe routier existant pour calculer un itinéraire entre joueur et destination. Fait le 12/12 : source/world/gps.c, Dijkstra du graphe existant depuis la route la plus proche de la voiture.
+- [x] Permettre de choisir une destination sur la carte. Fait : pause > Carte, croix déplacée au D-pad, A pose ou annule la destination (accrochée à la route la plus proche, 140 m maximum).
+- [x] Afficher l'itinéraire sur carte et mini-carte. Fait : trait cyan et drapeau jaune.
+- [x] Afficher direction, distance jusqu'au prochain changement de route et distance restante. Fait : flèche gauche/droite/tout droit, distance au virage et kilomètres restants à côté de la mini-carte.
+- [x] Recalculer l'itinéraire si le joueur quitte le parcours. Fait : après 2 s à plus de 45 m, nouvelle recherche depuis la route où se trouve la voiture ; « Hors route » si aucune n'est proche.
+- [x] Gérer intersections, routes inaccessibles et destinations hors réseau. Fait : refus « Aucune route ici », « Rejoignez une route d'abord », « Lieu inaccessible » sans perdre l'ancien itinéraire.
 - [ ] Tester trajets courts, longs, boucles, embranchements et plusieurs graines.
 - [ ] Valider lisibilité et stabilité sur les deux écrans de la New 3DS.
 
@@ -519,3 +519,7 @@ Décisions du porteur du projet (02/12 et 04/12) : courses d'un point à un autr
 - [x] Effets par matériau et intensité : étincelles chaudes du métal, éclats de bois, de pierre ou de béton, poussière de béton sur choc léger, entraînés par la direction de glissement ; un seul burst par frame au contact le plus fort, lu depuis car->hit (test « blow » dans tests/test_effects.c).
 - [x] Tests déterministes dédiés : bounce, crush, matter, grind, squeeze, struck, pair, spin (tests/test_collision.c), blow (tests/test_effects.c), bump (tests/test_race.c). Chaque mécanisme a été cassé volontairement (14 mutations) et la suite tombe à chaque fois, puis le code restauré. Suite complète : 2 639 115 vérifications, 0 échec (PC uniquement).
 - [ ] Validation console : coût CPU des contacts à deux corps et des bursts non mesuré sur New 3DS réelle.
+
+## Ajouts du 12/12 (navigation GPS)
+- [x] Navigation : gps_set_destination / gps_update (source/world/gps.c), testée sur PC : routes sur 12 parcours conduits point par point (progression croissante, distance restante décroissante, arrivée), côté des virages comparé à la géométrie de la route (seulement pour les virages nets : les S peuvent se lire dans les deux sens), refus sans route, recalcul après sortie de route, annulation. Écran de test d'application : choix sur la carte, annulation, arrivée automatique.
+- [ ] Le GPS n'est pas essayé sur plusieurs graines ni sur console ; lisibilité de la flèche sur l'écran de la New 3DS non vérifiée. Les S sont signalés selon leur premier virage.
