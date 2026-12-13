@@ -47,7 +47,7 @@ static F3DSAmbienceParams quiet(void)
 	F3DSAmbienceParams p;
 	memset(&p, 0, sizeof(p));
 	p.active = true;
-	p.volume = 1.0f;
+	p.volume = 1.0f; p.rainVolume = p.volume;
 	return p;
 }
 
@@ -184,8 +184,8 @@ static void places(void)
 	CHECKF(ducked < dayBirds * 0.6, "ducked %f of %f", ducked, dayBirds);
 	/* The volume setting scales everything and zero silences it. */
 	F3DSAmbienceParams half = day, none = day;
-	half.volume = 0.5f;
-	none.volume = 0.0f;
+	half.volume = 0.5f; half.rainVolume = half.volume;
+	none.volume = 0.0f; none.rainVolume = none.volume;
 	fresh();
 	const double halved = loudness(&half, 2.0f);
 	CHECKF(halved > dayBirds * 0.4 && halved < dayBirds * 0.6, "%f vs %f", halved, dayBirds);
@@ -230,7 +230,7 @@ static void rain_and_echo(void)
 	double tail[F3DS_REVERB_COUNT], early[F3DS_REVERB_COUNT];
 	for (int place = 0; place < F3DS_REVERB_COUNT; ++place) {
 		F3DSAmbienceParams e = quiet();
-		e.volume = 0.0f; /* the room alone */
+		e.volume = 0.0f; e.rainVolume = e.volume; /* the room alone */
 		e.reverb = place;
 		fresh();
 		/* Let the room settle first. */
@@ -296,7 +296,7 @@ static void pause_and_limits(void)
 		w.engine = (float)((seed >> 6) & 255) / 100.0f;
 		w.reverb = (int)((seed >> 20) % 7) - 1;
 		w.cockpit = (seed >> 22) & 1;
-		w.volume = (float)((seed >> 2) & 255) / 200.0f;
+		w.volume = (float)((seed >> 2) & 255) / 200.0f; w.rainVolume = w.volume;
 		for (int b = 0; b < 6; ++b) {
 			for (int i = 0; i < BLOCK; ++i)
 				car[i] = (int16_t)((seed >> (i & 7)) & 1 ? 32767 : -32768);
@@ -373,7 +373,7 @@ static void wet_sounds(void)
 	p.speed = 30.0f;
 	p.grounded = 1;
 	p.engineVolume = 0.0f; /* only the tires and the air */
-	p.ambienceVolume = 1.0f;
+	p.tyreVolume = p.windVolume = 1.0f;
 	double energy[3], bright[3];
 	for (int k = 0; k < 3; ++k) {
 		p.wet = k == 0 ? 0.0f : 1.0f;

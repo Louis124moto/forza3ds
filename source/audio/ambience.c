@@ -127,7 +127,7 @@ void ambience_render(F3DSAmbience *a, const F3DSAmbienceParams *p, const int16_t
 	int count)
 {
 	const int place = (unsigned)p->reverb < F3DS_REVERB_COUNT ? p->reverb : 0;
-	const float volume = clampf(p->volume, 0.0f, 1.0f);
+	const float volume = clampf(p->volume, 0.0f, 1.0f), rainVolume = clampf(p->rainVolume, 0.0f, 1.0f);
 	const float night = clampf(p->night, 0.0f, 1.0f), rain = clampf(p->rain, 0.0f, 1.0f);
 	const float city = clampf(p->city, 0.0f, 1.0f), forest = clampf(p->forest, 0.0f, 1.0f);
 	const float sea = clampf(p->sea, 0.0f, 1.0f), stream = clampf(p->stream, 0.0f, 1.0f);
@@ -203,7 +203,7 @@ void ambience_render(F3DSAmbience *a, const F3DSAmbienceParams *p, const int16_t
 				a->rainHigh[ch] += 0.45f * (n - a->rainHigh[ch]);
 				const float hiss = n - a->rainHigh[ch];
 				a->rainLow[ch] += 0.06f * (noise(a) - a->rainLow[ch]);
-				float v = (hiss * 0.20f + a->rainLow[ch] * 0.75f) * rainNow * volume * cabin;
+				float v = (hiss * 0.20f + a->rainLow[ch] * 0.75f) * rainNow * rainVolume * cabin;
 				if (p->cockpit) {
 					a->dull[ch] += 0.25f * (v - a->dull[ch]);
 					v = a->dull[ch] * 1.3f;

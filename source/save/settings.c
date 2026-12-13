@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 13u
+#define SETTINGS_VERSION 14u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
@@ -18,6 +18,7 @@
 #define SETTINGS_V10_SIZE offsetof(F3DSSettings, dynamicLight)
 #define SETTINGS_V11_SIZE offsetof(F3DSSettings, traffic)
 #define SETTINGS_V12_SIZE offsetof(F3DSSettings, atmosphere)
+#define SETTINGS_V13_SIZE offsetof(F3DSSettings, masterVolume)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -49,6 +50,11 @@ void settings_defaults(F3DSSettings *s)
 	s->shadows = 1;
 	s->engineVolume = 0.8f;
 	s->ambienceVolume = 0.6f;
+	s->masterVolume = 1.0f;
+	s->tyreVolume = 0.8f;
+	s->windVolume = 0.6f;
+	s->soundView = F3DS_SOUNDVIEW_AUTO;
+	s->audioQuality = 1;
 	s->worldSeed = 2027;
 	s->timeMode = F3DS_TIME_CYCLE;
 	s->lodNear = 130;
@@ -100,7 +106,10 @@ bool settings_valid(const F3DSSettings *s)
 		(s->bodyDamage == 0 || s->bodyDamage == 1) && s->clouds >= 0 && s->clouds <= 2 &&
 		s->dynamicLight >= 0 && s->dynamicLight <= 2 && s->traffic >= 0 && s->traffic <= 2 &&
 		s->raceOpponents >= 1 && s->raceOpponents <= 5 && s->raceLevel >= 0 && s->raceLevel <= 2 &&
-		s->atmosphere >= 0 && s->atmosphere <= 2;
+		s->atmosphere >= 0 && s->atmosphere <= 2 &&
+		in_range(s->masterVolume, 0.0f, 1.0f) && in_range(s->tyreVolume, 0.0f, 1.0f) &&
+		in_range(s->windVolume, 0.0f, 1.0f) && s->soundView >= 0 && s->soundView < F3DS_SOUNDVIEW_COUNT &&
+		flag(s->audioQuality);
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -143,6 +152,24 @@ static bool valid_v5(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V5_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v13(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V13_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v13(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V13_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 13u, old, sizeof(old), valid_v13))
+		return false;
+	upgrade(s, old, sizeof(old));
+	/* Before the split, one volume covered the tyres, the wind, the rain and the nature. */
+	s->tyreVolume = s->windVolume = s->ambienceVolume;
+	return true;
 }
 
 static bool valid_v12(const void *payload)
@@ -318,7 +345,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -341,10 +368,128 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_ENGINE_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
+
+/* ------------------------------------------------------------------ pages -- */
+
+static const char *const PAGE_NAME[F3DS_SPAGE_COUNT] = {
+	"Conduite", "Commandes", "Caméra", "Graphismes", "Distances et détail", "Monde", "Son", "Affichage",
+};
+static const char *const PAGE_HELP[F3DS_SPAGE_COUNT] = {
+	"Aides, simulation, direction", "Touches de la manette", "Vue, distance, effets",
+	"Style, ombres, lumière, brume", "Détail, vue, végétation", "Heure et météo",
+	"Volumes, écoute, qualité", "HUD, FPS, limiteur",
+};
+
+const char *settings_page_name(int page)
+{
+	return (unsigned)page < F3DS_SPAGE_COUNT ? PAGE_NAME[page] : "";
+}
+
+const char *settings_page_help(int page)
+{
+	return (unsigned)page < F3DS_SPAGE_COUNT ? PAGE_HELP[page] : "";
+}
+
+static const int PAGE_DRIVING[] = { ITEM_AIDS, ITEM_SIM, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_TRAFFIC };
+static const int PAGE_CAMERA[] = { ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_CAMFX };
+static const int PAGE_GRAPHICS[] = { ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_SHADOWS,
+	ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_HAZE };
+static const int PAGE_DISTANCE[] = { ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION };
+static const int PAGE_WORLD[] = { ITEM_TIME, ITEM_WEATHER };
+static const int PAGE_SOUND[] = { ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME,
+	ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY };
+static const int PAGE_DISPLAY[] = { ITEM_HUD, ITEM_FPS, ITEM_FPSLIMIT };
+#define COUNT_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+int settings_page_size(int page)
+{
+	switch (page) {
+	case F3DS_SPAGE_DRIVING: return COUNT_OF(PAGE_DRIVING);
+	case F3DS_SPAGE_CONTROLS: return F3DS_ACT_COUNT;
+	case F3DS_SPAGE_CAMERA: return COUNT_OF(PAGE_CAMERA);
+	case F3DS_SPAGE_GRAPHICS: return COUNT_OF(PAGE_GRAPHICS);
+	case F3DS_SPAGE_DISTANCE: return COUNT_OF(PAGE_DISTANCE);
+	case F3DS_SPAGE_WORLD: return COUNT_OF(PAGE_WORLD);
+	case F3DS_SPAGE_SOUND: return COUNT_OF(PAGE_SOUND);
+	case F3DS_SPAGE_DISPLAY: return COUNT_OF(PAGE_DISPLAY);
+	default: return 0;
+	}
+}
+
+int settings_page_item(int page, int row)
+{
+	if (row < 0 || row >= settings_page_size(page))
+		return -1;
+	switch (page) {
+	case F3DS_SPAGE_DRIVING: return PAGE_DRIVING[row];
+	case F3DS_SPAGE_CONTROLS: return ITEM_BIND_FIRST + row;
+	case F3DS_SPAGE_CAMERA: return PAGE_CAMERA[row];
+	case F3DS_SPAGE_GRAPHICS: return PAGE_GRAPHICS[row];
+	case F3DS_SPAGE_DISTANCE: return PAGE_DISTANCE[row];
+	case F3DS_SPAGE_WORLD: return PAGE_WORLD[row];
+	case F3DS_SPAGE_SOUND: return PAGE_SOUND[row];
+	default: return PAGE_DISPLAY[row];
+	}
+}
+
+int settings_item_row(int page, int item)
+{
+	for (int r = 0; r < settings_page_size(page); ++r)
+		if (settings_page_item(page, r) == item)
+			return r;
+	return -1;
+}
+
+const char *settings_item_help(int item)
+{
+	if (item >= ITEM_BIND_FIRST && item < ITEM_BIND_FIRST + F3DS_ACT_COUNT)
+		return "A, puis la touche voulue";
+	switch (item) {
+	case ITEM_VIEW: return "Extérieure ou dans l'habitacle";
+	case ITEM_DISTANCE: return "Recul de la caméra extérieure";
+	case ITEM_HEIGHT: return "Hauteur de la caméra extérieure";
+	case ITEM_RECENTER: return "Retour derrière la voiture";
+	case ITEM_SENSITIVITY: return "Force de la direction au stick";
+	case ITEM_DEADZONE: return "Course du stick sans effet";
+	case ITEM_CAMFX: return "Vitesse, bosses, poids";
+	case ITEM_AIDS: return "ABS, antipatinage, stabilité";
+	case ITEM_SIM: return "Précise : plus fidèle, plus lourde";
+	case ITEM_FPSLIMIT: return "30 : plus stable, 60 : plus fluide";
+	case ITEM_FPS: return "Affiche les images par seconde";
+	case ITEM_HUD: return "Cadran, carte et infos de conduite";
+	case ITEM_PROFILE: return "Qualité ou performance en un geste";
+	case ITEM_STYLE: return "BD marqué ou réaliste";
+	case ITEM_OUTLINES: return "Contours noirs du style BD";
+	case ITEM_ANTIALIAS: return "Lisse les bords, coûte du calcul";
+	case ITEM_LOD_NEAR: return "Distance du détail maximal";
+	case ITEM_LOD_MID: return "Distance du détail simplifié";
+	case ITEM_VIEW_DISTANCE: return "Où commence le lointain";
+	case ITEM_VEGETATION: return "Part des plantes dessinées";
+	case ITEM_SHADOWS: return "Ombres des voitures et du décor";
+	case ITEM_HAZE: return "Voile de l'air au loin";
+	case ITEM_REFLECTIONS: return "Ciel sur route mouillée, peinture";
+	case ITEM_CLOUDS: return "Nombre de couches de nuages";
+	case ITEM_DAMAGE: return "Carrosserie froissée après un choc";
+	case ITEM_DYNLIGHT: return "Soleil et lampes dynamiques";
+	case ITEM_ATMOSPHERE: return "Couleurs, halo du soleil, rayons";
+	case ITEM_TRAFFIC: return "Trafic sur les routes";
+	case ITEM_TIME: return "Cycle jour/nuit ou heure fixe";
+	case ITEM_WEATHER: return "Auto : averses de temps en temps";
+	case ITEM_MASTER_VOLUME: return "Niveau de tous les sons";
+	case ITEM_ENGINE_VOLUME: return "Moteur, turbo, échappement";
+	case ITEM_TYRE_VOLUME: return "Roulage, crissement, chocs, boîte";
+	case ITEM_WIND_VOLUME: return "Vent de la vitesse et pluie";
+	case ITEM_AMBIENCE_VOLUME: return "Oiseaux, insectes, mer, ruisseau";
+	case ITEM_SOUND_VIEW: return "Où se place l'oreille";
+	case ITEM_AUDIO_QUALITY: return "Légère : moins de CPU";
+	default: return "";
+	}
+}
+
 
 static const char *yes_no(int v) { return v ? "oui" : "non"; }
 
@@ -431,8 +576,17 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 		snprintf(out, size, "Météo : %s", weather[(unsigned)s->weather % F3DS_WEATHER_COUNT]);
 		break;
 	}
-	case ITEM_ENGINE_VOLUME: snprintf(out, size, "Volume moteur : %d %%", (int)lroundf(s->engineVolume * 100.0f)); break;
-	case ITEM_AMBIENCE_VOLUME: snprintf(out, size, "Volume ambiance : %d %%", (int)lroundf(s->ambienceVolume * 100.0f)); break;
+	case ITEM_MASTER_VOLUME: snprintf(out, size, "Volume général : %d %%", (int)lroundf(s->masterVolume * 100.0f)); break;
+	case ITEM_ENGINE_VOLUME: snprintf(out, size, "Moteur : %d %%", (int)lroundf(s->engineVolume * 100.0f)); break;
+	case ITEM_TYRE_VOLUME: snprintf(out, size, "Pneus et route : %d %%", (int)lroundf(s->tyreVolume * 100.0f)); break;
+	case ITEM_WIND_VOLUME: snprintf(out, size, "Vent et pluie : %d %%", (int)lroundf(s->windVolume * 100.0f)); break;
+	case ITEM_AMBIENCE_VOLUME: snprintf(out, size, "Nature et ville : %d %%", (int)lroundf(s->ambienceVolume * 100.0f)); break;
+	case ITEM_SOUND_VIEW: {
+		static const char *const names[F3DS_SOUNDVIEW_COUNT] = { "selon la caméra", "habitacle", "extérieur" };
+		snprintf(out, size, "Écoute : %s", names[(unsigned)s->soundView < F3DS_SOUNDVIEW_COUNT ? s->soundView : 0]);
+		break;
+	}
+	case ITEM_AUDIO_QUALITY: snprintf(out, size, "Qualité audio : %s", s->audioQuality ? "complète" : "légère"); break;
 	default: snprintf(out, size, "?"); break;
 	}
 }
@@ -518,6 +672,11 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_TIME: s->timeMode = (s->timeMode + dir + F3DS_TIME_COUNT) % F3DS_TIME_COUNT; break;
 	case ITEM_ENGINE_VOLUME: s->engineVolume = step(s->engineVolume, dir, 0.1f, 0.0f, 1.0f); break;
 	case ITEM_AMBIENCE_VOLUME: s->ambienceVolume = step(s->ambienceVolume, dir, 0.1f, 0.0f, 1.0f); break;
+	case ITEM_MASTER_VOLUME: s->masterVolume = step(s->masterVolume, dir, 0.1f, 0.0f, 1.0f); break;
+	case ITEM_TYRE_VOLUME: s->tyreVolume = step(s->tyreVolume, dir, 0.1f, 0.0f, 1.0f); break;
+	case ITEM_WIND_VOLUME: s->windVolume = step(s->windVolume, dir, 0.1f, 0.0f, 1.0f); break;
+	case ITEM_SOUND_VIEW: s->soundView = (s->soundView + dir + F3DS_SOUNDVIEW_COUNT) % F3DS_SOUNDVIEW_COUNT; break;
+	case ITEM_AUDIO_QUALITY: s->audioQuality = !s->audioQuality; break;
 	default: return false;
 	}
 	return true;

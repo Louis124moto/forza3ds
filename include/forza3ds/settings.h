@@ -61,7 +61,27 @@ typedef struct {
 	int32_t raceLevel;     /* 0 easy, 1 medium, 2 hard */
 	/* Added in version 13. */
 	int32_t atmosphere;    /* 0 plain, 1 rich, 2 full: grading, sun glow, haze, god rays */
+	/* Added in version 14: sound. engineVolume is the engine, ambienceVolume the
+	 * nature, the city and the sea. */
+	float masterVolume, tyreVolume, windVolume; /* 0..1 */
+	int32_t soundView;     /* F3DS_SOUNDVIEW_*: where the listener sits */
+	int32_t audioQuality;  /* 0 light, 1 full: layers of fine detail in the synthesis */
 } F3DSSettings;
+
+enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };
+
+/* The settings are shown in pages, one per theme. */
+enum { F3DS_SPAGE_DRIVING = 0, F3DS_SPAGE_CONTROLS, F3DS_SPAGE_CAMERA, F3DS_SPAGE_GRAPHICS,
+	F3DS_SPAGE_DISTANCE, F3DS_SPAGE_WORLD, F3DS_SPAGE_SOUND, F3DS_SPAGE_DISPLAY, F3DS_SPAGE_COUNT };
+const char *settings_page_name(int page);
+const char *settings_page_help(int page);
+int settings_page_size(int page);
+/* Item shown at a row of a page, or -1. */
+int settings_page_item(int page, int row);
+/* The row of an item in its page, or -1. */
+int settings_item_row(int page, int item);
+/* One line on what an item does. */
+const char *settings_item_help(int item);
 
 enum { F3DS_HAZE_COUNT = 4 };
 

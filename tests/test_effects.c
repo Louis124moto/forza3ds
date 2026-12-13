@@ -239,7 +239,7 @@ static double noise_level(float slip, int surface)
 	synth_init(&synth);
 	const F3DSSynthParams p = { .active = true, .rpm = 2000.0f, .idleRpm = 900.0f, .maxRpm = 7000.0f,
 		.cylinders = 4, .displacementLitres = 2.0f, .speed = 8.0f, .slip = slip, .surface = surface,
-		.grounded = 1, .ambienceVolume = 1.0f };
+		.grounded = 1, .tyreVolume = 1.0f, .windVolume = 1.0f };
 	double sum = 0.0;
 	for (int k = 0; k < 4; ++k)
 		synth_render(&synth, &p, out, 8192, 32000.0f);

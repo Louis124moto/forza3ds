@@ -572,3 +572,9 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Pneus : crissement avec vacillement de hauteur/niveau (stick-slip) + souffle, bourdonnement de gomme selon la vitesse, joints de route (essieu avant puis arrière, asphalte seulement).
 - [x] Vérifié par tests PC (limiteur, passage, crissement, joints, chirp, plafonds de tous les moteurs) : 2 840 475 vérifications, 0 échec ; coût CPU de la synthèse +30 % sur PC.
 - [ ] Jamais écouté par un humain ni mesuré sur console (taux 22 050 Hz inchangé) ; réglages à l'oreille et mesure CPU à faire sur New 3DS.
+
+## Réglages en pages et son (13/12)
+- [x] Réglages en 8 pages (Conduite, Commandes, Caméra, Graphismes, Distances et détail, Monde, Son, Affichage) avec une ligne d'aide par réglage ; sauvegarde v14 (migration v13).
+- [x] Son : volume général, moteur, pneus et route, vent et pluie, nature et ville ; écoute (selon la caméra / habitacle / extérieur) ; qualité audio légère ou complète (couches fines coupées pour économiser du CPU). Tests PC : 2 838 461 vérifications, 0 échec.
+- [ ] Rendu des pages vu à l'écran (seulement testé : aucun texte coupé) ; qualité « légère » non mesurée sur console ; la fréquence audio reste 22 050 Hz.
+- [ ] Ordre voulu ensuite : finir les modèles 3D, mode photo, événements en Progression, saisons avec vraies atmosphères, multijoueur local en dernier. Refusés : rediffusion, usure pneus/mécanique.

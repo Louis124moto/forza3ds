@@ -147,6 +147,23 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 13 files had one volume for the tyres, the wind, the rain and the nature. */
+	snprintf(path, sizeof(path), "%s/v13.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 88;
+	a.ambienceVolume = 0.3f;
+	CHECK(save_write(path, 0x46334453u, 13u, &a, offsetof(F3DSSettings, masterVolume), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 88 && b.ambienceVolume == 0.3f && b.tyreVolume == 0.3f && b.windVolume == 0.3f);
+	CHECK(b.masterVolume == 1.0f && b.soundView == F3DS_SOUNDVIEW_AUTO && b.audioQuality == 1);
+	b.soundView = F3DS_SOUNDVIEW_COUNT;
+	CHECK(!settings_valid(&b));
+	b.soundView = F3DS_SOUNDVIEW_OUTSIDE;
+	b.masterVolume = 1.5f;
+	CHECK(!settings_valid(&b));
+	b.masterVolume = 0.5f;
+	CHECK(settings_valid(&b));
+
 	/* Version 12 files gain the atmosphere setting. */
 	snprintf(path, sizeof(path), "%s/v12.bin", dir);
 	settings_defaults(&a);

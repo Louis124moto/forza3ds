@@ -285,17 +285,28 @@ static void draw_pause(F3DSCanvas *c, const F3DSApp *app)
 static void settings_row(const void *ctx, int row, char *out, int size)
 {
 	const F3DSApp *app = ctx;
-	if (row < settings_item_count())
-		settings_item_text(&app->settings, row, out, size);
+	if (app->settingsPage < 0) {
+		if (row < F3DS_SPAGE_COUNT)
+			snprintf(out, size, "%s", settings_page_name(row));
+		else
+			snprintf(out, size, "Retour");
+		return;
+	}
+	const int item = settings_page_item(app->settingsPage, row);
+	if (item >= 0)
+		settings_item_text(&app->settings, item, out, size);
 	else
 		snprintf(out, size, "Retour");
 }
 
 static void draw_settings(F3DSCanvas *c, const F3DSApp *app)
 {
-	frame(c, "Réglages", app->rebindAction >= 0 ? "Appuie sur une touche  START : annuler"
-		: "Gauche/Droite : régler  B : retour");
-	list(c, settings_item_count() + 1, app->selected, 11, settings_row, app);
+	const int page = app->settingsPage;
+	char title[40];
+	snprintf(title, sizeof(title), "%s", page < 0 ? "Réglages" : settings_page_name(page));
+	frame(c, title, app->rebindAction >= 0 ? "Appuie sur une touche  START : annuler"
+		: page < 0 ? "A : ouvrir  B : retour" : "Gauche/Droite : régler  B : pages");
+	list(c, (page < 0 ? F3DS_SPAGE_COUNT : settings_page_size(page)) + 1, app->selected, 10, settings_row, app);
 	if (app->rebindAction >= 0) {
 		/* Covers whole list rows. */
 		const int y = LIST_TOP + 3 * ROW_H;
@@ -304,6 +315,12 @@ static void draw_settings(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 32, y + 14, 1, C_TEXT, input_action_name((F3DSAction)app->rebindAction));
 		canvas_text(c, 32, y + 36, 1, C_DIM, "A B X Y L R ZL ZR");
 	} else {
+		const char *help = "";
+		if (page < 0 && app->selected < F3DS_SPAGE_COUNT)
+			help = settings_page_help(app->selected);
+		else if (page >= 0)
+			help = settings_item_help(settings_page_item(page, app->selected));
+		canvas_text(c, 18, 194, 1, C_CYAN, help);
 		canvas_text(c, 18, 208, 1, C_DIM, "Sauvegarde automatique à la sortie");
 	}
 }

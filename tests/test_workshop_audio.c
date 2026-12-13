@@ -108,7 +108,7 @@ static void synth(void)
 	F3DSSynthParams p;
 	synth_params_from_car(&p, &d, &car);
 	p.engineVolume = 0.8f;
-	p.ambienceVolume = 0.6f;
+	p.tyreVolume = p.windVolume = 0.6f;
 
 	render(&p, a);
 	render(&p, b);
@@ -184,7 +184,7 @@ static void synth(void)
 	CHECK(energy(b) > energy(a) * 1.3);
 	/* Volumes and pause. */
 	q = p;
-	q.engineVolume = q.ambienceVolume = 0.0f;
+	q.engineVolume = q.tyreVolume = q.windVolume = 0.0f;
 	render(&q, a);
 	CHECK(energy(a) == 0.0);
 	q = p;
@@ -232,7 +232,7 @@ static void gearbox_and_knock(void)
 	synth_params_from_car(&p, &d, &car);
 	CHECK(p.gear == 2);
 	p.engineVolume = 0.0f;           /* only the surroundings are heard */
-	p.ambienceVolume = 1.0f;
+	p.tyreVolume = p.windVolume = 1.0f;
 	F3DSSynth s, t;
 	synth_init(&s);
 	for (int i = 0; i < 20; ++i)
@@ -316,7 +316,7 @@ static void realism(void)
 	F3DSSynthParams p;
 	synth_params_from_car(&p, &d, &car);
 	p.engineVolume = 1.0f;
-	p.ambienceVolume = 0.0f;
+	p.tyreVolume = p.windVolume = 0.0f;
 	/* At the limiter the fuel is cut in bursts: the level dips. */
 	F3DSSynth s;
 	synth_init(&s);
@@ -360,7 +360,7 @@ static void realism(void)
 	/* Tyres: sliding on asphalt squeals, with a wavering pitch. */
 	F3DSSynthParams t = p;
 	t.engineVolume = 0.0f;
-	t.ambienceVolume = 1.0f;
+	t.tyreVolume = t.windVolume = 1.0f;
 	t.surface = F3DS_SURFACE_ASPHALT;
 	t.speed = 25.0f;
 	t.slip = 0.0f;
@@ -423,7 +423,7 @@ static void realism(void)
 		F3DSSynthParams e = p;
 		e.engineType = type;
 		e.engineVolume = 1.0f;
-		e.ambienceVolume = 1.0f;
+		e.tyreVolume = e.windVolume = 1.0f;
 		e.cylinders = type == F3DS_ENGINE_V8 ? 8 : 4;
 		synth_init(&s);
 		int peak = 0;
@@ -437,10 +437,70 @@ static void realism(void)
 	}
 }
 
+/* The three buses are separate, and the light quality keeps the fine layers out. */
+static void buses_and_quality(void)
+{
+	static int16_t a[8192], b[8192];
+	F3DSVehicleDef d;
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	catalog_def(0, &d);
+	vehicle_state_reset(&car, &d, fvec3(0, 0, 0), 0);
+	car.rpm = 4000.0f;
+	car.engineLoad = 0.7f;
+	car.speed = 40.0f;
+	car.gear = 4;
+	car.surface = F3DS_SURFACE_ASPHALT;
+	F3DSSynthParams p;
+	synth_params_from_car(&p, &d, &car);
+	p.grounded = 1;
+	/* Tyres alone, wind alone, engine alone: each bus is silent when its own volume is. */
+	double level[3];
+	for (int bus = 0; bus < 3; ++bus) {
+		F3DSSynthParams q = p;
+		q.engineVolume = bus == 0 ? 1.0f : 0.0f;
+		q.tyreVolume = bus == 1 ? 1.0f : 0.0f;
+		q.windVolume = bus == 2 ? 1.0f : 0.0f;
+		F3DSSynth s;
+		synth_init(&s);
+		for (int i = 0; i < 12; ++i)
+			synth_render(&s, &q, a, 4096, RATE);
+		level[bus] = sum_squares(a, 4096);
+		CHECKF(level[bus] > 1000.0, "bus %d silent", bus);
+	}
+	F3DSSynthParams none = p;
+	none.engineVolume = none.tyreVolume = none.windVolume = 0.0f;
+	F3DSSynth z;
+	synth_init(&z);
+	synth_render(&z, &none, a, 4096, RATE);
+	CHECK(sum_squares(a, 4096) < 1.0);
+	/* Light quality: no drone, no tread hum, no seams. */
+	F3DSSynthParams full = p, lite = p;
+	full.engineVolume = lite.engineVolume = 1.0f;
+	full.tyreVolume = lite.tyreVolume = 1.0f;
+	full.windVolume = lite.windVolume = 0.0f;
+	lite.lite = 1;
+	F3DSSynth sf, sl;
+	synth_init(&sf);
+	synth_init(&sl);
+	for (int i = 0; i < 40; ++i) {
+		synth_render(&sf, &full, a, 4096, RATE);
+		synth_render(&sl, &lite, b, 4096, RATE);
+	}
+	CHECK(sf.seamDist > 0.0f && sl.seamDist == 0.0f);
+	CHECK(sl.drone[0] == 0.0f && sl.drone[1] == 0.0f);
+	CHECK(sum_squares(a, 4096) != sum_squares(b, 4096));
+	int peak = 0;
+	for (int i = 0; i < 4096; ++i)
+		peak = abs(b[i]) > peak ? abs(b[i]) : peak;
+	CHECK(peak > 500 && peak <= 32112);
+}
+
 void test_workshop_audio(void)
 {
 	gearbox_and_knock();
 	realism();
+	buses_and_quality();
 	workshop();
 	synth();
 }

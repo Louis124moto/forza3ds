@@ -77,6 +77,7 @@ typedef struct {
 	int selected;
 	int homeSelected;
 	F3DSWorkshopPage page;
+	int settingsPage;          /* page of the settings, -1 for the list of pages */
 	int rebindAction;          /* -1 when not waiting for a key */
 	bool mapVisible;
 

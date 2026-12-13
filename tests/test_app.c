@@ -53,6 +53,36 @@ static void draw_checked(const F3DSApp *a)
 		a->selected, a->mapVisible, c.clipped);
 }
 
+/* Opens a page of the settings (from the list or from another page) and selects a row. */
+static void goto_setting(F3DSApp *a, int page, int row)
+{
+	if (a->settingsPage != page) {
+		if (a->settingsPage >= 0)
+			press(a, KEY_B);
+		CHECK(a->settingsPage == -1);
+		select_row(a, page);
+		press(a, KEY_A);
+		CHECKF(a->settingsPage == page, "page %d", a->settingsPage);
+	}
+	select_row(a, row);
+}
+
+/* Finds the first setting whose text starts with a prefix. */
+static bool find_setting(const F3DSApp *a, const char *prefix, int *page, int *row)
+{
+	for (int p = 0; p < F3DS_SPAGE_COUNT; ++p)
+		for (int r = 0; r < settings_page_size(p); ++r) {
+			char text[64];
+			settings_item_text(&a->settings, settings_page_item(p, r), text, sizeof(text));
+			if (!strncmp(text, prefix, strlen(prefix))) {
+				*page = p;
+				*row = r;
+				return true;
+			}
+		}
+	return false;
+}
+
 /* A fresh session with its island, replacing a previous one. */
 static void launch(F3DSApp *a, const char *dir)
 {
@@ -352,29 +382,50 @@ static void flow(const char *dir)
 	F3DSView view;
 	app_view(&a, &view);
 	CHECK(!view.garageScene);
-	for (int r = 0; r <= settings_item_count(); ++r) {
+	CHECK(a.settingsPage == -1);
+	/* The list of pages, then every row of every page, draw without clipping. */
+	for (int r = 0; r <= F3DS_SPAGE_COUNT; ++r) {
 		select_row(&a, r);
 		draw_checked(&a);
 	}
-	int adjustable = -1, binding = -1;
-	for (int r = settings_item_count() - 1; r >= 0; --r) {
-		F3DSAction act;
-		if (settings_item_binding(r, &act)) { if (act == F3DS_ACT_THROTTLE) binding = r; }
-		else adjustable = r;
+	for (int p = 0; p < F3DS_SPAGE_COUNT; ++p) {
+		CHECK(settings_page_size(p) > 0 && settings_page_name(p)[0]);
+		for (int r = 0; r <= settings_page_size(p); ++r) {
+			goto_setting(&a, p, r);
+			draw_checked(&a);
+		}
 	}
+	/* Every item is on exactly one page, and has a line of help. */
+	for (int item = 0; item < settings_item_count(); ++item) {
+		int found = 0;
+		for (int p = 0; p < F3DS_SPAGE_COUNT; ++p)
+			found += settings_item_row(p, item) >= 0;
+		CHECKF(found == 1, "item %d on %d pages", item, found);
+		CHECKF(settings_item_help(item)[0], "item %d without help", item);
+	}
+	press(&a, KEY_B);
+	CHECK(a.settingsPage == -1 && a.selected == F3DS_SPAGE_COUNT - 1);
+	int adjustable = -1, binding = -1;
+	for (int r = 0; r < settings_page_size(F3DS_SPAGE_CONTROLS); ++r) {
+		F3DSAction act;
+		if (settings_item_binding(settings_page_item(F3DS_SPAGE_CONTROLS, r), &act) && act == F3DS_ACT_THROTTLE)
+			binding = r;
+	}
+	adjustable = settings_page_size(F3DS_SPAGE_DISPLAY) - 1;
 	CHECK(adjustable >= 0 && binding >= 0);
 	const F3DSSettings old = a.settings;
-	select_row(&a, adjustable);
+	goto_setting(&a, F3DS_SPAGE_DISPLAY, adjustable);
 	press(&a, KEY_DRIGHT);
 	if (memcmp(&old, &a.settings, sizeof(old)) == 0) press(&a, KEY_DLEFT);
 	CHECK(memcmp(&old, &a.settings, sizeof(old)) != 0 && a.settingsDirty);
 
 	/* The driving aids menu, from the settings: each aid on its own. */
 	int aids = -1;
-	for (int r = 0; r < settings_item_count(); ++r)
-		if (settings_item_aids(r)) aids = r;
+	for (int r = 0; r < settings_page_size(F3DS_SPAGE_DRIVING); ++r)
+		if (settings_item_aids(settings_page_item(F3DS_SPAGE_DRIVING, r))) aids = r;
 	CHECK(aids >= 0);
-	choose(&a, aids);
+	goto_setting(&a, F3DS_SPAGE_DRIVING, aids);
+	press(&a, KEY_A);
 	CHECK(a.screen == F3DS_SCREEN_AIDS && app_audio_paused(&a));
 	app_view(&a, &view);
 	CHECK(!view.garageScene);
@@ -389,10 +440,11 @@ static void flow(const char *dir)
 		CHECK(!memcmp(&before, &a.settings, sizeof(before)));
 	}
 	press(&a, KEY_B);
-	CHECK(a.screen == F3DS_SCREEN_SETTINGS && a.selected == aids);
+	CHECK(a.screen == F3DS_SCREEN_SETTINGS && a.selected == aids && a.settingsPage == F3DS_SPAGE_DRIVING);
 
 	/* Rebinding: START cancels, a key assigns, SELECT does not open the map. */
-	choose(&a, binding);
+	goto_setting(&a, F3DS_SPAGE_CONTROLS, binding);
+	press(&a, KEY_A);
 	CHECK(a.rebindAction == F3DS_ACT_THROTTLE);
 	draw_checked(&a);
 	press(&a, KEY_START);
@@ -404,39 +456,32 @@ static void flow(const char *dir)
 	CHECK(a.rebindAction < 0 && a.settings.input.keys[F3DS_ACT_THROTTLE] == KEY_ZR);
 
 	/* Free distances apply at once; the plants grow again on leaving. */
-	int veg = -1, near = -1, style = -1, ink = -1, smooth = -1;
-	for (int r = 0; r < settings_item_count(); ++r) {
-		char text[64];
-		settings_item_text(&a.settings, r, text, sizeof(text));
-		if (!strncmp(text, "Style", strlen("Style"))) style = r;
-		if (!strncmp(text, "Contours", strlen("Contours"))) ink = r;
-		if (!strncmp(text, "Anticrénelage", strlen("Anticrénelage"))) smooth = r;
-		if (!strncmp(text, "Végétation", strlen("Végétation"))) veg = r;
-		if (!strncmp(text, "Détail proche", strlen("Détail proche"))) near = r;
-	}
-	CHECK(veg >= 0 && near >= 0 && style >= 0 && ink >= 0 && smooth >= 0);
+	int veg, near, style, ink, smooth, pv, pn, ps, pi, pm;
+	CHECK(find_setting(&a, "Style", &ps, &style) && find_setting(&a, "Contours", &pi, &ink) &&
+		find_setting(&a, "Anticrénelage", &pm, &smooth) && find_setting(&a, "Végétation", &pv, &veg) &&
+		find_setting(&a, "Détail proche", &pn, &near));
 	/* Cel shading with outlines by default; both can go. */
 	app_view(&a, &view);
 	CHECK(view.cel && view.outlines && view.antiAlias == F3DS_AA_OFF);
-	select_row(&a, ink);
+	goto_setting(&a, pi, ink);
 	press(&a, KEY_DRIGHT);
 	app_view(&a, &view);
 	CHECK(view.cel && !view.outlines);
 	press(&a, KEY_DRIGHT);
-	select_row(&a, style);
+	goto_setting(&a, ps, style);
 	press(&a, KEY_DRIGHT);
 	app_view(&a, &view);
 	CHECK(a.settings.style == F3DS_STYLE_REAL && !view.cel && !view.outlines);
 	/* Outlines belong to the cel style: nothing changes in the other. */
-	select_row(&a, ink);
+	goto_setting(&a, pi, ink);
 	press(&a, KEY_DRIGHT);
 	CHECK(a.settings.outlines);
-	select_row(&a, style);
+	goto_setting(&a, ps, style);
 	press(&a, KEY_DLEFT);
 	app_view(&a, &view);
 	CHECK(view.cel && view.outlines);
 	/* Anti-aliasing: off, x2, x4 and off again. */
-	select_row(&a, smooth);
+	goto_setting(&a, pm, smooth);
 	for (int level = 1; level <= F3DS_AA_COUNT; ++level) {
 		press(&a, KEY_DRIGHT);
 		app_view(&a, &view);
@@ -446,15 +491,17 @@ static void flow(const char *dir)
 	CHECK(a.settings.antiAlias == F3DS_AA_X4);
 	press(&a, KEY_DRIGHT);
 	const uint32_t revision = a.worldRevision;
-	select_row(&a, near);
+	goto_setting(&a, pn, near);
 	press(&a, KEY_DRIGHT);
 	app_view(&a, &view);
 	CHECK(a.settings.lodNear == 140 && view.lodNear == 140.0f && view.lodMid == (float)a.settings.lodMid);
 	press(&a, KEY_DLEFT);
-	select_row(&a, veg);
+	goto_setting(&a, pv, veg);
 	press(&a, KEY_DLEFT);
 	press(&a, KEY_DLEFT);
 	CHECK(a.settings.vegetation == 90 && a.world.vegetation == 100 && a.worldRevision == revision);
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_SETTINGS && a.settingsPage == -1);
 	press(&a, KEY_B);
 	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.selected == PAUSE_SETTINGS && !a.settingsDirty);
 	CHECK(a.world.vegetation == 90 && a.worldRevision == revision + 1);

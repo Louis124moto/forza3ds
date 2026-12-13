@@ -27,7 +27,8 @@ typedef struct {
 	float wet;               /* 0..1 how wet the ground is */
 	int gear;                /* 0 reverse, 1.. forward */
 	float compression;       /* m, deepest corner of the suspension */
-	float engineVolume, ambienceVolume; /* 0..1 */
+	float engineVolume, tyreVolume, windVolume; /* 0..1: engine, tyres/road/gearbox, wind */
+	int lite;                /* 1 drops the fine layers of the synthesis to save CPU */
 	/* Sampled engine, when one is loaded: its loops replace the synthesised
 	 * engine voice. NULL keeps the synthesiser. */
 	const F3DSEngineBank *bank;

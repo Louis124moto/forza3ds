@@ -28,7 +28,8 @@ typedef struct {
 	float engine;       /* 0..1 how loud the engine is: it has priority */
 	int reverb;         /* F3DSReverb */
 	int cockpit;        /* heard from inside: duller */
-	float volume;       /* 0..1, the ambience volume of the settings */
+	float volume;       /* 0..1, the nature volume of the settings */
+	float rainVolume;   /* 0..1, the wind and rain volume of the settings */
 } F3DSAmbienceParams;
 
 #define F3DS_REVERB_COMBS 4

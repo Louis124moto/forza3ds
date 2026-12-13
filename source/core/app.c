@@ -470,6 +470,7 @@ static void open_settings(F3DSApp *app)
 	camera_to_settings(app);
 	app->settingsReturn = app->screen;
 	go(app, F3DS_SCREEN_SETTINGS, 0);
+	app->settingsPage = -1;
 }
 
 static void close_settings(F3DSApp *app)
@@ -501,9 +502,11 @@ static void update_aids(F3DSApp *app)
 			go(app, F3DS_SCREEN_PAUSE, PAUSE_AIDS);
 		} else {
 			int row = 0;
-			while (row < settings_item_count() && !settings_item_aids(row))
+			while (row < settings_page_size(F3DS_SPAGE_DRIVING) &&
+			       !settings_item_aids(settings_page_item(F3DS_SPAGE_DRIVING, row)))
 				++row;
 			go(app, F3DS_SCREEN_SETTINGS, row);
+			app->settingsPage = F3DS_SPAGE_DRIVING;
 		}
 		return;
 	}
@@ -530,25 +533,44 @@ static void update_settings(F3DSApp *app)
 		}
 		return;
 	}
-	const int count = settings_item_count() + 1; /* + back */
+	/* The list of pages, then the settings of one page. */
+	const int page = app->settingsPage;
+	if (page < 0) {
+		const int pages = F3DS_SPAGE_COUNT + 1; /* + back */
+		move_selection(app, pages);
+		if (in->menuBack || in->pausePressed || (in->menuConfirm && app->selected == pages - 1)) {
+			close_settings(app);
+		} else if ((in->menuConfirm || in->menuRight) && app->selected < F3DS_SPAGE_COUNT) {
+			app->settingsPage = app->selected;
+			app->selected = 0;
+			touch(app);
+		}
+		return;
+	}
+	const int count = settings_page_size(page) + 1; /* + back */
 	move_selection(app, count);
 	const bool onBack = app->selected == count - 1;
 	if (in->menuBack || in->pausePressed || (in->menuConfirm && onBack)) {
-		close_settings(app);
+		app->settingsPage = -1;
+		app->selected = page;
+		touch(app);
 		return;
 	}
+	const int item = settings_page_item(page, app->selected);
+	if (item < 0)
+		return;
 	F3DSAction action;
-	if (settings_item_binding(app->selected, &action)) {
+	if (settings_item_binding(item, &action)) {
 		if (in->menuConfirm) { app->rebindAction = action; touch(app); }
 		return;
 	}
-	if (settings_item_aids(app->selected)) {
+	if (settings_item_aids(item)) {
 		if (in->menuConfirm || in->menuRight)
 			open_aids(app);
 		return;
 	}
 	const int dir = in->menuLeft ? -1 : (in->menuRight || in->menuConfirm) ? 1 : 0;
-	if (dir && settings_adjust(&app->settings, app->selected, dir)) {
+	if (dir && settings_adjust(&app->settings, item, dir)) {
 		app->settingsDirty = true;
 		camera_from_settings(app);
 		app->loop.dt = settings_sim_dt(&app->settings);
@@ -2002,10 +2024,15 @@ void app_audio_params(F3DSApp *app, F3DSSynthParams *p)
 {
 	const F3DSVehicleDef *d = current_def(app);
 	synth_params_from_car(p, d, &app->car);
-	p->engineVolume = app->settings.engineVolume;
-	p->ambienceVolume = app->settings.ambienceVolume;
+	const float master = app->settings.masterVolume;
+	p->engineVolume = app->settings.engineVolume * master;
+	p->tyreVolume = app->settings.tyreVolume * master;
+	p->windVolume = app->settings.windVolume * master;
+	p->lite = !app->settings.audioQuality;
 	const bool driving = app->screen == F3DS_SCREEN_DRIVE;
-	p->cockpit = driving && app->camera.mode == F3DS_CAM_COCKPIT;
+	/* The listener follows the camera, or stays inside or outside. */
+	p->cockpit = driving && (app->settings.soundView == F3DS_SOUNDVIEW_AUTO ?
+		app->camera.mode == F3DS_CAM_COCKPIT : app->settings.soundView == F3DS_SOUNDVIEW_COCKPIT);
 	if (!driving) {
 		p->speed = 0.0f;
 		p->slip = 0.0f;
@@ -2039,6 +2066,7 @@ void app_audio_ambience(F3DSApp *app, const F3DSSynthParams *car, F3DSAmbiencePa
 	const float range = fmaxf(car->maxRpm - car->idleRpm, 1.0f);
 	a->engine = clampf(0.6f * car->load + 0.5f * (car->rpm - car->idleRpm) / range, 0.0f, 1.0f);
 	a->cockpit = car->cockpit;
-	a->volume = app->settings.ambienceVolume;
+	a->volume = app->settings.ambienceVolume * app->settings.masterVolume;
+	a->rainVolume = app->settings.windVolume * app->settings.masterVolume;
 	*out = *a;
 }

@@ -205,7 +205,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float treadK = surface == F3DS_SURFACE_ASPHALT ? 1.0f : surface == F3DS_SURFACE_WATER ? 0.0f : 0.18f;
 
 	const float engineVol = clampf(p->engineVolume, 0.0f, 1.0f);
-	const float ambienceVol = clampf(p->ambienceVolume, 0.0f, 1.0f);
+	const float tyreVol = clampf(p->tyreVolume, 0.0f, 1.0f), windVol = clampf(p->windVolume, 0.0f, 1.0f);
+	const bool fine = !p->lite;
 
 	for (int i = 0; i < count; ++i) {
 		s->rpm += dRpm;
@@ -283,7 +284,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				ring[b] = y;
 			}
 			e = (ring[0] + ring[1]) * (0.75f + 0.5f * size) + (x0 + x1) * (0.40f + 0.25f * exhaust);
-			{
+			if (fine) {
 				const float dy = droneA1 * s->drone[0] + droneA2 * s->drone[1] + droneIn * (x0 + x1);
 				s->drone[1] = s->drone[0];
 				s->drone[0] = dy;
@@ -327,7 +328,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->lpEngine += aEngine * (e - s->lpEngine);
 		s->lpEngine2 += aEngine * (s->lpEngine - s->lpEngine2);
 		float engine = s->lpEngine2;
-		if (!electric) {
+		if (!electric && fine) {
 			/* Valvetrain and chain whirr, growing with the revs. */
 			s->lpMech += 0.30f * (n - s->lpMech);
 			engine += (n - s->lpMech) * revN * revN * (0.006f + 0.010f * cam + 0.008f * injectors) * (p->cockpit ? 1.5f : 1.0f);
@@ -387,7 +388,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		    (s->rng & 31u) == 0u)
 			rollNoise *= 4.0f; /* stones */
 		s->lpRoll += aRoll * (rollNoise - s->lpRoll);
-		float amb = s->lpWind * s->wind + s->lpRoll * (s->roll + s->scrub);
+		const float windBus = s->lpWind * s->wind;
+		float amb = s->lpRoll * (s->roll + s->scrub);
 		if (s->splash > 0.001f) {
 			const float spray = noise(s);
 			s->lpSplash += 0.35f * (spray - s->lpSplash);
@@ -398,18 +400,22 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			amb += rollNoise * s->scrub * 0.8f; /* stones hitting the arches */
 		/* Squeal: stick-slip wobbles the pitch and the level, with a rubbery hiss on top. */
 		s->lpWob += aWob * (n - s->lpWob);
-		s->lpSq += aBandHi * (n - s->lpSq);
-		s->squealNoise += aBandLo * (n - s->squealNoise);
 		const float wob = s->lpWob * 4.0f;
+		float hiss = 0.0f;
+		if (fine) {
+			s->lpSq += aBandHi * (n - s->lpSq);
+			s->squealNoise += aBandLo * (n - s->squealNoise);
+			hiss = 0.9f * (s->lpSq - s->squealNoise);
+		}
 		amb += (osc(s->squealPhase) + 0.4f * osc(s->squealPhase * 2.02f) + 0.18f * osc(s->squealPhase * 3.01f) +
-			0.9f * (s->lpSq - s->squealNoise)) * s->squeal * (1.0f + 0.30f * wob) * (p->cockpit ? 0.5f : 1.0f);
+			hiss) * s->squeal * (1.0f + 0.30f * wob) * (p->cockpit ? 0.5f : 1.0f);
 		/* Tread hum, rising with the speed, and the seams of the road. */
-		if (treadK > 0.0f && s->roll > 0.001f) {
+		if (fine && treadK > 0.0f && s->roll > 0.001f) {
 			amb += osc(s->treadPhase) * s->roll * 0.07f * treadK * (p->cockpit ? 1.4f : 1.0f);
 			s->treadPhase += (110.0f + 13.0f * p->speed) / rate;
 			if (s->treadPhase >= 64.0f) s->treadPhase -= 64.0f;
 		}
-		if (p->grounded && surface == F3DS_SURFACE_ASPHALT && p->speed > 4.0f) {
+		if (fine && p->grounded && surface == F3DS_SURFACE_ASPHALT && p->speed > 4.0f) {
 			s->seamDist += p->speed / rate;
 			if (s->seamArm == 0 && s->seamDist >= 11.0f) {
 				s->seamDist -= 11.0f;
@@ -434,7 +440,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			s->susp *= 1.0f - 16.0f / rate;
 		}
 
-		const float mixed = engine * engineVol + amb * ambienceVol;
+		const float mixed = engine * engineVol + amb * tyreVol + windBus * windVol;
 		s->lpOut += aOut * (mixed - s->lpOut);
 		/* Soft clipper: extreme tuning stays loud without harsh wrap-around. */
 		const float y = s->lpOut / (1.0f + 0.45f * fabsf(s->lpOut));
