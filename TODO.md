@@ -558,3 +558,10 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Kits mécaniques (source/vehicle/kit.c, page « Kits » de l'atelier) : freins (4), suspension (4 dont rallye), transmission (3 : blocages, embrayage/temps de passage), poids (4), aéro (4). Échange exact par rapport entre kits, réversible, testé sur les 32 voitures ; sauvegardés dans les bits hauts du numéro de jantes (aucun changement de format) ; masse, aéro, temps de passage et barres sont recalculés à la lecture car le garage ne les stocke pas.
 - [ ] Visuel : PAS FAIT (peinture et jantes existent déjà en nombre fixe). Plan : bodykit (splitter, jupes, aileron) en maillages partagés dessinés avec une matrice par voiture (F3DSDraw a déjà mvp et teinte, pas de coût par voiture) ; finitions mat/métal/nacré = matériaux de peinture supplémentaires ; vinyles = disques/bandes aplatis sur les portes. À valider à l'œil (émulateur ou console) ; à stocker dans les bits libres du numéro de peinture. Prix et revente comme les kits.
 - [x] Économie et PI : prix croissants par kit, échange = nouveau kit payé − 50 % de l'ancien (remboursement possible, message « Revendu »), refus si trop cher ; PI 100–999 (puissance/masse, grip, freins, aéro, raideur) avec classe E à X affiché dans la page Kits ; rivaux choisis selon le PI de la voiture réglée. Le test de vitesse difficile/facile a été assoupli de ×1,10 à ×1,04 car le choix de rivaux par PI change le plateau.
+
+## Modèles 3D réels (13/12)
+- [x] Arbres proches non denses en volumes solides générés par le code (pins, cèdres, feuillus, sakura, bambous, palmiers, buissons), budget `solidLeft`, teinte régionale ; tests hôtes + compilation ARM OK.
+- [ ] Non vérifié visuellement de près sur écran (capture village seulement), aucune mesure sur console réelle.
+- [ ] Rochers/falaises/buissons en modèles, bâtiments en relief, mobilier de route (lampadaires, panneaux, glissières, poteaux, torii) en vrais modèles.
+- [ ] Pas de contour (encre cel-shading) sur les arbres solides ; lointain = plans (billboards).
+- [x] Bandeau de région dessiné après le cadran (non masqué).

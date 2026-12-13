@@ -977,6 +977,156 @@ static void leaves(Build *c, float x, float y, float z, float yaw, const Tree *t
 	}
 }
 
+/* ---- trees as solid models: trunks and stacked cones or lumps, textured with the
+ * opaque forest cells of the leaf atlas, for the trees beside the road. ---- */
+
+static void solid_uv(int cell, float a, float b, float *u, float *v)
+{
+	*u = ((float)(cell % F3DS_LEAF_COLUMNS) + 0.12f + 0.76f * a) / F3DS_LEAF_COLUMNS;
+	*v = ((float)(cell / F3DS_LEAF_COLUMNS) + 0.12f + 0.76f * b) / F3DS_LEAF_ROWS;
+}
+
+static void solid_vertex(Build *c, FVec3 at, FVec3 n, int cell, float a, float b, F3DSColor col)
+{
+	float u, v;
+	solid_uv(cell, a, b, &u, &v);
+	mb_vertex(c->b, at, fvec3_normalize(n), u, v, col);
+}
+
+/* A frustum standing on (x, y, z): radius r0 at the foot, r1 at the top. */
+static void solid_prism(Build *c, float x, float y, float z, float r0, float r1, float h, int sides, int cell,
+	F3DSColor col)
+{
+	for (int i = 0; i < sides; ++i) {
+		const float a0 = 6.2831853f * (float)i / (float)sides, a1 = 6.2831853f * (float)(i + 1) / (float)sides;
+		const FVec3 p00 = local(c, x + cosf(a0) * r0, y, z + sinf(a0) * r0);
+		const FVec3 p10 = local(c, x + cosf(a1) * r0, y, z + sinf(a1) * r0);
+		const FVec3 p01 = local(c, x + cosf(a0) * r1, y + h, z + sinf(a0) * r1);
+		const FVec3 p11 = local(c, x + cosf(a1) * r1, y + h, z + sinf(a1) * r1);
+		const FVec3 n0 = fvec3(cosf(a0), 0.2f, sinf(a0)), n1 = fvec3(cosf(a1), 0.2f, sinf(a1));
+		const float f0 = (float)i / (float)sides, f1 = (float)(i + 1) / (float)sides;
+		solid_vertex(c, p00, n0, cell, f0, 0.0f, col);
+		solid_vertex(c, p10, n1, cell, f1, 0.0f, col);
+		solid_vertex(c, p11, n1, cell, f1, 1.0f, col);
+		solid_vertex(c, p00, n0, cell, f0, 0.0f, col);
+		solid_vertex(c, p11, n1, cell, f1, 1.0f, col);
+		solid_vertex(c, p01, n0, cell, f0, 1.0f, col);
+	}
+}
+
+/* A lump: a squashed sphere of "seg" slices and three rings. */
+static void solid_blob(Build *c, float x, float y, float z, float rx, float ry, float rz, int seg, int cell,
+	F3DSColor col, F3DSColor top)
+{
+	static const float ring[4][2] = { { -1.0f, 0.0f }, { -0.45f, 0.89f }, { 0.45f, 0.89f }, { 1.0f, 0.0f } };
+	for (int r = 0; r < 3; ++r)
+		for (int i = 0; i < seg; ++i) {
+			const float a0 = 6.2831853f * (float)i / (float)seg, a1 = 6.2831853f * (float)(i + 1) / (float)seg;
+			FVec3 p[4], n[4];
+			const float ang[4] = { a0, a1, a1, a0 };
+			const int lv[4] = { r, r, r + 1, r + 1 };
+			for (int k = 0; k < 4; ++k) {
+				const float cr = ring[lv[k]][1], sy = ring[lv[k]][0];
+				n[k] = fvec3(cosf(ang[k]) * cr, sy, sinf(ang[k]) * cr);
+				p[k] = local(c, x + n[k].x * rx, y + n[k].y * ry, z + n[k].z * rz);
+			}
+			const F3DSColor c0 = r == 0 ? col : top, c1 = r == 2 ? top : r == 0 ? col : top;
+			const float f0 = (float)i / (float)seg, f1 = (float)(i + 1) / (float)seg;
+			solid_vertex(c, p[0], n[0], cell, f0, (float)r / 3.0f, c0);
+			solid_vertex(c, p[1], n[1], cell, f1, (float)r / 3.0f, c0);
+			solid_vertex(c, p[2], n[2], cell, f1, (float)(r + 1) / 3.0f, c1);
+			solid_vertex(c, p[0], n[0], cell, f0, (float)r / 3.0f, c0);
+			solid_vertex(c, p[2], n[2], cell, f1, (float)(r + 1) / 3.0f, c1);
+			solid_vertex(c, p[3], n[3], cell, f0, (float)(r + 1) / 3.0f, c1);
+		}
+}
+
+/* Vertices a solid tree takes, for the budget. */
+static uint32_t solid_cost(const Tree *t)
+{
+	switch (t->cell) {
+	case F3DS_LEAF_PINE: case F3DS_LEAF_SNOWPINE: return 6u * 7u * 4u + 6u * 6u;
+	case F3DS_LEAF_CEDAR: return 6u * 7u * 5u + 6u * 6u;
+	case F3DS_LEAF_OAK: case F3DS_LEAF_MAPLE: case F3DS_LEAF_SAKURA: return 6u * 6u * 4u * 3u + 6u * 6u;
+	case F3DS_LEAF_BAMBOO: return 3u * 6u * 5u + 6u * 6u * 3u;
+	case F3DS_LEAF_PALM: return 6u * 6u * 2u + 12u;
+	case F3DS_LEAF_BUSH: return 6u * 6u * 3u;
+	default: return 0u;
+	}
+}
+
+/* Draws one tree as a solid model. Returns false (nothing drawn) when it does not fit. */
+static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
+{
+	const uint32_t cost = solid_cost(t);
+	if (cost == 0u || cost > c->solidLeft || c->b->count + cost + 12u > c->foliageEnd)
+		return false;
+	c->solidLeft -= cost;
+	const F3DSRegionStyle sty = region_style(c->w->regions, p->x, p->z);
+	c->b->sun = foliage_sun(c, p->x, p->z);
+	const F3DSColor bark = RGBF(0.62f * tint, 0.46f * tint, 0.32f * tint);
+	const F3DSColor leaf = tinted(shade(WHITE, 0.92f * tint), sty.foliage);
+	const F3DSColor lit = tinted(shade(WHITE, fminf(1.1f * tint, 1.0f)), sty.foliage);
+	const float x = p->x, y = p->y - 0.25f, z = p->z, w = t->width * 0.5f, h = t->height;
+	const float yaw = p->yaw;
+	switch (t->cell) {
+	case F3DS_LEAF_PINE:
+	case F3DS_LEAF_SNOWPINE: {
+		const int cell = t->cell == F3DS_LEAF_SNOWPINE ? F3DS_LEAF_WOOD_SNOW : F3DS_LEAF_WOOD_PINE;
+		solid_prism(c, x, y, z, 0.13f * w, 0.09f * w, h * 0.3f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
+		for (int k = 0; k < 4; ++k) {
+			const float f = (float)k / 4.0f;
+			const float r = w * (1.0f - 0.72f * f), base = h * (0.16f + 0.2f * (float)k);
+			/* A cone: a prism that closes to a point. */
+			solid_prism(c, x, y + base, z, r, 0.04f * w, h * 0.34f, 7, cell, k >= 2 ? lit : leaf);
+		}
+		break;
+	}
+	case F3DS_LEAF_CEDAR: {
+		solid_prism(c, x, y, z, 0.15f * w, 0.10f * w, h * 0.28f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
+		for (int k = 0; k < 5; ++k) {
+			const float f = (float)k / 5.0f;
+			solid_prism(c, x, y + h * (0.12f + 0.16f * (float)k), z, w * (0.95f - 0.7f * f), 0.04f * w, h * 0.26f, 7,
+				F3DS_LEAF_WOOD_CEDAR, k >= 3 ? lit : leaf);
+		}
+		break;
+	}
+	case F3DS_LEAF_OAK:
+	case F3DS_LEAF_MAPLE:
+	case F3DS_LEAF_SAKURA: {
+		const int cell = t->cell == F3DS_LEAF_OAK ? F3DS_LEAF_WOOD_BROAD :
+			t->cell == F3DS_LEAF_MAPLE ? F3DS_LEAF_WOOD_MAPLE : F3DS_LEAF_WOOD_SAKURA;
+		solid_prism(c, x, y, z, 0.16f * w, 0.10f * w, h * 0.5f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
+		const float ox = cosf(yaw) * w * 0.42f, oz = sinf(yaw) * w * 0.42f;
+		solid_blob(c, x, y + h * 0.68f, z, w * 0.62f, h * 0.30f, w * 0.62f, 6, cell, leaf, lit);
+		solid_blob(c, x + ox, y + h * 0.58f, z + oz, w * 0.46f, h * 0.22f, w * 0.46f, 6, cell, leaf, lit);
+		solid_blob(c, x - ox, y + h * 0.62f, z - oz, w * 0.44f, h * 0.20f, w * 0.44f, 6, cell, leaf, lit);
+		break;
+	}
+	case F3DS_LEAF_BAMBOO:
+		for (int k = 0; k < 3; ++k) {
+			const float a = yaw + 2.0944f * (float)k;
+			const float sx = x + cosf(a) * w * 0.28f, sz = z + sinf(a) * w * 0.28f, sh = h * (0.85f + 0.1f * (float)k);
+			solid_prism(c, sx, y, sz, 0.05f * w + 0.03f, 0.03f * w + 0.02f, sh, 5, F3DS_LEAF_WOOD_BAMBOO, lit);
+			solid_blob(c, sx, y + sh, sz, w * 0.28f, h * 0.07f, w * 0.28f, 6, F3DS_LEAF_WOOD_BAMBOO, leaf, lit);
+		}
+		break;
+	case F3DS_LEAF_PALM: {
+		const float lx = cosf(yaw) * h * 0.1f, lz = sinf(yaw) * h * 0.1f;
+		solid_prism(c, x, y, z, 0.14f * w, 0.10f * w, h * 0.5f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
+		solid_prism(c, x + lx * 0.5f, y + h * 0.5f, z + lz * 0.5f, 0.10f * w, 0.07f * w, h * 0.42f, 6,
+			F3DS_LEAF_WOOD_SAKURA, bark);
+		Tree fronds = { t->width * 1.2f, h * 0.38f, F3DS_LEAF_PALM };
+		leaves(c, x + lx, y + h * 0.88f, z + lz, yaw, &fronds, 3, 0.8f, tint);
+		break;
+	}
+	default:   /* bush */
+		solid_blob(c, x, y + h * 0.35f, z, w * 0.9f, h * 0.38f, w * 0.9f, 6, F3DS_LEAF_WOOD_BROAD, leaf, lit);
+		break;
+	}
+	return true;
+}
+
 static float leaf_tint(int k) { return 0.88f + 0.22f * (float)((k * 37) & 7) / 7.0f; }
 
 /* Measures what the foliage has to fit into. */
@@ -1016,7 +1166,9 @@ static void foliage_prepare(Build *c)
 	}
 	c->foliageEnd = c->b->capacity > c->b->count + after ? c->b->capacity - after : c->b->count;
 	const float room = (float)(c->foliageEnd - c->b->count) - 12.0f * near;
-	c->keep = deep ? clampf(room / (6.0f * deep), 0.0f, 1.0f) : 1.0f;
+	/* A share of the room goes to solid trees, the rest stays for the forest. */
+	c->solidLeft = c->lod == SECTOR_LOD0 && room > 0.0f ? (uint32_t)(room * (deep ? 0.30f : 0.60f)) : 0u;
+	c->keep = deep ? clampf((room - (float)c->solidLeft) / (6.0f * deep), 0.0f, 1.0f) : 1.0f;
 }
 
 /* Near the car every plant stands on its own. Deep in a wood one quad is
@@ -1032,6 +1184,8 @@ static void foliage_near(Build *c)
 		/* An even share is left out when a sector holds too much. */
 		const float order = k * 0.6180339f;
 		if (deep && order - floorf(order) >= c->keep)
+			continue;
+		if (!deep && solid_tree(c, p, &t, leaf_tint(k)))
 			continue;
 		leaves(c, p->x, p->y, p->z, p->yaw, &t, deep ? 1 : 2, deep ? 0.52f : 0.68f, leaf_tint(k));
 	}

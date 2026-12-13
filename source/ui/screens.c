@@ -811,7 +811,7 @@ static void gps_hud(F3DSCanvas *c, const F3DSApp *app)
 	}
 }
 
-static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
+static void draw_hud_main(F3DSCanvas *c, const F3DSApp *app)
 {
 	const F3DSVehicleState *car = &app->car;
 	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
@@ -820,13 +820,6 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		char buf[16];
 		snprintf(buf, sizeof(buf), "%d FPS", app->loop.fps);
 		canvas_text(c, 4, 4, 1, C_YELLOW, buf);
-	}
-	if (app->regionBanner > 0.0f && app->regionNow >= 0 && app->regionNow < app->regions.count) {
-		char name[40];
-		snprintf(name, sizeof(name), "%.36s", app->regions.region[app->regionNow].name);
-		const int w = (int)strlen(name) * 8;
-		canvas_fill(c, (CANVAS_W - w) / 2 - 6, 24, w + 12, 16, C_BLACK);
-		canvas_text(c, (CANVAS_W - w) / 2, 28, 1, C_TEXT, name);
 	}
 	if (!app->settings.showHud) {
 		canvas_text(c, 76, 225, 1, C_LINE, "START : pause");
@@ -954,6 +947,18 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 	}
 	canvas_text(c, 200, 196, 1, C_DIM, "SELECT carte");
 	canvas_text(c, 200, 208, 1, C_DIM, "START pause");
+}
+
+static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
+{
+	draw_hud_main(c, app);
+	if (app->regionBanner > 0.0f && app->regionNow >= 0 && app->regionNow < app->regions.count) {
+		char name[40];
+		snprintf(name, sizeof(name), "%.36s", app->regions.region[app->regionNow].name);
+		const int w = (int)strlen(name) * 8;
+		canvas_fill(c, (CANVAS_W - w) / 2 - 6, 24, w + 12, 16, C_BLACK);
+		canvas_text(c, (CANVAS_W - w) / 2, 28, 1, C_TEXT, name);
+	}
 }
 
 static void progression_row(const void *ctx, int row, char *out, int size)

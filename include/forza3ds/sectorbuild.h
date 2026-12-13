@@ -19,6 +19,7 @@ typedef struct {
 	 * buffer, and the vertex where the foliage has to stop. */
 	float light[9][9], keep;
 	uint32_t foliageEnd;
+	uint32_t solidLeft;     /* vertices still to spend on solid trees */
 } F3DSBuild;
 
 static inline bool sector_in_quad(const F3DSBuild *c, float x, float z)
