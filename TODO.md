@@ -565,3 +565,10 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [ ] Rochers/falaises/buissons en modèles, bâtiments en relief, mobilier de route (lampadaires, panneaux, glissières, poteaux, torii) en vrais modèles.
 - [ ] Pas de contour (encre cel-shading) sur les arbres solides ; lointain = plans (billboards).
 - [x] Bandeau de région dessiné après le cadran (non masqué).
+
+## Sons plus réalistes (13/12)
+- [x] Moteur : limiteur de régime (coupures d'injection par rafales + crépitements), cylindres légèrement différents, résonance de ligne d'échappement (ronflement, fort en cockpit), bruit mécanique de distribution, coupure de couple au passage de rapport.
+- [x] Turbo : décharge qui flotte (flutter) + sifflement descendant (chirp).
+- [x] Pneus : crissement avec vacillement de hauteur/niveau (stick-slip) + souffle, bourdonnement de gomme selon la vitesse, joints de route (essieu avant puis arrière, asphalte seulement).
+- [x] Vérifié par tests PC (limiteur, passage, crissement, joints, chirp, plafonds de tous les moteurs) : 2 840 475 vérifications, 0 échec ; coût CPU de la synthèse +30 % sur PC.
+- [ ] Jamais écouté par un humain ni mesuré sur console (taux 22 050 Hz inchangé) ; réglages à l'oreille et mesure CPU à faire sur New 3DS.

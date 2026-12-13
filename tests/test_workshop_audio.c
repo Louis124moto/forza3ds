@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "synth.h"
+#include "engines.h"
 #include "workshop.h"
 
 #define RATE 22050.0f
@@ -277,9 +278,169 @@ static void gearbox_and_knock(void)
 	CHECK(sum_squares(a, 4096) >= 0.0);
 }
 
+
+/* RMS of a window of a buffer. */
+static double window_rms(const int16_t *x, int from, int n)
+{
+	return sqrt(sum_squares(x + from, n) / (double)n);
+}
+
+/* Smallest and mean window RMS over a long render, 10 ms windows. */
+static void window_range(const int16_t *x, int count, double *minimum, double *mean)
+{
+	const int w = (int)(RATE * 0.010f);
+	double lo = 1e30, sum = 0.0;
+	int k = 0;
+	for (int i = 0; i + w <= count; i += w, ++k) {
+		const double r = window_rms(x, i, w);
+		lo = r < lo ? r : lo;
+		sum += r;
+	}
+	*minimum = lo;
+	*mean = sum / (double)(k > 0 ? k : 1);
+}
+
+/* Realism details: limiter, shifts, squeal, road seams, turbo chirp. */
+static void realism(void)
+{
+	static int16_t a[22050];
+	F3DSVehicleDef d;
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	catalog_def(0, &d);
+	vehicle_state_reset(&car, &d, fvec3(0, 0, 0), 0);
+	car.engineLoad = 1.0f;
+	car.speed = 30.0f;
+	car.gear = 3;
+	car.rpm = d.maxRpm;
+	F3DSSynthParams p;
+	synth_params_from_car(&p, &d, &car);
+	p.engineVolume = 1.0f;
+	p.ambienceVolume = 0.0f;
+	/* At the limiter the fuel is cut in bursts: the level dips. */
+	F3DSSynth s;
+	synth_init(&s);
+	int toggles = 0;
+	float last = 0.0f;
+	for (int i = 0; i < 60; ++i) {
+		synth_render(&s, &p, a + (i % 60) * 368 % (22050 - 368), 368, RATE);
+		if (s.limiter != last)
+			++toggles;
+		last = s.limiter;
+	}
+	CHECK(toggles >= 8);
+	double lo, mean;
+	synth_init(&s);
+	synth_render(&s, &p, a, 22050, RATE);
+	window_range(a + 2205, 22050 - 2205, &lo, &mean);
+	const double cutDip = lo / mean;
+	F3DSSynthParams mid = p;
+	mid.rpm = d.maxRpm * 0.8f;
+	synth_init(&s);
+	synth_render(&s, &mid, a, 22050, RATE);
+	window_range(a + 2205, 22050 - 2205, &lo, &mean);
+	CHECKF(cutDip < 0.6 * (lo / mean), "limiter dip %f against %f", cutDip, lo / mean);
+	CHECK(s.limiter == 0.0f);
+	/* A gear change cuts the torque for a moment. */
+	F3DSSynthParams g = mid;
+	synth_init(&s);
+	synth_render(&s, &g, a, 4096, RATE);
+	CHECK(s.shiftDuck == 0.0f);
+	g.gear = 4;
+	synth_render(&s, &g, a, 368, RATE);
+	CHECK(s.shiftDuck > 0.8f);
+	for (int i = 0; i < 20; ++i)
+		synth_render(&s, &g, a, 4096, RATE);
+	CHECK(s.shiftDuck < 0.01f);
+	/* The shift is not triggered in the air or in reverse. */
+	g.gear = 5;
+	g.grounded = 0;
+	synth_render(&s, &g, a, 368, RATE);
+	CHECK(s.shiftDuck < 0.01f);
+	/* Tyres: sliding on asphalt squeals, with a wavering pitch. */
+	F3DSSynthParams t = p;
+	t.engineVolume = 0.0f;
+	t.ambienceVolume = 1.0f;
+	t.surface = F3DS_SURFACE_ASPHALT;
+	t.speed = 25.0f;
+	t.slip = 0.0f;
+	synth_init(&s);
+	for (int i = 0; i < 40; ++i)
+		synth_render(&s, &t, a, 4096, RATE);
+	const double quiet = sqrt(sum_squares(a, 4096) / 4096.0);
+	t.slip = 0.8f;
+	double phaseMin = 1e9, phaseMax = -1e9;
+	for (int i = 0; i < 40; ++i) {
+		const float before = s.squealPhase;
+		synth_render(&s, &t, a, 368, RATE);
+		float step = s.squealPhase - before;
+		if (step < 0.0f)
+			step += 50.0f;
+		phaseMin = step < phaseMin ? step : phaseMin;
+		phaseMax = step > phaseMax ? step : phaseMax;
+	}
+	const double loud = sqrt(sum_squares(a, 368) / 368.0);
+	CHECKF(loud > quiet * 1.4, "squeal %f against %f", loud, quiet);
+	CHECK(phaseMax > phaseMin * 1.01);
+	/* Asphalt has seams, thumped by the front then by the rear axle; gravel has none. */
+	F3DSSynthParams r = t;
+	r.slip = 0.0f;
+	r.speed = 30.0f;
+	synth_init(&s);
+	int arms = 0, armed = 0;
+	for (int i = 0; i < 180; ++i) {
+		synth_render(&s, &r, a, 368, RATE);
+		if (s.seamArm != armed)
+			++arms;
+		armed = s.seamArm;
+	}
+	CHECKF(arms >= 10 && arms <= 20, "seams %d", arms);
+	r.surface = F3DS_SURFACE_GRAVEL;
+	synth_init(&s);
+	arms = 0;
+	armed = 0;
+	for (int i = 0; i < 180; ++i) {
+		synth_render(&s, &r, a, 368, RATE);
+		arms += s.seamArm != armed;
+		armed = s.seamArm;
+	}
+	CHECK(arms == 0);
+	/* A turbo lifting off chirps and then falls silent. */
+	F3DSSynthParams b = p;
+	b.induction = F3DS_INDUCTION_TURBO;
+	b.boost = 1.2f;
+	b.load = 0.9f;
+	synth_init(&s);
+	synth_render(&s, &b, a, 4096, RATE);
+	b.load = 0.0f;
+	synth_render(&s, &b, a, 368, RATE);
+	CHECK(s.chirp > 0.2f && s.blowoff > 0.2f);
+	for (int i = 0; i < 20; ++i)
+		synth_render(&s, &b, a, 4096, RATE);
+	CHECK(s.chirp < 0.01f);
+	/* Every engine, at the limiter and in a shift, stays inside the range. */
+	for (int type = 0; type < F3DS_ENGINE_COUNT; ++type) {
+		F3DSSynthParams e = p;
+		e.engineType = type;
+		e.engineVolume = 1.0f;
+		e.ambienceVolume = 1.0f;
+		e.cylinders = type == F3DS_ENGINE_V8 ? 8 : 4;
+		synth_init(&s);
+		int peak = 0;
+		for (int i = 0; i < 60; ++i) {
+			e.gear = 2 + i / 20;
+			synth_render(&s, &e, a, 368, RATE);
+			for (int k = 0; k < 368; ++k)
+				peak = abs(a[k]) > peak ? abs(a[k]) : peak;
+		}
+		CHECKF(peak <= 32112, "engine %d peak %d", type, peak);
+	}
+}
+
 void test_workshop_audio(void)
 {
 	gearbox_and_knock();
+	realism();
 	workshop();
 	synth();
 }

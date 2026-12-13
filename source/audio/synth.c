@@ -29,6 +29,8 @@ static inline float noise(F3DSSynth *s)
 	return (float)(int32_t)s->rng * (1.0f / 2147483648.0f);
 }
 
+static bool electric_now(const F3DSSynthParams *p) { return engine_is_electric(p->engineType); }
+
 /* One-pole low-pass coefficient for a cut-off frequency. */
 static float pole(float hz, float rate)
 {
@@ -100,7 +102,16 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->rpm = p->rpm;
 		s->load = p->load;
 		s->boost = p->boost;
+		s->lastGear = p->gear;
 		s->primed = true;
+	}
+	/* A gear change cuts the torque for a moment and the box clunks. */
+	if (p->gear != s->lastGear) {
+		if (p->grounded && p->gear > 0 && s->lastGear > 0 && !electric_now(p)) {
+			s->shiftDuck = 1.0f;
+			s->seam = fmaxf(s->seam, 0.25f);
+		}
+		s->lastGear = p->gear;
 	}
 	/* Parameters ramp across the buffer to avoid zipper noise. */
 	const float inv = 1.0f / (float)count;
@@ -112,7 +123,10 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const bool blown = p->induction == F3DS_INDUCTION_TURBO ||
 		p->induction == F3DS_INDUCTION_TWIN || p->induction == F3DS_INDUCTION_SEQUENTIAL;
 	if (blown && s->load > 0.5f && p->load < 0.2f && s->boost > 0.25f)
+	{
 		s->blowoff = fminf(0.25f + s->boost * 0.25f, 0.8f);
+		s->chirp = fmaxf(s->chirp, s->blowoff);
+	}
 
 	const float intake = soft(p->intake), exhaust = soft(p->exhaust), cam = soft(p->camshaft);
 	const float injectors = soft(p->injectors), pistons = soft(p->pistons);
@@ -180,6 +194,16 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float inA1 = 2.0f * inR * cosf(2.0f * F3DS_PI * inHz / rate), inA2 = -inR * inR;
 	const float inIn = (1.0f - inR) * 2.0f;
 
+	/* The muffler drones: a low second resonance, loudest inside the cabin. */
+	const float droneHz = clampf(70.0f / sqrtf(size + 0.1f), 45.0f, 150.0f);
+	const float droneR = expf(-F3DS_PI * droneHz * 0.35f / rate);
+	const float droneA1 = 2.0f * droneR * cosf(2.0f * F3DS_PI * droneHz / rate), droneA2 = -droneR * droneR;
+	const float droneIn = (1.0f - droneR) * 1.6f;
+	const float aWob = pole(22.0f, rate), aBandHi = pole(3200.0f, rate), aBandLo = pole(1100.0f, rate);
+	const float limitRpm = p->maxRpm * 0.985f;
+	const bool atLimit = !electric && p->rpm >= limitRpm && p->load > 0.6f;
+	const float treadK = surface == F3DS_SURFACE_ASPHALT ? 1.0f : surface == F3DS_SURFACE_WATER ? 0.0f : 0.18f;
+
 	const float engineVol = clampf(p->engineVolume, 0.0f, 1.0f);
 	const float ambienceVol = clampf(p->ambienceVolume, 0.0f, 1.0f);
 
@@ -187,7 +211,21 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->rpm += dRpm;
 		s->load += dLoad;
 		s->boost += dBoost;
-		const float load = clampf(s->load, 0.0f, 1.0f);
+		s->shiftDuck *= 1.0f - 9.0f / rate;
+		const float load = clampf(s->load * (1.0f - 0.7f * s->shiftDuck), 0.0f, 1.0f);
+		/* The rev limiter cuts the fuel in bursts. */
+		bool cutting = false;
+		if (atLimit) {
+			s->limTimer += 15.0f / rate;
+			if (s->limTimer >= 1.0f)
+				s->limTimer -= 1.0f;
+			cutting = s->limTimer < 0.42f;
+		} else {
+			s->limTimer = 0.5f;
+		}
+		if (cutting && s->limiter < 0.5f && kind->pop > 0.0f)
+			s->crackle = 0.7f;
+		s->limiter = cutting ? 1.0f : 0.0f;
 		const float revN = clampf((s->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.2f);
 		const float firing = synth_firing_hz(p, s->rpm);
 		const float idleness = clampf(1.0f - revN * 3.0f, 0.0f, 1.0f);
@@ -220,8 +258,10 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				if (in >= 1.0f)
 					in -= 1.0f;
 				const bool breathe = wrapped ? (in > c0 || in <= c1) : (in > c0 && in <= c1);
-				if (fire) {
-					const float amp = (0.30f + 0.70f * load) * (1.0f + 0.35f * pistons) * (1.0f + jitter * n);
+				if (fire && !cutting) {
+					/* Each cylinder fires a little differently. */
+					const float cyl = 1.0f + 0.07f * ((float)((j * 37 + 11) & 15) - 7.5f) * (1.0f / 7.5f);
+					const float amp = (0.30f + 0.70f * load) * (1.0f + 0.35f * pistons) * (1.0f + jitter * n) * cyl;
 					s->exc[bank[j]] += amp * bankGain[bank[j]];
 					s->tick = 1.0f;
 					if (kind->clatter > 0.0f)
@@ -243,6 +283,12 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				ring[b] = y;
 			}
 			e = (ring[0] + ring[1]) * (0.75f + 0.5f * size) + (x0 + x1) * (0.40f + 0.25f * exhaust);
+			{
+				const float dy = droneA1 * s->drone[0] + droneA2 * s->drone[1] + droneIn * (x0 + x1);
+				s->drone[1] = s->drone[0];
+				s->drone[0] = dy;
+				e += dy * (p->cockpit ? 0.80f : 0.28f) * (0.35f + 0.65f * load) / (1.0f + 3.0f * kind->clatter);
+			}
 			/* Induction: the engine breathing through the intake, a roar when open. */
 			const float iy = inA1 * s->intakeRes[0] + inA2 * s->intakeRes[1] + inIn * s->intakeExc;
 			s->intakeRes[1] = s->intakeRes[0];
@@ -281,6 +327,11 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->lpEngine += aEngine * (e - s->lpEngine);
 		s->lpEngine2 += aEngine * (s->lpEngine - s->lpEngine2);
 		float engine = s->lpEngine2;
+		if (!electric) {
+			/* Valvetrain and chain whirr, growing with the revs. */
+			s->lpMech += 0.30f * (n - s->lpMech);
+			engine += (n - s->lpMech) * revN * revN * (0.006f + 0.010f * cam + 0.008f * injectors) * (p->cockpit ? 1.5f : 1.0f);
+		}
 
 		if (blown) {
 			const float pressure = fmaxf(s->boost, 0.0f);
@@ -309,8 +360,18 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			s->bang *= 1.0f - 30.0f / rate;
 		}
 		if (s->blowoff > 0.001f) {
-			engine += (n - s->hpPrev) * 0.5f * s->blowoff * (p->cockpit ? 0.4f : 0.8f);
+			/* The valve flutters as the pressure leaves, and the wheel slows with a chirp. */
+			const float flutter = 0.55f + 0.45f * osc(s->flutterPhase);
+			s->flutterPhase += 13.0f / rate;
+			if (s->flutterPhase >= 64.0f) s->flutterPhase -= 64.0f;
+			engine += (n - s->hpPrev) * 0.5f * s->blowoff * flutter * (p->cockpit ? 0.4f : 0.8f);
 			s->blowoff *= 1.0f - 9.0f / rate;
+		}
+		if (s->chirp > 0.001f) {
+			engine += osc(s->chirpPhase) * s->chirp * (p->cockpit ? 0.03f : 0.07f);
+			s->chirpPhase += (500.0f + 2600.0f * s->chirp) / rate;
+			if (s->chirpPhase >= 64.0f) s->chirpPhase -= 64.0f;
+			s->chirp *= 1.0f - 5.0f / rate;
 		}
 		s->hpPrev = n;
 
@@ -335,8 +396,34 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		if ((surface == F3DS_SURFACE_GRAVEL || surface == F3DS_SURFACE_DIRT) &&
 		    (s->rng & 127u) == 1u)
 			amb += rollNoise * s->scrub * 0.8f; /* stones hitting the arches */
-		amb += (osc(s->squealPhase) + 0.4f * osc(s->squealPhase * 2.02f)) * s->squeal *
-			(p->cockpit ? 0.5f : 1.0f);
+		/* Squeal: stick-slip wobbles the pitch and the level, with a rubbery hiss on top. */
+		s->lpWob += aWob * (n - s->lpWob);
+		s->lpSq += aBandHi * (n - s->lpSq);
+		s->squealNoise += aBandLo * (n - s->squealNoise);
+		const float wob = s->lpWob * 4.0f;
+		amb += (osc(s->squealPhase) + 0.4f * osc(s->squealPhase * 2.02f) + 0.18f * osc(s->squealPhase * 3.01f) +
+			0.9f * (s->lpSq - s->squealNoise)) * s->squeal * (1.0f + 0.30f * wob) * (p->cockpit ? 0.5f : 1.0f);
+		/* Tread hum, rising with the speed, and the seams of the road. */
+		if (treadK > 0.0f && s->roll > 0.001f) {
+			amb += osc(s->treadPhase) * s->roll * 0.07f * treadK * (p->cockpit ? 1.4f : 1.0f);
+			s->treadPhase += (110.0f + 13.0f * p->speed) / rate;
+			if (s->treadPhase >= 64.0f) s->treadPhase -= 64.0f;
+		}
+		if (p->grounded && surface == F3DS_SURFACE_ASPHALT && p->speed > 4.0f) {
+			s->seamDist += p->speed / rate;
+			if (s->seamArm == 0 && s->seamDist >= 11.0f) {
+				s->seamDist -= 11.0f;
+				s->seam = fmaxf(s->seam, clampf(p->speed / 45.0f, 0.1f, 0.65f));
+				s->seamArm = 1;
+			} else if (s->seamArm == 1 && s->seamDist >= 2.7f) {
+				s->seam = fmaxf(s->seam, clampf(p->speed / 55.0f, 0.1f, 0.55f));
+				s->seamArm = 0;
+			}
+		}
+		if (s->seam > 0.001f) {
+			amb += (s->lpWind * 3.0f + osc(s->lopePhase * 2.5f) * 0.12f) * s->seam * (p->cockpit ? 1.8f : 1.0f);
+			s->seam *= 1.0f - 28.0f / rate;
+		}
 		amb += s->lpRoll * s->thump * 2.5f + osc(s->lopePhase * 3.0f) * s->thump * 0.35f;
 		s->thump *= 1.0f - 12.0f / rate;
 		s->whine += (whineTarget - s->whine) * 0.001f;
@@ -358,7 +445,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		s->beatPhase += firing * 1.04f / rate;
 		s->lopePhase += (s->rpm / 480.0f) / rate;
 		s->whinePhase += (s->rpm / 60.0f) * (p->gear == 0 ? 17.0f : 11.0f) / rate;
-		s->squealPhase += (780.0f + 120.0f * s->squeal) / rate;
+		s->squealPhase += (560.0f + 900.0f * clampf(s->squeal * 3.0f, 0.0f, 1.0f) + 3.0f * p->speed) *
+			(1.0f + 0.05f * s->lpWob * 4.0f) / rate;
 		/* Keep phases small; multiples used above stay continuous. */
 		if (s->phase >= 64.0f) s->phase -= 64.0f;
 		if (s->subPhase >= 64.0f) s->subPhase -= 64.0f;
