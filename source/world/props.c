@@ -392,10 +392,11 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 				const bool lamp = town && n % 4 == 0;
 				const bool pole = !town && a->type == F3DS_ROAD_MAIN && n % 6 == 0 &&
 					world_biome(w, a->x, a->z) != F3DS_BIOME_ROCK;
-				if (!lamp && !pole)
+				const bool sign = !lamp && !pole && ((town && n % 12 == 6) || (!town && n % 11 == 5));
+				if (!lamp && !pole && !sign)
 					continue;
 				const float side = lamp && (n / 4) % 2 ? -1.0f : 1.0f;
-				const float off = (half + (lamp ? 1.1f : 3.2f)) * side;
+				const float off = (half + (lamp ? 1.1f : sign ? 2.3f : 3.2f)) * side;
 				const float x = a->x + nx * off, z = a->z + nz * off;
 				if (road_clearance(w, x, z, 14.0f) < 0.8f || near_building(w, x, z, 0.4f, NULL))
 					continue;
@@ -403,8 +404,9 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 				const float water = world_water_level(w, x, z);
 				if (y < 0.5f || (water != WORLD_DRY && water > y))
 					continue;
-				add(s, lamp ? F3DS_PROP_LAMP : F3DS_PROP_POLE, x, y, z,
-					lamp ? atan2f(-nx * side, -nz * side) : atan2f(dx, dz), 1.0f, 0);
+				add(s, lamp ? F3DS_PROP_LAMP : sign ? F3DS_PROP_SIGN : F3DS_PROP_POLE, x, y, z,
+					lamp ? atan2f(-nx * side, -nz * side) : atan2f(dx, dz), 1.0f,
+					sign ? (uint8_t)(hash_2d(13u, (int)a->x, (int)a->z) & 3u) : 0);
 			}
 		}
 }
@@ -427,6 +429,16 @@ static void around_buildings(const F3DSWorld *w, F3DSSector *s, F3DSRng *r)
 					add(s, F3DS_PROP_BOAT, x, 0.0f, z, b->yaw, rng_range(r, 0.8f, 1.3f), paint);
 			}
 			continue;
+		}
+		/* A vending machine against the wall of a house or a shop, in a town. */
+		if ((b->kind == F3DS_BUILD_SHOP || b->kind == F3DS_BUILD_HOUSE) && rng_float(r) < 0.45f) {
+			const float vu = rng_range(r, -0.6f, 0.6f) * b->hx, vv = (b->hz + 0.5f) * side;
+			const float vx = b->x + vu * co + vv * si, vz = b->z - vu * si + vv * co;
+			const float vy = world_terrain_height(w, vx, vz);
+			if (vy > 1.0f && fabsf(vy - b->y) < 1.2f && road_clearance(w, vx, vz, 14.0f) > 1.0f &&
+			    !near_building(w, vx, vz, 0.3f, b) && world_water_level(w, vx, vz) == WORLD_DRY)
+				add(s, F3DS_PROP_VENDING, vx, vy, vz, side > 0.0f ? b->yaw : b->yaw + F3DS_PI, 1.0f,
+					(uint8_t)(hash_2d(17u, (int)vx, (int)vz) & 3u));
 		}
 		if (chance > 0.34f || (b->kind != F3DS_BUILD_HOUSE && b->kind != F3DS_BUILD_SHOP &&
 		    b->kind != F3DS_BUILD_BLOCK && b->kind != F3DS_BUILD_WAREHOUSE))
@@ -723,6 +735,8 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	case F3DS_PROP_HAY: radius = 0.75f * p->scale; height = 1.3f; material = F3DS_MATTER_WOOD; break;
 	case F3DS_PROP_LAMP: radius = 0.18f; height = 7.0f; material = F3DS_MATTER_METAL; break;
 	case F3DS_PROP_POLE: radius = 0.20f; height = 8.0f; material = F3DS_MATTER_METAL; break;
+	case F3DS_PROP_SIGN: radius = 0.10f; height = 2.8f; material = F3DS_MATTER_METAL; break;
+	case F3DS_PROP_VENDING: radius = 0.45f; height = 1.9f; material = F3DS_MATTER_METAL; break;
 	case F3DS_PROP_CAR: break;
 	case F3DS_PROP_GARAGE: break;
 	case F3DS_PROP_STATION: break;
@@ -737,6 +751,14 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 	out->yaw = 0.0f;
 	out->y0 = p->y - 1.0f;
 	out->y1 = p->y + height;
+	if (p->kind == F3DS_PROP_VENDING) {
+		out->shape = F3DS_COLLIDER_BOX;
+		out->hx = 0.5f;
+		out->hz = 0.4f;
+		out->yaw = p->yaw;
+		out->y0 = p->y;
+		return true;
+	}
 	if (p->kind == F3DS_PROP_GARAGE) {
 		out->shape = F3DS_COLLIDER_BOX;
 		out->hx = GARAGE_HX;

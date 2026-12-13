@@ -306,6 +306,73 @@ static void cel_look(void)
 	CHECK(found == 1);
 }
 
+
+/* Vertices of the solid and building parts of a sector holding only the given props. */
+static uint32_t part_vertices(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod, int part)
+{
+	static F3DSVertex out[SECTOR_LOD0_CAPACITY];
+	F3DSSectorMesh m;
+	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
+	const uint32_t capacity = lod == SECTOR_LOD0 ? SECTOR_LOD0_CAPACITY : SECTOR_LOD1_CAPACITY;
+	CHECK(sector_mesh_build(w, props, sx, sz, lod, sun, out, capacity, &m));
+	uint32_t n = 0;
+	for (int q = 0; q < SECTOR_QUADS; ++q)
+		n += m.quad[q].part[part].count;
+	return n;
+}
+
+/* The 3D models of the scenery: boulders, lamps, poles, signs, vending machines, building relief. */
+static void models(const F3DSWorld *w)
+{
+	static F3DSSector props;
+	const int sx = w->sectors / 2, sz = w->sectors / 2;
+	const float x = sx * WORLD_SECTOR - w->half + WORLD_SECTOR * 0.3f, z = sz * WORLD_SECTOR - w->half + WORLD_SECTOR * 0.3f;
+	const float y = world_terrain_height(w, x, z);
+	memset(&props, 0, sizeof(props));
+	const uint32_t base = part_vertices(w, &props, sx, sz, SECTOR_LOD0, SPART_SOLID);
+	uint32_t counts[3][8];
+	static const struct { int kind, variant; float scale; } shape[8] = {
+		{ F3DS_PROP_LAMP, 0, 1.0f }, { F3DS_PROP_POLE, 0, 1.0f }, { F3DS_PROP_SIGN, 0, 1.0f },
+		{ F3DS_PROP_SIGN, 1, 1.0f }, { F3DS_PROP_SIGN, 2, 1.0f }, { F3DS_PROP_SIGN, 3, 1.0f },
+		{ F3DS_PROP_VENDING, 1, 1.0f }, { F3DS_PROP_ROCK, 1, 2.6f } };
+	for (int k = 0; k < 8; ++k) {
+		memset(&props, 0, sizeof(props));
+		props.sx = sx;
+		props.sz = sz;
+		props.propCount = 1;
+		props.props[0] = (F3DSProp){ x, y, z, 0.7f, shape[k].scale, (uint8_t)shape[k].kind, (uint8_t)shape[k].variant, 0 };
+		counts[0][k] = part_vertices(w, &props, sx, sz, SECTOR_LOD0, SPART_SOLID) - base;
+		counts[1][k] = part_vertices(w, &props, sx, sz, SECTOR_LOD1, SPART_SOLID);
+	}
+	printf("  models: lamp %u pole %u signs %u %u %u %u vending %u rock %u vertices\n", counts[0][0], counts[0][1],
+		counts[0][2], counts[0][3], counts[0][4], counts[0][5], counts[0][6], counts[0][7]);
+	CHECK(counts[0][0] >= 200 && counts[0][0] <= 600);   /* lamp: base, shaft, bent arm, lantern */
+	CHECK(counts[0][1] >= 200 && counts[0][1] <= 600);   /* pole: arms, insulators */
+	for (int k = 2; k <= 5; ++k)
+		CHECKF(counts[0][k] >= 40 && counts[0][k] <= 400, "sign %d: %u", k - 2, counts[0][k]);
+	CHECK(counts[0][6] >= 100 && counts[0][6] <= 300);   /* vending machine */
+	CHECK(counts[0][7] >= 250 && counts[0][7] <= 1200);  /* a big boulder with satellites and a second tier */
+	/* Small things are only modelled up close. */
+	CHECK(counts[1][0] == 0 && counts[1][1] == 0 && counts[1][2] == 0 && counts[1][6] == 0);
+	/* Every model is built twice the same: the sector does not depend on the number of builds. */
+	memset(&props, 0, sizeof(props));
+	props.sx = sx;
+	props.sz = sz;
+	props.propCount = 1;
+	props.props[0] = (F3DSProp){ x, y, z, 0.7f, 2.6f, F3DS_PROP_ROCK, 1, 0 };
+	CHECK(part_vertices(w, &props, sx, sz, SECTOR_LOD0, SPART_SOLID) == part_vertices(w, &props, sx, sz, SECTOR_LOD0, SPART_SOLID));
+	/* Towns: the buildings carry doors, awnings, balconies and rooftops. */
+	static F3DSSector town;
+	const int tx = (int)((w->sites[0].x + w->half) / WORLD_SECTOR), tz = (int)((w->sites[0].z + w->half) / WORLD_SECTOR);
+	props_build(w, tx, tz, &town);
+	const int cell = tz * w->sectors + tx;
+	const int buildings = w->sectorBuildings[cell + 1] - w->sectorBuildings[cell];
+	const uint32_t detailed = part_vertices(w, &town, tx, tz, SECTOR_LOD0, SPART_BUILDING);
+	const uint32_t simple = part_vertices(w, &town, tx, tz, SECTOR_LOD1, SPART_BUILDING);
+	printf("  town sector: %d buildings, %u vertices up close, %u far\n", buildings, detailed, simple);
+	CHECK(buildings > 3 && detailed > simple * 2);
+}
+
 /* Ground detail around the car: every sector, both levels, several islands. */
 static void sectors(const F3DSWorld *w)
 {
@@ -820,6 +887,7 @@ void test_render(void)
 		road_far();
 		cel_look();
 		sectors(&s_app.world);
+		models(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,
 			s_farScratch);
 		streaming(&s_app.world);

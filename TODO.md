@@ -562,7 +562,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 ## Modèles 3D réels (13/12)
 - [x] Arbres proches non denses en volumes solides générés par le code (pins, cèdres, feuillus, sakura, bambous, palmiers, buissons), budget `solidLeft`, teinte régionale ; tests hôtes + compilation ARM OK.
 - [ ] Non vérifié visuellement de près sur écran (capture village seulement), aucune mesure sur console réelle.
-- [ ] Rochers/falaises/buissons en modèles, bâtiments en relief, mobilier de route (lampadaires, panneaux, glissières, poteaux, torii) en vrais modèles.
+- [x] Rochers à facettes (pied, ventre, épaule, couronne ; mousse ou neige selon le biome), cailloux satellites et second étage sur les gros blocs ; lampadaires (socle, fût conique, bras coudé, lanterne), poteaux (isolateurs, bras, transformateur), panneaux de route (limite, danger, direction, courbe), distributeurs contre les murs (nouveaux props SIGN et VENDING, avec collisions) ; relief des bâtiments : portes, auvents, cheminées, gouttières, stores rayés, enseignes, balcons, acrotères, climatiseurs, citernes, contreforts de tours, quais d'entrepôt, lanternes et marches de sanctuaire, socles de torii. Budgets de sommets par quadrant ; tests PC (nombre de sommets par modèle, aucun secteur qui déborde) : 2 839 973 vérifications, 0 échec.
+- [ ] Falaises : toujours le relief du terrain (pas de modèle de falaise) ; glissières inchangées ; fils électriques entre poteaux non faits.
 - [ ] Pas de contour (encre cel-shading) sur les arbres solides ; lointain = plans (billboards).
 - [x] Bandeau de région dessiné après le cadran (non masqué).
 

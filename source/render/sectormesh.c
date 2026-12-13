@@ -584,6 +584,159 @@ static void solid_box(Build *c, const Frame *f, float u0, float v0, float u1, fl
 	}
 }
 
+
+/* ---------------------------------------------------------------- relief -- */
+
+/* Fine geometry has a budget per quadrant: the buffer is shared with everything else. */
+static bool detail_room(const Build *c, uint32_t need)
+{
+	return c->lod == SECTOR_LOD0 && c->detailLeft >= need && c->b->count + need + 9000u < c->b->capacity;
+}
+
+static void detail_spent(Build *c, uint32_t start)
+{
+	const uint32_t used = c->b->count - start;
+	c->detailLeft = c->detailLeft > used ? c->detailLeft - used : 0u;
+}
+
+/* A box set against the front wall (front = +1 or -1 along the depth): "d0" to "d1" metres out. */
+static void face_box(Build *c, const Frame *f, float front, float hz, float u0, float u1, float d0, float d1,
+	float h0, float h1, F3DSColor col)
+{
+	const float a = front > 0.0f ? hz + d0 : -hz - d1, e = front > 0.0f ? hz + d1 : -hz - d0;
+	solid_box(c, f, u0, a, u1, e, h0, h1, col, F3DS_WALL_PLAIN);
+}
+
+/* A flat polygon facing along the depth axis of a frame (side +1 or -1). */
+static void plate(Build *c, const Frame *f, float hc, float r, int n, float rot, float v, int side, F3DSColor col)
+{
+	const FVec3 out = turned(f, 0.0f, 0.0f, (float)side), mid = at(c, f, 0.0f, hc, v);
+	for (int i = 0; i < n; ++i) {
+		const float a0 = rot + (float)i / n * 2.0f * F3DS_PI, a1 = rot + (float)(i + 1) / n * 2.0f * F3DS_PI;
+		const FVec3 tri[3] = { mid, at(c, f, cosf(a0) * r, hc + sinf(a0) * r, v),
+			at(c, f, cosf(a1) * r, hc + sinf(a1) * r, v) };
+		mb_tri(c->b, tri, NULL, out, col);
+	}
+}
+
+/* Doors, awnings, balconies, rooftops, lanterns: what makes a wall a building. */
+static void building_relief(Build *c, const F3DSBuilding *bd, const Frame *f, const F3DSRegionStyle *sty)
+{
+	const float hx = bd->hx, hz = bd->hz, h = bd->height;
+	const int v = bd->variant & 3;
+	const float front = (hash_2d(11u, (int)bd->x, (int)bd->z) & 1u) ? -1.0f : 1.0f;
+	const F3DSColor dark = RGBF(0.30f, 0.20f, 0.13f), trim = RGBF(0.90f, 0.88f, 0.82f),
+		steel = RGBF(0.58f, 0.60f, 0.63f), stone = RGBF(0.62f, 0.60f, 0.57f);
+	const float uc = ((bd->variant >> 1) & 1 ? 0.35f : -0.35f) * hx;
+	switch (bd->kind) {
+	case F3DS_BUILD_HOUSE: {
+		const float eaves = h * 0.66f;
+		face_box(c, f, front, hz, uc - 0.5f, uc + 0.5f, 0.0f, 0.10f, 0.0f, 2.1f, dark);
+		face_box(c, f, front, hz, uc - 0.9f, uc + 0.9f, 0.0f, 0.7f, -0.2f, 0.18f, stone);
+		face_box(c, f, front, hz, uc - 1.2f, uc + 1.2f, 0.0f, 1.1f, 2.35f, 2.5f, tinted(RGBF(0.34f, 0.30f, 0.28f), sty->roof));
+		face_box(c, f, front, hz, uc - 1.1f, uc - 0.98f, 0.95f, 1.05f, 0.0f, 2.35f, trim);
+		face_box(c, f, front, hz, uc + 0.98f, uc + 1.1f, 0.95f, 1.05f, 0.0f, 2.35f, trim);
+		/* Chimney of brick, with its cap. */
+		solid_box(c, f, -hx * 0.55f - 0.3f, -hz * 0.25f - 0.3f, -hx * 0.55f + 0.3f, -hz * 0.25f + 0.3f,
+			eaves * 0.9f, h + 0.9f, RGBF(0.58f, 0.30f, 0.24f), F3DS_WALL_PLAIN);
+		solid_box(c, f, -hx * 0.55f - 0.4f, -hz * 0.25f - 0.4f, -hx * 0.55f + 0.4f, -hz * 0.25f + 0.4f,
+			h + 0.9f, h + 1.05f, stone, F3DS_WALL_PLAIN);
+		/* Gutters along both eaves. */
+		for (int side = -1; side <= 1; side += 2)
+			mb_beam(c->b, at(c, f, side * (hx + 0.5f), eaves - 0.04f, -hz - 0.5f),
+				at(c, f, side * (hx + 0.5f), eaves - 0.04f, hz + 0.5f), 0.06f, RGBF(0.28f, 0.29f, 0.31f));
+		break;
+	}
+	case F3DS_BUILD_SHOP: {
+		/* A striped awning over the shop front, its sign and its door. */
+		static const F3DSColor stripe[4][2] = {
+			{ { 0.80f, 0.16f, 0.14f }, { 0.96f, 0.94f, 0.88f } }, { { 0.14f, 0.40f, 0.68f }, { 0.96f, 0.94f, 0.88f } },
+			{ { 0.16f, 0.52f, 0.32f }, { 0.96f, 0.94f, 0.88f } }, { { 0.90f, 0.62f, 0.14f }, { 0.34f, 0.24f, 0.18f } } };
+		const int strips = 6;
+		const float span = hx * 1.8f;
+		for (int i = 0; i < strips; ++i) {
+			const float u0 = -span * 0.5f + span * i / strips, u1 = -span * 0.5f + span * (i + 1) / strips;
+			const F3DSColor col = stripe[v][i & 1];
+			const FVec3 a = at(c, f, u0, 3.2f, front * hz), b2 = at(c, f, u1, 3.2f, front * hz),
+				d = at(c, f, u1, 2.6f, front * (hz + 1.5f)), e = at(c, f, u0, 2.6f, front * (hz + 1.5f));
+			mb_quad(c->b, a, b2, d, e, turned(f, 0.0f, 1.0f, front), col);
+			mb_quad(c->b, e, d, at(c, f, u1, 2.3f, front * (hz + 1.5f)), at(c, f, u0, 2.3f, front * (hz + 1.5f)),
+				turned(f, 0.0f, 0.0f, front), col);
+		}
+		face_box(c, f, front, hz, uc - 0.7f, uc + 0.7f, 0.0f, 0.08f, 0.0f, 2.3f, RGBF(0.16f, 0.22f, 0.27f));
+		if (h > 5.0f)
+			face_box(c, f, front, hz, -hx * 0.7f, hx * 0.7f, 0.0f, 0.15f, 3.5f, 4.3f,
+				v & 1 ? RGBF(0.92f, 0.90f, 0.80f) : RGBF(0.16f, 0.18f, 0.30f));
+		solid_box(c, f, hx * 0.2f, -hz * 0.4f, hx * 0.2f + 1.5f, -hz * 0.4f + 1.0f, h, h + 0.9f, steel, F3DS_WALL_PLAIN);
+		break;
+	}
+	case F3DS_BUILD_BLOCK: {
+		const F3DSColor rim = shade(trim, 0.92f);
+		solid_box(c, f, -hx, -hz, hx, -hz + 0.25f, h, h + 0.9f, rim, F3DS_WALL_PLAIN);
+		solid_box(c, f, -hx, hz - 0.25f, hx, hz, h, h + 0.9f, rim, F3DS_WALL_PLAIN);
+		solid_box(c, f, -hx, -hz + 0.25f, -hx + 0.25f, hz - 0.25f, h, h + 0.9f, rim, F3DS_WALL_PLAIN);
+		solid_box(c, f, hx - 0.25f, -hz + 0.25f, hx, hz - 0.25f, h, h + 0.9f, rim, F3DS_WALL_PLAIN);
+		solid_box(c, f, hx * 0.3f, hz * 0.3f, hx * 0.3f + 1.6f, hz * 0.3f + 1.0f, h, h + 0.9f, steel, F3DS_WALL_PLAIN);
+		round_part(c, f, 1.0f, 1.0f, h + 0.1f, h + 1.9f, 7, RGBF(0.55f, 0.58f, 0.62f), true);
+		const int floors = (int)(h / 3.1f);
+		for (int k = 0, level = 2; level < floors && k < 3; level += 2, ++k)
+			for (int side = -1; side <= 1; side += 2) {
+				const float u = side * hx * 0.5f, base = level * 3.1f;
+				face_box(c, f, front, hz, u - 1.3f, u + 1.3f, 0.0f, 1.4f, base - 0.2f, base, rim);
+				face_box(c, f, front, hz, u - 1.3f, u + 1.3f, 1.25f, 1.4f, base, base + 1.0f, steel);
+			}
+		break;
+	}
+	case F3DS_BUILD_TOWER: {
+		const F3DSColor col = shade(RGBF(0.82f, 0.88f, 0.95f), 0.85f);
+		for (int su = -1; su <= 1; su += 2)
+			for (int sv = -1; sv <= 1; sv += 2)
+				solid_box(c, f, su * hx - 0.3f - (su > 0 ? 0.05f : -0.05f), sv * hz - 0.3f, su * hx + 0.3f + (su > 0 ? 0.05f : -0.05f),
+					sv * hz + 0.3f, 0.0f, h, col, F3DS_WALL_PLAIN);
+		solid_box(c, f, -hx - 0.3f, -hz - 0.3f, hx + 0.3f, hz + 0.3f, h - 0.6f, h, stone, F3DS_WALL_PLAIN);
+		break;
+	}
+	case F3DS_BUILD_WAREHOUSE: {
+		face_box(c, f, front, hz, uc - 2.2f, uc + 2.2f, 0.0f, 0.15f, 0.0f, 4.2f, RGBF(0.42f, 0.45f, 0.50f));
+		face_box(c, f, front, hz, uc - 3.0f, uc + 3.0f, 0.0f, 2.0f, -0.1f, 0.9f, stone);
+		for (int i = -1; i <= 1; ++i)
+			solid_box(c, f, -0.5f, i * hz * 0.5f - 0.5f, 0.5f, i * hz * 0.5f + 0.5f, h, h + 0.8f, shade(steel, 0.85f), F3DS_WALL_PLAIN);
+		break;
+	}
+	case F3DS_BUILD_FACTORY: {
+		const F3DSColor pipe = RGBF(0.60f, 0.62f, 0.64f);
+		mb_beam(c->b, at(c, f, -hx * 0.8f, h * 0.45f, -hz - 0.35f), at(c, f, hx * 0.8f, h * 0.45f, -hz - 0.35f), 0.25f, pipe);
+		for (int i = -1; i <= 1; ++i)
+			mb_beam(c->b, at(c, f, i * hx * 0.6f, 0.0f, -hz - 0.35f), at(c, f, i * hx * 0.6f, h * 0.45f, -hz - 0.35f), 0.12f, pipe);
+		face_box(c, f, front, hz, uc - 1.6f, uc + 1.6f, 0.0f, 0.15f, 0.0f, 3.4f, RGBF(0.42f, 0.45f, 0.50f));
+		break;
+	}
+	case F3DS_BUILD_SHRINE: {
+		for (int side = -1; side <= 1; side += 2) {
+			const float u = side * (hx + 1.7f);
+			const float a = front * (hz + 2.2f);
+			solid_box(c, f, u - 0.3f, a - 0.3f, u + 0.3f, a + 0.3f, 0.0f, 0.35f, stone, F3DS_WALL_PLAIN);
+			solid_box(c, f, u - 0.13f, a - 0.13f, u + 0.13f, a + 0.13f, 0.35f, 1.5f, stone, F3DS_WALL_PLAIN);
+			solid_box(c, f, u - 0.34f, a - 0.34f, u + 0.34f, a + 0.34f, 1.5f, 2.0f, shade(stone, 0.9f), F3DS_WALL_PLAIN);
+			solid_box(c, f, u - 0.46f, a - 0.46f, u + 0.46f, a + 0.46f, 2.0f, 2.18f, shade(stone, 0.8f), F3DS_WALL_PLAIN);
+		}
+		for (int i = 0; i < 3; ++i)
+			face_box(c, f, front, hz, -1.2f, 1.2f, 0.6f, 1.8f - 0.5f * i, 0.0f, 0.7f - 0.2f * i, shade(stone, 1.0f - 0.04f * i));
+		break;
+	}
+	case F3DS_BUILD_TORII:
+		solid_box(c, f, -0.35f, -0.22f, 0.35f, 0.22f, h - 1.0f, h, RGBF(0.12f, 0.10f, 0.10f), F3DS_WALL_PLAIN);
+		for (int side = -1; side <= 1; side += 2)
+			solid_box(c, f, side * hx - 0.42f, -0.42f, side * hx + 0.42f, 0.42f, -1.0f, 0.4f, stone, F3DS_WALL_PLAIN);
+		break;
+	case F3DS_BUILD_LIGHTHOUSE:
+		round_part(c, f, bd->hx * 0.9f, bd->hx * 0.9f, h * 0.78f, h * 0.8f, 8, steel, false);
+		break;
+	default:
+		break;
+	}
+}
+
 static void building(Build *c, const F3DSBuilding *bd)
 {
 	static const F3DSColor apartments[4] = {
@@ -695,6 +848,11 @@ static void building(Build *c, const F3DSBuilding *bd)
 			F3DS_WALL_PLANKS);
 		break;
 	}
+	if (fine && detail_room(c, 500u)) {
+		const uint32_t start = c->b->count;
+		building_relief(c, bd, &f, &sty);
+		detail_spent(c, start);
+	}
 }
 
 static void for_buildings(Build *c, void (*emit)(Build *, const F3DSBuilding *))
@@ -783,7 +941,12 @@ static void garage(Build *c, const F3DSBuilding *bd)
 	}
 }
 
-static void part_building(Build *c) { for_buildings(c, building); for_garages(c, garage); }
+static void part_building(Build *c)
+{
+	c->detailLeft = 1800u;
+	for_buildings(c, building);
+	for_garages(c, garage);
+}
 
 /* ------------------------------------------------------------- outlines -- */
 
@@ -1302,8 +1465,172 @@ static void rail(Build *c, const F3DSRail *r)
 			fvec3_scale(side, (float)face), RGBF(0.45f, 0.46f, 0.48f));
 }
 
+
+/* A faceted boulder: a buried foot, a belly, a shoulder and a crown, each ring
+ * lumpy in its own way; moss on top where it is damp, snow where it is cold. */
+static void boulder(Build *c, float x, float y, float z, float s, float yaw, uint32_t seed, int tier)
+{
+	enum { N = 7 };
+	F3DSRng r = rng_make(seed);
+	const FVec3 o = local(c, x, y, z);
+	static const float rad[3] = { 1.00f, 1.14f, 0.74f }, rise[3] = { -0.30f, 0.30f, 0.80f };
+	FVec3 ring[3][N];
+	for (int k = 0; k < 3; ++k)
+		for (int i = 0; i < N; ++i) {
+			const float a = yaw + ((float)i + rng_range(&r, -0.2f, 0.2f)) / N * 2.0f * F3DS_PI;
+			const float d = s * rad[k] * rng_range(&r, 0.78f, 1.22f);
+			ring[k][i] = fvec3(o.x + cosf(a) * d, o.y + s * (rise[k] + rng_range(&r, -0.08f, 0.10f)),
+				o.z + sinf(a) * d);
+		}
+	const FVec3 top = fvec3(o.x + rng_range(&r, -0.25f, 0.25f) * s, o.y + s * rng_range(&r, 0.95f, 1.25f),
+		o.z + rng_range(&r, -0.25f, 0.25f) * s);
+	const F3DSBiome biome = c->w ? world_biome(c->w, x, z) : F3DS_BIOME_ROCK;
+	const bool snow = biome == F3DS_BIOME_SNOW;
+	const bool damp = biome == F3DS_BIOME_FOREST || biome == F3DS_BIOME_BAMBOO || biome == F3DS_BIOME_COAST ||
+		biome == F3DS_BIOME_PLAIN || biome == F3DS_BIOME_RIVER || biome == F3DS_BIOME_LAKE;
+	const float tone = rng_range(&r, 0.88f, 1.08f);
+	const F3DSColor grey = RGBF(0.50f * tone, 0.47f * tone, 0.43f * tone);
+	const F3DSColor crown = snow ? RGBF(0.94f, 0.96f, 1.0f) :
+		damp && tier == 0 ? mix(RGBF(0.60f, 0.56f, 0.50f), RGBF(0.30f, 0.42f, 0.20f), 0.55f) : RGBF(0.62f, 0.58f, 0.52f);
+	for (int i = 0; i < N; ++i) {
+		const int e = (i + 1) % N;
+		const FVec3 mid = fvec3(ring[1][i].x + ring[1][e].x - 2.0f * o.x, s, ring[1][i].z + ring[1][e].z - 2.0f * o.z);
+		const float strata = 1.0f + 0.10f * (float)(((int)(rng_float(&r) * 5.0f)) - 2) / 2.0f;
+		/* Foot and belly: darker down low, with strata. */
+		mb_quad(c->b, ring[0][i], ring[0][e], ring[1][e], ring[1][i], fvec3(mid.x, 0.2f, mid.z), shade(grey, 0.78f * strata));
+		mb_quad(c->b, ring[1][i], ring[1][e], ring[2][e], ring[2][i], fvec3(mid.x, 0.8f, mid.z), shade(grey, 1.0f * strata));
+		const FVec3 cap[3] = { ring[2][i], ring[2][e], top };
+		mb_tri(c->b, cap, NULL, fvec3(mid.x, s * 1.5f, mid.z), i & 1 ? crown : shade(crown, 0.94f));
+	}
+}
+
+/* A boulder with company: a pebble or two beside it, and on big ones a second tier. */
+static void rock_group(Build *c, const F3DSProp *p)
+{
+	const uint32_t seed = hash_2d(7u, (int)(p->x * 8.0f), (int)(p->z * 8.0f));
+	const float s = p->scale * (p->variant ? 1.0f : 0.9f);
+	uint32_t t = c->b->count;
+	boulder(c, p->x, p->y, p->z, s, p->yaw, seed, 0);
+	if (s > 1.25f && c->rockLeft > 260u + (c->b->count - t)) {
+		F3DSRng r = rng_make(seed ^ 0x5A17u);
+		const int sat = 1 + (s > 1.8f ? 1 : 0);
+		for (int i = 0; i < sat; ++i) {
+			const float a = rng_range(&r, 0.0f, 2.0f * F3DS_PI), d = s * rng_range(&r, 1.15f, 1.45f);
+			const float x = p->x + cosf(a) * d, z = p->z + sinf(a) * d;
+			boulder(c, x, world_terrain_height(c->w, x, z), z, s * rng_range(&r, 0.30f, 0.45f), a, seed + 31u * (uint32_t)(i + 1), 1);
+		}
+	}
+	if (s > 2.2f)
+		boulder(c, p->x + 0.2f * s, p->y + 0.55f * s, p->z - 0.15f * s, s * 0.55f, p->yaw + 1.1f, seed ^ 0x77u, 1);
+	const uint32_t used = c->b->count - t;
+	c->rockLeft = c->rockLeft > used ? c->rockLeft - used : 0u;
+}
+
+/* A street lamp: base, tapered shaft, bent arm and a lantern. */
+static void lamp_model(Build *c, const F3DSProp *p)
+{
+	const FVec3 o = local(c, p->x, p->y, p->z), f = yaw_forward(p->yaw);
+	const F3DSColor iron = RGBF(0.30f, 0.32f, 0.36f);
+	mb_cylinder(c->b, fvec3(o.x, o.y - 0.3f, o.z), 0.24f, 0.15f, 0.9f, 6, shade(iron, 0.9f), true);
+	mb_cylinder(c->b, fvec3(o.x, o.y + 0.55f, o.z), 0.12f, 0.075f, 5.8f, 6, iron, false);
+	const FVec3 p0 = fvec3(o.x, o.y + 6.3f, o.z);
+	const FVec3 p1 = fvec3(p0.x + f.x * 0.35f, p0.y + 0.35f, p0.z + f.z * 0.35f);
+	const FVec3 p2 = fvec3(p1.x + f.x * 0.65f, p1.y + 0.18f, p1.z + f.z * 0.65f);
+	const FVec3 p3 = fvec3(p2.x + f.x * 0.55f, p2.y - 0.10f, p2.z + f.z * 0.55f);
+	mb_beam(c->b, p0, p1, 0.055f, iron);
+	mb_beam(c->b, p1, p2, 0.05f, iron);
+	mb_beam(c->b, p2, p3, 0.045f, iron);
+	mb_box(c->b, p3.x - 0.30f, p3.y - 0.10f, p3.z - 0.30f, p3.x + 0.30f, p3.y + 0.08f, p3.z + 0.30f,
+		RGBF(0.80f, 0.80f, 0.76f), MB_ALL);
+	mb_box(c->b, p3.x - 0.22f, p3.y - 0.14f, p3.z - 0.22f, p3.x + 0.22f, p3.y - 0.10f, p3.z + 0.22f,
+		RGBF(1.0f, 0.93f, 0.68f), MB_ALL);
+}
+
+/* A wooden pole with two cross arms, ceramic insulators and sometimes a transformer. */
+static void pole_model(Build *c, const F3DSProp *p)
+{
+	const FVec3 o = local(c, p->x, p->y, p->z), l = yaw_left(p->yaw);
+	const F3DSColor wood = RGBF(0.40f, 0.32f, 0.25f), ceramic = RGBF(0.88f, 0.86f, 0.80f);
+	mb_cylinder(c->b, fvec3(o.x, o.y - 0.3f, o.z), 0.17f, 0.11f, 8.4f, 6, wood, true);
+	for (int arm = 0; arm < 2; ++arm) {
+		const float hgt = arm ? 6.7f : 7.5f, half = arm ? 0.8f : 1.1f;
+		mb_beam(c->b, fvec3(o.x - l.x * half, o.y + hgt, o.z - l.z * half),
+			fvec3(o.x + l.x * half, o.y + hgt, o.z + l.z * half), 0.06f, wood);
+	}
+	for (int i = -1; i <= 1; ++i) {
+		const float u = i * 0.95f;
+		mb_box(c->b, o.x + l.x * u - 0.06f, o.y + 7.56f, o.z + l.z * u - 0.06f,
+			o.x + l.x * u + 0.06f, o.y + 7.76f, o.z + l.z * u + 0.06f, ceramic, MB_ALL);
+	}
+	if (hash_2d(19u, (int)p->x, (int)p->z) & 1u)
+		mb_cylinder(c->b, fvec3(o.x + l.x * 0.38f, o.y + 5.2f, o.z + l.z * 0.38f), 0.26f, 0.26f, 0.8f, 7,
+			RGBF(0.50f, 0.52f, 0.54f), true);
+}
+
+/* Road signs on a post: a limit disc, a warning triangle, a direction board, a diamond. */
+static void sign_model(Build *c, const F3DSProp *p)
+{
+	F3DSBuilding at0 = { 0 };
+	at0.x = p->x;
+	at0.y = p->y;
+	at0.z = p->z;
+	at0.yaw = p->yaw;
+	const Frame f = { &at0, cosf(p->yaw), sinf(p->yaw) };
+	const F3DSColor steel = RGBF(0.62f, 0.64f, 0.66f), white = RGBF(0.97f, 0.96f, 0.92f), red = RGBF(0.82f, 0.10f, 0.08f);
+	const float top = p->variant == 2 ? 2.7f : 2.6f;
+	const FVec3 o = local(c, p->x, p->y, p->z);
+	mb_cylinder(c->b, fvec3(o.x, o.y - 0.2f, o.z), 0.05f, 0.04f, top, 5, steel, true);
+	for (int side = -1; side <= 1; side += 2) {
+		const float v = side * 0.04f;
+		switch (p->variant & 3) {
+		case 0: /* limit */
+			plate(c, &f, top + 0.15f, 0.42f, 8, 0.39f, v, side, red);
+			plate(c, &f, top + 0.15f, 0.31f, 8, 0.39f, v + side * 0.01f, side, white);
+			break;
+		case 1: /* warning */
+			plate(c, &f, top + 0.12f, 0.50f, 3, 1.5708f, v, side, red);
+			plate(c, &f, top + 0.10f, 0.33f, 3, 1.5708f, v + side * 0.01f, side, RGBF(0.98f, 0.82f, 0.12f));
+			break;
+		case 2: { /* direction */
+			const FVec3 a = at(c, &f, -0.75f, top - 0.30f, v), b2 = at(c, &f, 0.75f, top - 0.30f, v),
+				d = at(c, &f, 0.75f, top + 0.30f, v), e = at(c, &f, -0.75f, top + 0.30f, v);
+			mb_quad(c->b, a, b2, d, e, turned(&f, 0.0f, 0.0f, (float)side), RGBF(0.12f, 0.36f, 0.62f));
+			const float w = v + side * 0.01f;
+			mb_quad(c->b, at(c, &f, -0.62f, top - 0.18f, w), at(c, &f, 0.62f, top - 0.18f, w),
+				at(c, &f, 0.62f, top + 0.18f, w), at(c, &f, -0.62f, top + 0.18f, w),
+				turned(&f, 0.0f, 0.0f, (float)side), white);
+			break;
+		}
+		default: /* curve */
+			plate(c, &f, top + 0.15f, 0.48f, 4, 0.0f, v, side, RGBF(0.98f, 0.82f, 0.12f));
+			plate(c, &f, top + 0.15f, 0.30f, 4, 0.0f, v + side * 0.01f, side, RGBF(0.10f, 0.10f, 0.12f));
+			break;
+		}
+	}
+}
+
+/* A vending machine: a lit front that faces away from the wall. */
+static void vending_model(Build *c, const F3DSProp *p)
+{
+	static const F3DSColor body[4] = { { 0.80f, 0.14f, 0.12f }, { 0.14f, 0.34f, 0.70f }, { 0.92f, 0.92f, 0.90f },
+		{ 0.16f, 0.50f, 0.34f } };
+	F3DSBuilding at0 = { 0 };
+	at0.x = p->x;
+	at0.y = p->y;
+	at0.z = p->z;
+	at0.yaw = p->yaw;
+	const Frame f = { &at0, cosf(p->yaw), sinf(p->yaw) };
+	const F3DSColor col = body[p->variant & 3];
+	solid_box(c, &f, -0.45f, -0.34f, 0.45f, 0.34f, 0.0f, 1.85f, col, F3DS_WALL_PLAIN);
+	solid_box(c, &f, -0.38f, 0.34f, 0.38f, 0.38f, 0.75f, 1.65f, RGBF(0.92f, 0.96f, 1.0f), F3DS_WALL_PLAIN);
+	solid_box(c, &f, -0.38f, 0.34f, 0.38f, 0.38f, 0.30f, 0.62f, shade(col, 0.5f), F3DS_WALL_PLAIN);
+	solid_box(c, &f, -0.47f, -0.36f, 0.47f, 0.36f, 1.85f, 1.92f, shade(col, 0.8f), F3DS_WALL_PLAIN);
+}
+
 static void part_solid(Build *c)
 {
+	c->detailLeft = 2400u;
+	c->rockLeft = 1200u;
 	for_segments(c, bridge_segment, true);
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
@@ -1312,20 +1639,44 @@ static void part_solid(Build *c)
 		const bool fine = c->lod == SECTOR_LOD0;
 		const bool wanted = p->kind == F3DS_PROP_ROCK ? fine || p->scale > 1.1f :
 			p->kind == F3DS_PROP_BOAT || (fine && (p->kind == F3DS_PROP_HAY ||
-			p->kind == F3DS_PROP_LAMP || p->kind == F3DS_PROP_POLE));
+			p->kind == F3DS_PROP_LAMP || p->kind == F3DS_PROP_POLE || p->kind == F3DS_PROP_SIGN ||
+			p->kind == F3DS_PROP_VENDING));
 		if (!wanted)
 			continue;
 		c->b->sun = sector_sun_visibility(c->w, p->x, p->y + 2.0f, p->z, c->sun);
 		const FVec3 o = local(c, p->x, p->y, p->z), f = yaw_forward(p->yaw), l = yaw_left(p->yaw);
 		switch (p->kind) {
 		case F3DS_PROP_ROCK:
-			rock(c, p);
+			if (fine && c->rockLeft >= 130u && c->b->count + 9000u < c->b->capacity)
+				rock_group(c, p);
+			else
+				rock(c, p);
+			break;
+		case F3DS_PROP_SIGN:
+			if (detail_room(c, 200u)) {
+				const uint32_t start = c->b->count;
+				sign_model(c, p);
+				detail_spent(c, start);
+			}
+			break;
+		case F3DS_PROP_VENDING:
+			if (detail_room(c, 200u)) {
+				const uint32_t start = c->b->count;
+				vending_model(c, p);
+				detail_spent(c, start);
+			}
 			break;
 		case F3DS_PROP_HAY:
 			mb_cylinder(c->b, fvec3(o.x, o.y - 0.15f, o.z), 0.75f * p->scale, 0.70f * p->scale, 1.35f, 7,
 				RGBF(0.88f, 0.70f, 0.25f), true);
 			break;
 		case F3DS_PROP_LAMP: {
+			if (detail_room(c, 320u)) {
+				const uint32_t start = c->b->count;
+				lamp_model(c, p);
+				detail_spent(c, start);
+				break;
+			}
 			const F3DSColor iron = RGBF(0.30f, 0.32f, 0.36f);
 			mb_beam(c->b, fvec3(o.x, o.y - 0.3f, o.z), fvec3(o.x, o.y + 6.4f, o.z), 0.09f, iron);
 			const FVec3 head = fvec3(o.x + f.x * 1.5f, o.y + 6.7f, o.z + f.z * 1.5f);
@@ -1335,6 +1686,12 @@ static void part_solid(Build *c)
 			break;
 		}
 		case F3DS_PROP_POLE: {
+			if (detail_room(c, 320u)) {
+				const uint32_t start = c->b->count;
+				pole_model(c, p);
+				detail_spent(c, start);
+				break;
+			}
 			const F3DSColor wood = RGBF(0.40f, 0.32f, 0.25f);
 			mb_beam(c->b, fvec3(o.x, o.y - 0.3f, o.z), fvec3(o.x, o.y + 8.0f, o.z), 0.13f, wood);
 			mb_beam(c->b, fvec3(o.x - l.x * 1.1f, o.y + 7.4f, o.z - l.z * 1.1f),

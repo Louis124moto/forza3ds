@@ -20,6 +20,8 @@ typedef struct {
 	float light[9][9], keep;
 	uint32_t foliageEnd;
 	uint32_t solidLeft;     /* vertices still to spend on solid trees */
+	uint32_t detailLeft;    /* vertices still to spend on fine relief (per quadrant) */
+	uint32_t rockLeft;      /* vertices still to spend on detailed boulders (per quadrant) */
 } F3DSBuild;
 
 static inline bool sector_in_quad(const F3DSBuild *c, float x, float z)
