@@ -32,6 +32,7 @@ int main(void)
 	test_camera_feel();
 	test_bodydent();
 	test_engines();
+	test_photo();
 	test_roadnet();
 	test_traffic();
 	test_race();

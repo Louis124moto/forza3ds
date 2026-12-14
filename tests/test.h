@@ -34,6 +34,7 @@ void test_ambience(void);
 void test_camera_feel(void);
 void test_bodydent(void);
 void test_engines(void);
+void test_photo(void);
 void test_roadnet(void);
 void test_traffic(void);
 void test_race(void);

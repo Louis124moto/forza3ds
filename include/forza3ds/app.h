@@ -23,6 +23,7 @@
 #include "others.h"
 #include "race.h"
 #include "career.h"
+#include "photo.h"
 
 #define BOARD_ROWS 8
 #define WRECK_MARKS 16
@@ -51,7 +52,8 @@ typedef enum {
 	F3DS_SCREEN_CONFIRM_LEAVE, /* leaving a career with unsaved changes */
 	F3DS_SCREEN_ENGINES,      /* engine swap */
 	F3DS_SCREEN_DYNO,         /* power and torque curves */
-	F3DS_SCREEN_BOARD         /* courses near this garage and the standings */
+	F3DS_SCREEN_BOARD,        /* courses near this garage and the standings */
+	F3DS_SCREEN_PHOTO         /* free camera and pictures saved to the SD card */
 } F3DSScreen;
 
 enum { MAIN_FREE = 0, MAIN_RACE, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
@@ -65,7 +67,7 @@ enum {
 	HOME_DRIVE, HOME_SAVE, HOME_RESTORE, HOME_MODEL, HOME_CARS, HOME_COUNT
 };
 enum {
-	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_SETTINGS, PAUSE_AIDS, PAUSE_WORKSHOP, PAUSE_CARS,
+	PAUSE_RESUME = 0, PAUSE_RESET, PAUSE_TRAVEL, PAUSE_MAP, PAUSE_PHOTO, PAUSE_SETTINGS, PAUSE_AIDS, PAUSE_WORKSHOP, PAUSE_CARS,
 	PAUSE_MAIN, PAUSE_TOW, PAUSE_COUNT /* PAUSE_TOW: Progression only, out of fuel; listed before PAUSE_MAIN */
 };
 
@@ -80,6 +82,11 @@ typedef struct {
 	int settingsPage;          /* page of the settings, -1 for the list of pages */
 	int rebindAction;          /* -1 when not waiting for a key */
 	bool mapVisible;
+	F3DSPhoto photo;           /* photo mode */
+	F3DSVehicleState photoCar; /* the car as posed for the picture */
+	bool photoPanel;           /* the panel is shown on the lower screen */
+	bool photoShoot;           /* a picture is to be taken after this frame */
+	char photoDir[128];
 
 	F3DSSettings settings;
 	F3DSGarage garage;
@@ -219,6 +226,10 @@ typedef struct {
 	/* Cel shading and its black outlines. */
 	bool cel, outlines;
 	uint8_t antiAlias; /* F3DS_AA_* */
+	/* Photo mode: black bars (share of the height, each) and a tint of the light. */
+	float bars;
+	bool graded;
+	float gradeSun[3], gradeAmb[3];
 } F3DSView;
 
 /* The cars of the list on the cars screen: every car in Free mode, the ones
@@ -251,6 +262,10 @@ void app_suspend(F3DSApp *app);
 void app_shutdown(F3DSApp *app);
 void app_view(const F3DSApp *app, F3DSView *view);
 bool app_audio_paused(const F3DSApp *app);
+/* Photo mode: when a picture is asked for, gives the file to write and clears
+ * the request. The host saves the top screen there, then calls app_photo_done(). */
+bool app_photo_request(F3DSApp *app, char *path, int size);
+void app_photo_done(F3DSApp *app, bool ok);
 void app_audio_params(F3DSApp *app, F3DSSynthParams *p);
 /* What is heard around the car; call after app_audio_params(). */
 void app_audio_ambience(F3DSApp *app, const F3DSSynthParams *car, F3DSAmbienceParams *out);

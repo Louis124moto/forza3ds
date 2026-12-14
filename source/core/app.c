@@ -68,6 +68,7 @@ int app_pause_rows(const F3DSApp *app, int out[PAUSE_COUNT])
 		if (app->race.active)
 			out[n++] = PAUSE_TRAVEL; /* gives the race up */
 		out[n++] = PAUSE_MAP;
+		out[n++] = PAUSE_PHOTO;
 		out[n++] = PAUSE_SETTINGS;
 		out[n++] = PAUSE_AIDS;
 		if (!app->race.active && app->career.d.fuel[app->garage.selected] <= 0.005f)
@@ -314,6 +315,7 @@ void app_init(F3DSApp *app, const char *dataDir)
 	memset(app, 0, sizeof(*app));
 	snprintf(app->settingsPath, sizeof(app->settingsPath), "%s/settings.bin", dataDir);
 	snprintf(app->garagePath, sizeof(app->garagePath), "%s/saves/free_garage.bin", dataDir);
+	snprintf(app->photoDir, sizeof(app->photoDir), "%s/photos", dataDir);
 	settings_defaults(&app->settings);
 	settings_load(&app->settings, app->settingsPath);
 	garage_defaults(&app->garage);
@@ -1528,6 +1530,101 @@ static void resume_drive(F3DSApp *app)
 	go(app, F3DS_SCREEN_DRIVE, 0);
 }
 
+/* ------------------------------------------------------------ photo mode -- */
+
+static void open_photo(F3DSApp *app)
+{
+	camera_to_settings(app);
+	FVec3 eye = app->camera.eye, target = app->camera.target;
+	if (app->camera.mode == F3DS_CAM_COCKPIT) {
+		/* From the driver's seat the car would hide: start behind it. */
+		const FVec3 f = yaw_forward(app->car.yaw);
+		eye = fvec3(app->car.pos.x - f.x * 6.0f, app->car.pos.y + 2.2f, app->car.pos.z - f.z * 6.0f);
+		target = fvec3_add(app->car.pos, fvec3(0.0f, 0.7f, 0.0f));
+	}
+	photo_begin(&app->photo, eye, target, app->hour, app->settings.haze, F3DS_FOV_BASE);
+	app->photo.steer = clampf(app->car.steerAngle / fmaxf(current_def(app)->maxSteerAngle, 0.1f), -1.0f, 1.0f);
+	app->photo.steer = roundf(app->photo.steer * 10.0f) / 10.0f;
+	app->photoCar = app->car;
+	app->photoPanel = true;
+	app->photoShoot = false;
+	go(app, F3DS_SCREEN_PHOTO, 0);
+}
+
+static void update_photo(F3DSApp *app, const F3DSRawInput *raw, float dt)
+{
+	F3DSPhoto *p = &app->photo;
+	const F3DSInputState *in = &app->input;
+	if (in->menuBack) {
+		int rows[PAUSE_COUNT];
+		const int count = app_pause_rows(app, rows);
+		int at = 0;
+		for (int i = 0; i < count; ++i)
+			if (rows[i] == PAUSE_PHOTO)
+				at = i;
+		go(app, F3DS_SCREEN_PAUSE, at);
+		return;
+	}
+	if (in->pausePressed) {
+		app->photoPanel = !app->photoPanel;
+		touch(app);
+	}
+	if (app->photoPanel) {
+		/* The circle pad flies the camera: only the d-pad drives the panel. */
+		if (raw->repeat & KEY_DUP) { app->selected = (app->selected + F3DS_PHOTO_ROW_COUNT - 1) % F3DS_PHOTO_ROW_COUNT; touch(app); }
+		if (raw->repeat & KEY_DDOWN) { app->selected = (app->selected + 1) % F3DS_PHOTO_ROW_COUNT; touch(app); }
+		const int dir = (raw->repeat & KEY_DLEFT) ? -1 : ((raw->repeat & KEY_DRIGHT) || in->menuConfirm) ? 1 : 0;
+		if (dir && app->selected == F3DS_PHOTO_ROW_SHOOT) {
+			if (in->menuConfirm)
+				app->photoShoot = true;
+		} else if (dir && app->selected == F3DS_PHOTO_ROW_BACK) {
+			if (in->menuConfirm) {
+				int rows[PAUSE_COUNT];
+				const int count = app_pause_rows(app, rows);
+				int at = 0;
+				for (int i = 0; i < count; ++i)
+					if (rows[i] == PAUSE_PHOTO)
+						at = i;
+				go(app, F3DS_SCREEN_PAUSE, at);
+				return;
+			}
+		} else if (dir) {
+			photo_adjust(p, app->selected, dir);
+			touch(app);
+		}
+	} else if (in->menuConfirm) {
+		app->photoShoot = true;
+	}
+	photo_move(p, raw, dt);
+	photo_limit(p, app->car.pos);
+	if (app->worldReady) {
+		const float x = p->eye.x, z = p->eye.z;
+		const float floor = fmaxf(world_height_at(&app->world, x, z, p->eye.y), world_water_level(&app->world, x, z)) + 0.4f;
+		p->eye.y = fmaxf(p->eye.y, floor);
+	}
+	app->photoCar.steerAngle = p->steer * current_def(app)->maxSteerAngle;
+}
+
+bool app_photo_request(F3DSApp *app, char *path, int size)
+{
+	if (!app->photoShoot || app->screen != F3DS_SCREEN_PHOTO)
+		return false;
+	app->photoShoot = false;
+	mkdir(app->photoDir, 0777);
+	return photo_next_path(app->photoDir, path, size);
+}
+
+void app_photo_done(F3DSApp *app, bool ok)
+{
+	if (ok) {
+		app->photo.shots++;
+		notify(app, "Photo enregistrée (SD : photos)");
+	} else {
+		notify(app, "Photo impossible : carte SD ?");
+	}
+	touch(app);
+}
+
 static void update_pause(F3DSApp *app)
 {
 	move_selection(app, app_pause_count(app));
@@ -1583,6 +1680,7 @@ static void update_pause(F3DSApp *app)
 		app->mapCursorZ = app->car.pos.z;
 		touch(app);
 		break;
+	case PAUSE_PHOTO: open_photo(app); break;
 	case PAUSE_SETTINGS: open_settings(app); break;
 	case PAUSE_AIDS: open_aids(app); break;
 	case PAUSE_WORKSHOP:
@@ -1779,6 +1877,7 @@ static bool in_garage(const F3DSApp *app)
 	case F3DS_SCREEN_DRIVE:
 	case F3DS_SCREEN_PAUSE:
 	case F3DS_SCREEN_TRAVEL:
+	case F3DS_SCREEN_PHOTO:
 		return false;
 	case F3DS_SCREEN_SETTINGS:
 	case F3DS_SCREEN_AIDS:
@@ -1845,6 +1944,7 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		update_drive(app, steps);
 		break;
 	case F3DS_SCREEN_PAUSE: update_pause(app); break;
+	case F3DS_SCREEN_PHOTO: update_photo(app, raw, dt); break;
 	case F3DS_SCREEN_TRAVEL: update_travel(app); break;
 	case F3DS_SCREEN_ISLAND: update_island(app); break;
 	case F3DS_SCREEN_RACE_MENU: update_race_menu(app); break;
@@ -1962,7 +2062,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		v->raceCountdown = -1;
 	}
 	v->others = app->others;
-	v->otherCount = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PAUSE ? app->otherCount : 0;
+	v->otherCount = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_PHOTO ? app->otherCount : 0;
 	v->worldRevision = app->worldRevision;
 	if (v->garageScene) {
 		/* Inspection camera orbiting the car inside the garage. */
@@ -1985,6 +2085,33 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->eye = app->camera.eye;
 	v->target = app->camera.target;
 	v->up = app->camera.up;
+	if (app->screen == F3DS_SCREEN_PHOTO) {
+		const F3DSPhoto *ph = &app->photo;
+		F3DSSettings look = app->settings;
+		look.haze = ph->haze;
+		static const float rain[F3DS_PHOTO_WEATHER_COUNT] = { 0, 0, 0.8f, 0 }, cloud[F3DS_PHOTO_WEATHER_COUNT] = { 0, 0.1f, 0.9f, 0.5f },
+			wet[F3DS_PHOTO_WEATHER_COUNT] = { 0, 0, 0.8f, 0 }, fog[F3DS_PHOTO_WEATHER_COUNT] = { 0, 0, 0.15f, 0.8f };
+		v->eye = ph->eye;
+		v->target = photo_target(ph);
+		v->up = fvec3(0.0f, 1.0f, 0.0f);
+		v->fov = ph->fov;
+		v->cockpit = false;
+		v->hour = ph->hour;
+		v->hazeStart = settings_haze_start(&look);
+		v->hazeReach = settings_haze_reach(&look);
+		if (ph->weather != F3DS_PHOTO_WEATHER_NOW) {
+			v->rain = rain[ph->weather];
+			v->cloud = cloud[ph->weather];
+			v->wet = wet[ph->weather];
+			v->fog = fog[ph->weather];
+		}
+		v->state = &app->photoCar;
+		v->bars = photo_frame_bars(ph->frame);
+		if (ph->filter != F3DS_PHOTO_FILTER_NONE) {
+			v->graded = true;
+			photo_filter_light(ph->filter, v->gradeSun, v->gradeAmb);
+		}
+	}
 
 	/* Blend the two last orientations along the shorter way. */
 	const FQuat p = app->prevOrient, q = app->car.orient;
@@ -1993,7 +2120,8 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		lerpf(p.y, q.y * sign, a), lerpf(p.z, q.z * sign, a) };
 	v->orient = quat_normalize(mix);
 
-	v->braking = app->screen == F3DS_SCREEN_DRIVE && app->input.brake > 0.05f;
+	v->braking = (app->screen == F3DS_SCREEN_DRIVE && app->input.brake > 0.05f) ||
+		(app->screen == F3DS_SCREEN_PHOTO && app->photo.brake);
 
 	v->effects = &app->effects;
 	/* Roads are drawn a little above the ground the wheels roll on: show the
@@ -2016,7 +2144,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 
 bool app_audio_paused(const F3DSApp *app)
 {
-	return app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_TRAVEL ||
+	return app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_TRAVEL || app->screen == F3DS_SCREEN_PHOTO ||
 		over_drive(app);
 }
 

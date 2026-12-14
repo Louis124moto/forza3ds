@@ -579,3 +579,12 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Son : volume général, moteur, pneus et route, vent et pluie, nature et ville ; écoute (selon la caméra / habitacle / extérieur) ; qualité audio légère ou complète (couches fines coupées pour économiser du CPU). Tests PC : 2 838 461 vérifications, 0 échec.
 - [ ] Rendu des pages vu à l'écran (seulement testé : aucun texte coupé) ; qualité « légère » non mesurée sur console ; la fréquence audio reste 22 050 Hz.
 - [ ] Ordre voulu ensuite : finir les modèles 3D, mode photo, événements en Progression, saisons avec vraies atmosphères, multijoueur local en dernier. Refusés : rediffusion, usure pneus/mécanique.
+
+## Mode photo (14/12)
+- [x] Entrée « Mode photo » dans le menu pause (Libre et Progression), écran dédié, B revient à la pause (testé sur PC).
+- [x] Caméra libre : pad = avancer, C-stick ou Y + pad = regarder, X + pad = monter, L/R = zoom, 3 vitesses, limitée à 400 m de la voiture et au-dessus du sol (tests PC).
+- [x] Réglages d'image : heure (pas d'un quart d'heure), météo forcée, brume, filtres de lumière (chaud, froid, dramatique, doux, vintage, nuit américaine), cadre (large, cinéma).
+- [x] Poses : braquage des roues, feux stop. (Phares : déjà allumés par le jeu selon l'heure, pas de réglage ajouté.)
+- [x] Prise de vue : A = enregistre un BMP 400×240 dans <dossier du jeu>/photos (photo_NNNN.bmp), panneau masquable avec START ; format du BMP testé sur PC.
+- [ ] À valider sur console (non vérifiable ici) : capture réelle (transfert GPU → SD), bandes noires par scissor, rendu des filtres.
+- Pas de mode rediffusion, pas d'usure (décisions du joueur).

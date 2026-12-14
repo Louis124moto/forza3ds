@@ -1080,10 +1080,10 @@ static void fuzz(const char *dir)
 	srand(1234);
 	int visited = 0, bad = 0, islands = 0;
 	u32 held = 0;
-	const int allScreens = (1 << (F3DS_SCREEN_BOARD + 1)) - 1;
+	const int allScreens = (1 << (F3DS_SCREEN_PHOTO + 1)) - 1;
 	const int rareScreens = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
 		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) |
-		(1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD);
+		(1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD) | (1 << F3DS_SCREEN_PHOTO);
 	/* At least 200000 frames, more until every screen random input can reach has been seen. */
 	for (int i = 0; i < 1500000 && (i < 200000 || (visited | rareScreens) != allScreens); ++i) {
 		F3DSRawInput raw;
@@ -1107,7 +1107,7 @@ static void fuzz(const char *dir)
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
 		    !isfinite(a.car.speed) || !isfinite(a.car.rpm) || !isfinite(a.camera.eye.x) ||
 		    !settings_valid(&a.settings) || !vehicle_def_valid(&a.garage.def[a.garage.selected]) ||
-		    a.screen > F3DS_SCREEN_BOARD)
+		    a.screen > F3DS_SCREEN_PHOTO)
 			bad++;
 		if (i % 97 == 0) draw_checked(&a);
 	}
@@ -1115,8 +1115,97 @@ static void fuzz(const char *dir)
 	/* The result screen needs a finished race, the wheel screen a chosen body (see
 	 * models_flow): random input does not get there. */
 	const int rare = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
-		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) | (1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD);
-	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_BOARD + 1)) - 1, "visited %x", visited);
+		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) | (1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD) | (1 << F3DS_SCREEN_PHOTO);
+	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_PHOTO + 1)) - 1, "visited %x", visited);
+	app_free(&a);
+}
+
+/* Photo mode: from the pause menu, a free camera, the look, and the file asked for. */
+static void photo_flow(const char *dir)
+{
+	static F3DSApp a;
+	launch(&a, dir);
+	choose(&a, MAIN_PROGRESSION);
+	choose(&a, PROG_NEW);
+	press(&a, KEY_A);
+	CHECK(app_load_world(&a, NULL, NULL));
+	choose(&a, CAREER_DRIVE);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE);
+	press(&a, KEY_START);
+	int rows[PAUSE_COUNT];
+	const int n = app_pause_rows(&a, rows);
+	int at = -1;
+	for (int i = 0; i < n; ++i)
+		if (rows[i] == PAUSE_PHOTO) at = i;
+	CHECK(at >= 0);
+	choose(&a, at);
+	CHECK(a.screen == F3DS_SCREEN_PHOTO && a.photoPanel && app_audio_paused(&a));
+	F3DSView v;
+	app_view(&a, &v);
+	CHECK(!v.garageScene && !v.graded && v.bars == 0.0f && v.state == &a.photoCar);
+	/* Every row of the panel fits the screen. */
+	for (int row = 0; row < F3DS_PHOTO_ROW_COUNT; ++row) {
+		select_row(&a, row);
+		draw_checked(&a);
+	}
+	/* The look: a filter tints the light, a frame adds bars, weather is forced. */
+	select_row(&a, F3DS_PHOTO_ROW_FILTER);
+	press(&a, KEY_DRIGHT);
+	CHECK(a.photo.filter == F3DS_PHOTO_FILTER_WARM);
+	app_view(&a, &v);
+	CHECK(v.graded && v.gradeSun[0] > v.gradeSun[2]);
+	select_row(&a, F3DS_PHOTO_ROW_FRAME);
+	press(&a, KEY_DRIGHT);
+	press(&a, KEY_DRIGHT);
+	app_view(&a, &v);
+	CHECK(v.bars == photo_frame_bars(F3DS_PHOTO_FRAME_CINEMA));
+	select_row(&a, F3DS_PHOTO_ROW_WEATHER);
+	press(&a, KEY_DRIGHT);
+	press(&a, KEY_DRIGHT);
+	app_view(&a, &v);
+	CHECK(v.rain > 0.5f && v.wet > 0.5f);
+	select_row(&a, F3DS_PHOTO_ROW_HOUR);
+	for (int i = 0; i < 8; ++i) press(&a, KEY_DRIGHT);
+	app_view(&a, &v);
+	CHECK(fabsf(v.hour - a.photo.hour) < 1e-4f);
+	select_row(&a, F3DS_PHOTO_ROW_STEER);
+	for (int i = 0; i < 10; ++i) press(&a, KEY_DRIGHT);
+	CHECK(a.photo.steer == 1.0f && a.photoCar.steerAngle > 0.05f);
+	select_row(&a, F3DS_PHOTO_ROW_BRAKE);
+	press(&a, KEY_DRIGHT);
+	app_view(&a, &v);
+	CHECK(v.braking);
+	/* The camera flies: the pad walks it, and it stays above the ground. */
+	const FVec3 before = a.photo.eye;
+	F3DSRawInput raw;
+	memset(&raw, 0, sizeof(raw));
+	raw.circleY = 150;
+	for (int i = 0; i < 30; ++i) app_update(&a, &raw, FRAME);
+	CHECK(hypotf(a.photo.eye.x - before.x, a.photo.eye.z - before.z) > 3.0f);
+	a.photo.eye.y = -500.0f;
+	frame(&a, 0, 0, FRAME);
+	CHECK(a.photo.eye.y > world_height_at(&a.world, a.photo.eye.x, a.photo.eye.z, a.photo.eye.y) - 0.5f);
+	/* A picture is asked for with A on the first row, then handed to the host. */
+	char path[200];
+	CHECK(!app_photo_request(&a, path, sizeof(path)));
+	select_row(&a, F3DS_PHOTO_ROW_SHOOT);
+	press(&a, KEY_A);
+	CHECK(app_photo_request(&a, path, sizeof(path)) && strstr(path, "/photos/photo_0001.bmp"));
+	CHECK(!app_photo_request(&a, path, sizeof(path)));
+	app_photo_done(&a, true);
+	CHECK(a.photo.shots == 1);
+	/* START hides the panel; A takes a picture then. */
+	press(&a, KEY_START);
+	CHECK(!a.photoPanel);
+	draw_checked(&a);
+	press(&a, KEY_A);
+	CHECK(app_photo_request(&a, path, sizeof(path)));
+	press(&a, KEY_START);
+	CHECK(a.photoPanel);
+	/* B goes back to the pause menu on the same row. */
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_PAUSE && a.selected == at);
+	draw_checked(&a);
 	app_free(&a);
 }
 
@@ -1131,6 +1220,7 @@ void test_app(const char *dir)
 	{ char c3[160]; snprintf(c3, sizeof(c3), "%s/marks", dir); wreck_marks_flow(c3); }
 	{ char c4[160]; snprintf(c4, sizeof(c4), "%s/fuel", dir); fuel_flow(c4); }
 	{ char c5[160]; snprintf(c5, sizeof(c5), "%s/gps", dir); gps_flow(c5); }
+	{ char c6[160]; snprintf(c6, sizeof(c6), "%s/photo", dir); photo_flow(c6); }
 	models_flow(sub);
 	install_demo(other);
 	fuzz(other);

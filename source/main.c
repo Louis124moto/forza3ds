@@ -181,6 +181,9 @@ int main(void)
 		F3DSView view;
 		app_view(&s_app, &view);
 		renderer_render(&view, s_app.settings.fpsLimit);
+		char photoPath[160];
+		if (app_photo_request(&s_app, photoPath, sizeof(photoPath)))
+			app_photo_done(&s_app, renderer_capture(photoPath));
 
 		/* Menus redraw on change, the instruments about 30 times a second. */
 		const u64 lowerStart = svcGetSystemTick();

@@ -19,6 +19,8 @@ void renderer_exit(void);
 void renderer_wait_idle(void);
 /* Waits for the frame slot of the chosen limit (30 or 60) and draws. */
 void renderer_render(const F3DSView *view, int fpsLimit);
+/* Saves the picture just drawn on the top screen as a BMP. Between two frames. */
+bool renderer_capture(const char *path);
 void renderer_stats(F3DSRenderStats *out);
 
 #endif

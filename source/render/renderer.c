@@ -4,7 +4,9 @@
 #include <citro3d.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include "meshes.h"
+#include "photo.h"
 #include "scene.h"
 #include "stream.h"
 #include "textures.h"
@@ -34,6 +36,7 @@ static shaderProgram_s s_program;
 static Locations s_loc;
 static C3D_RenderTarget *s_target;
 static int s_antiAlias; /* the level asked for, F3DS_AA_* */
+static int s_level;     /* the level of the target in use */
 static C3D_Tex s_textures[F3DS_TEX_COUNT];
 static int s_textureCount;
 static F3DSVertex *s_static, *s_streamVertices, *s_farVertices;
@@ -710,6 +713,7 @@ static bool target_set(int level)
 	}
 	if (!s_target)
 		return false;
+	s_level = level;
 	C3D_RenderTargetSetOutput(s_target, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS(
 		level == F3DS_AA_X4 ? GX_TRANSFER_SCALE_XY :
 		level == F3DS_AA_X2 ? GX_TRANSFER_SCALE_X : GX_TRANSFER_SCALE_NO));
@@ -754,10 +758,42 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 			s_scene.fxCount * sizeof(F3DSVertex));
 	if (s_cel)
 		update_light_bands();
-	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, s_scene.clearColor, 0);
+	/* Bars are what the clear leaves outside the scissor: black. */
+	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, view->bars > 0.0f ? 0x000000FFu : s_scene.clearColor, 0);
 	C3D_FrameDrawOn(s_target);
+	if (view->bars > 0.0f) {
+		/* The target is turned: its width is the height of the screen. */
+		const u32 bar = (u32)(view->bars * (float)s_target->frameBuf.width);
+		C3D_SetScissor(GPU_SCISSOR_NORMAL, bar, 0, s_target->frameBuf.width - bar, s_target->frameBuf.height);
+	} else {
+		C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+	}
 	submit();
 	C3D_FrameEnd(0);
+}
+
+bool renderer_capture(const char *path)
+{
+	if (!s_target)
+		return false;
+	const size_t size = (size_t)F3DS_PHOTO_SHOT_W * F3DS_PHOTO_SHOT_H * 3u;
+	uint8_t *buf = linearAlloc(size);
+	if (!buf)
+		return false;
+	const int scale = s_level == F3DS_AA_X4 ? GX_TRANSFER_SCALE_XY : s_level == F3DS_AA_X2 ? GX_TRANSFER_SCALE_X :
+		GX_TRANSFER_SCALE_NO;
+	C3D_SyncDisplayTransfer((u32 *)s_target->frameBuf.colorBuf,
+		GX_BUFFER_DIM(s_target->frameBuf.width, s_target->frameBuf.height), (u32 *)buf,
+		GX_BUFFER_DIM(240, 400), DISPLAY_TRANSFER_FLAGS(scale));
+	GSPGPU_InvalidateDataCache(buf, size);
+	FILE *f = fopen(path, "wb");
+	bool ok = false;
+	if (f) {
+		ok = photo_write_bmp(f, buf);
+		ok = fclose(f) == 0 && ok;
+	}
+	linearFree(buf);
+	return ok;
 }
 
 void renderer_stats(F3DSRenderStats *out)

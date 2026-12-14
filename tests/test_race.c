@@ -629,6 +629,8 @@ static void bump(const F3DSCourse *course)
 
 void test_race(void)
 {
+	/* The app sets the pace of the player's car for the whole process: start from none. */
+	race_set_player_def(NULL);
 	ranking();
 	s_records = calloc(1, sizeof(*s_records));
 	memset(&s_world, 0, sizeof(s_world));

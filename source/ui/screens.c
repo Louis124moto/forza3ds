@@ -257,7 +257,7 @@ static void draw_workshop_page(F3DSCanvas *c, const F3DSApp *app)
 static void pause_row(const void *ctx, int row, char *out, int size)
 {
 	static const char *items[PAUSE_COUNT] = {
-		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Réglages",
+		"Reprendre", "Replacer sur la route", "Voyage rapide", "Carte", "Mode photo", "Réglages",
 		"Aides à la conduite", "Retour à l'atelier",
 		"Changer de voiture", "Menu principal", "Appeler la dépanneuse"
 	};
@@ -280,6 +280,26 @@ static void draw_pause(F3DSCanvas *c, const F3DSApp *app)
 		money_line(c, app, 12);
 	else if (app->garageDirty)
 		canvas_text(c, 18, 190, 1, C_YELLOW, "Garage modifié non sauvegardé");
+}
+
+static void photo_row(const void *ctx, int row, char *out, int size)
+{
+	photo_row_text(&((const F3DSApp *)ctx)->photo, row, out, size);
+}
+
+static void draw_photo(F3DSCanvas *c, const F3DSApp *app)
+{
+	if (!app->photoPanel) {
+		frame(c, "Mode photo", "A : photo   START : panneau");
+		canvas_text(c, 18, 60, 1, C_DIM, "Pad : avancer  C-stick : regarder");
+		canvas_text(c, 18, 74, 1, C_DIM, "Y + pad : regarder  X + pad : monter");
+		canvas_text(c, 18, 88, 1, C_DIM, "L / R : zoom   B : retour");
+		return;
+	}
+	frame(c, "Mode photo", "A valider  START masquer  B retour");
+	list(c, F3DS_PHOTO_ROW_COUNT, app->selected, 10, photo_row, app);
+	canvas_text(c, 18, 194, 1, C_CYAN, photo_row_help(app->selected));
+	canvas_text(c, 18, 208, 1, C_DIM, "Y/X + pad : tourner / monter");
 }
 
 static void settings_row(const void *ctx, int row, char *out, int size)
@@ -1246,6 +1266,7 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_WHEELS: draw_wheels(c, app); break;
 	case F3DS_SCREEN_DRIVE: draw_hud(c, app); break;
 	case F3DS_SCREEN_PAUSE: draw_pause(c, app); break;
+	case F3DS_SCREEN_PHOTO: draw_photo(c, app); break;
 	case F3DS_SCREEN_SETTINGS: draw_settings(c, app); break;
 	case F3DS_SCREEN_AIDS: draw_aids(c, app); break;
 	case F3DS_SCREEN_PROGRESSION: draw_progression(c, app); break;

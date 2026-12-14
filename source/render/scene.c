@@ -218,6 +218,18 @@ static void lighting(Ctx *c)
 		for (int i = 0; i < 3; ++i)
 			s->envTint[i] = lamps[i] + bounce[i] * 0.5f;
 	}
+	/* A photo filter tints all the light, the sky and the haze. */
+	if (c->v->graded) {
+		for (int m = 0; m < F3DS_MAT_COUNT; ++m)
+			for (int k = 0; k < 3; ++k) {
+				s->light[m].sun[k] *= c->v->gradeSun[k];
+				s->light[m].ambient[k] *= c->v->gradeAmb[k];
+			}
+		for (int k = 0; k < 3; ++k) {
+			s->fogColor[k] *= c->v->gradeAmb[k];
+			s->envTint[k] *= c->v->gradeAmb[k];
+		}
+	}
 	s->windowGlow[0] = garage ? 0.0f : 0.95f * d->night;
 	s->windowGlow[1] = garage ? 0.0f : 0.74f * d->night;
 	s->windowGlow[2] = garage ? 0.0f : 0.38f * d->night;
@@ -1117,6 +1129,12 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 		const uint32_t g = (uint32_t)(clampf(c.day.horizon[1], 0, 1) * 255.0f);
 		const uint32_t b = (uint32_t)(clampf(c.day.horizon[2], 0, 1) * 255.0f);
 		s->clearColor = r << 24 | g << 16 | b << 8 | 0xFFu;
+		if (v->graded) {
+			const uint32_t gr = (uint32_t)(clampf(c.day.horizon[0] * v->gradeAmb[0], 0, 1) * 255.0f);
+			const uint32_t gg = (uint32_t)(clampf(c.day.horizon[1] * v->gradeAmb[1], 0, 1) * 255.0f);
+			const uint32_t gb = (uint32_t)(clampf(c.day.horizon[2] * v->gradeAmb[2], 0, 1) * 255.0f);
+			s->clearColor = gr << 24 | gg << 16 | gb << 8 | 0xFFu;
+		}
 	}
 
 	/* The car goes first: it hides the most expensive pixels. */
