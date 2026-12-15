@@ -929,10 +929,12 @@ static void draw_hud_main(F3DSCanvas *c, const F3DSApp *app)
 		canvas_fill(c, 195, 7, 122, 122, C_LINE);
 		blit_map(c, app->map.detail, MAP_DETAIL, u, v, zoom, 196, 8, 120, 120);
 		for (int i = 0; i < app->world.garageCount; ++i) {
+			if (!app->career.active || !(app->career.garageKnown[i >> 5] & (1u << (i & 31))))
+				continue;
 			const float mx = 256.0f + zoom * ((app->world.half - app->world.garage[i].doorX) / metres - u);
 			const float my = 68.0f + zoom * ((app->world.half - app->world.garage[i].doorZ) / metres - v);
 			if (mx > 202.0f && mx < 310.0f && my > 14.0f && my < 122.0f)
-				garage_mark(c, mx, my);
+				garage_mark(c, mx, my, app->garageAt == i);
 		}
 		for (int i = 0; i < app->world.stationCount; ++i) {
 			const float mx = 256.0f + zoom * ((app->world.half - app->world.station[i].doorX) / metres - u);
