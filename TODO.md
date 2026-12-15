@@ -588,3 +588,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Prise de vue : A = enregistre un BMP 400×240 dans <dossier du jeu>/photos (photo_NNNN.bmp), panneau masquable avec START ; format du BMP testé sur PC.
 - [ ] À valider sur console (non vérifiable ici) : capture réelle (transfert GPU → SD), bandes noires par scissor, rendu des filtres.
 - Pas de mode rediffusion, pas d'usure (décisions du joueur).
+
+## Son moteur : puissance (14/12)
+- [x] Retour du joueur (haut-parleurs 3DS) : pas assez rauque ni puissant, pétarades trop fréquentes et trop aiguës.
+- [x] Corps du moteur poussé en harmoniques audibles sur petit haut-parleur, grain croissant avec la charge, volume qui ne s'effondre plus à haut régime, filtre sous 55 Hz, coupure aiguë abaissée ; pétarades au moins 0,35 s d'écart et sourdes (mesuré sur PC : +4 à +6 dB sur 150 Hz–1 kHz).
+- [ ] À réécouter sur console : le réglage au goût n'est vérifiable que par l'oreille ; V8 un peu moins fort à haut régime que les 4 cylindres.
