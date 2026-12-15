@@ -62,6 +62,24 @@ void test_season(void)
 	CHECK(wi.snow > 0.99f && wi.snowfall && wi.grip > 0.7f);
 	CHECK(wi.ground[2] > 2.0f && su.ground[2] < 1.2f); /* white ground in winter */
 	CHECK(au.foliage[0] > au.foliage[1] * 2.0f); /* russet leaves */
+	/* Leaves: on in summer, gone in deep winter, back before spring; the cherry trees flower in spring. */
+	CHECK(su.leafless == 0.0f && wi.leafless > 0.95f && sp.leafless == 0.0f);
+	CHECK(su.blossom == 0.0f && wi.blossom == 0.0f && sp.blossom > 0.5f);
+	{
+		F3DSSeasonLook day0, endWinter;
+		season_look(0, 0.0f, &day0);
+		CHECK(day0.leafless == 0.0f && day0.snow == 0.0f); /* a new year starts green and bare of snow */
+		season_look(3, 0.99f, &endWinter);
+		CHECK(endWinter.leafless < 0.1f);
+		float last = 0.0f;
+		for (int d = 0; d < 4 * CALENDAR_SEASON_DAYS; ++d) {
+			F3DSSeasonLook l;
+			season_look(calendar_season(d), calendar_season_progress(((float)d + 0.5f) * F3DS_DAY_SECONDS), &l);
+			CHECK(l.leafless >= 0.0f && l.leafless <= 1.0f && l.blossom >= 0.0f && l.blossom <= 1.0f);
+			CHECK(fabsf(l.leafless - last) < 0.45f);
+			last = l.leafless;
+		}
+	}
 	CHECK(sp.foliage[1] > sp.foliage[0]);        /* fresh green */
 	CHECK(wi.roof[0] > 1.5f && su.roof[0] == 1.0f);
 	CHECK(wi.sun[2] > wi.sun[0] && su.sun[0] > su.sun[2]); /* cold winter light, warm summer light */
@@ -73,8 +91,8 @@ void test_season(void)
 	for (float w = 0.0f; w <= 1.0f; w += 0.1f)
 		CHECK(season_slick(&wi, w) >= w && season_slick(&wi, w) <= 1.0f);
 
-	/* Stages: 3 per season, ordered along the year, baked look matches the continuous one. */
-	CHECK(season_stage(0, 0.0f) == 0 && season_stage(0, 0.99f) == 2 && season_stage(1, 0.0f) == 3 && season_stage(3, 0.99f) == 11);
+	/* Stages: several per season, ordered along the year, baked look matches the continuous one. */
+	CHECK(season_stage(0, 0.0f) == 0 && season_stage(0, 0.99f) == SEASON_STAGES_PER_SEASON - 1 && season_stage(1, 0.0f) == SEASON_STAGES_PER_SEASON && season_stage(3, 0.99f) == SEASON_STAGES - 1);
 	for (int st = 0; st < SEASON_STAGES; ++st) {
 		F3DSSeasonLook l;
 		season_look_stage(st, &l);

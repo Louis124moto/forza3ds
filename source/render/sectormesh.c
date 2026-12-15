@@ -1216,6 +1216,63 @@ static void solid_blob(Build *c, float x, float y, float z, float rx, float ry, 
 		}
 }
 
+/* A tapered limb between two points: the bare branches of the winter trees. */
+static void solid_limb(Build *c, FVec3 a, FVec3 b, float r0, float r1, int cell, F3DSColor col)
+{
+	const int sides = 4;
+	FVec3 d = fvec3_sub(b, a);
+	const float len = fvec3_len(d);
+	if (len < 1e-4f)
+		return;
+	d = fvec3_scale(d, 1.0f / len);
+	const FVec3 ref = fabsf(d.y) < 0.9f ? fvec3(0, 1, 0) : fvec3(1, 0, 0);
+	const FVec3 u = fvec3_normalize(fvec3_cross(d, ref)), v = fvec3_cross(d, u);
+	for (int i = 0; i < sides; ++i) {
+		const float a0 = 6.2831853f * (float)i / (float)sides, a1 = 6.2831853f * (float)(i + 1) / (float)sides;
+		const FVec3 r00 = fvec3_add(fvec3_scale(u, cosf(a0)), fvec3_scale(v, sinf(a0)));
+		const FVec3 r10 = fvec3_add(fvec3_scale(u, cosf(a1)), fvec3_scale(v, sinf(a1)));
+		const FVec3 p00 = fvec3_add(a, fvec3_scale(r00, r0)), p10 = fvec3_add(a, fvec3_scale(r10, r0));
+		const FVec3 p01 = fvec3_add(b, fvec3_scale(r00, r1)), p11 = fvec3_add(b, fvec3_scale(r10, r1));
+		const float f0 = (float)i / (float)sides, f1 = (float)(i + 1) / (float)sides;
+		solid_vertex(c, p00, r00, cell, f0, 0.0f, col);
+		solid_vertex(c, p10, r10, cell, f1, 0.0f, col);
+		solid_vertex(c, p11, r10, cell, f1, 1.0f, col);
+		solid_vertex(c, p00, r00, cell, f0, 0.0f, col);
+		solid_vertex(c, p11, r10, cell, f1, 1.0f, col);
+		solid_vertex(c, p01, r00, cell, f0, 1.0f, col);
+	}
+}
+
+/* Hash of a tree's place, 0..1: leaves fall and return tree by tree, not all on one day. */
+static float tree_chance(float x, float z)
+{
+	uint32_t h = (uint32_t)(int)(x * 7.31f) * 0x9E3779B1u ^ (uint32_t)(int)(z * 5.17f) * 0x85EBCA6Bu;
+	h ^= h >> 15;
+	h *= 0xC2B2AE35u;
+	h ^= h >> 13;
+	return (float)(h & 0xffffu) / 65535.0f;
+}
+
+/* A broadleaf tree in winter: the trunk forks into five limbs, each with a twig. */
+static void bare_tree(Build *c, float x, float y, float z, float w, float h, float yaw, F3DSColor bark)
+{
+	const F3DSColor wood = RGBF(bark.r * 0.9f, bark.g * 0.88f, bark.b * 0.86f);
+	const int cell = F3DS_LEAF_WOOD_SAKURA;
+	solid_prism(c, x, y, z, 0.16f * w, 0.09f * w, h * 0.52f, 6, cell, bark);
+	for (int k = 0; k < 5; ++k) {
+		const float a = yaw + 1.2566371f * (float)k;
+		const float reach = w * (0.50f + 0.10f * (float)(k & 1)), top = h * (0.78f + 0.07f * (float)((k * 3) % 4) / 3.0f);
+		const FVec3 from = local(c, x, y + h * (0.46f + 0.03f * (float)(k & 1)), z);
+		const FVec3 to = local(c, x + cosf(a) * reach, y + top, z + sinf(a) * reach);
+		solid_limb(c, from, to, 0.060f * w, 0.020f * w, cell, wood);
+		const FVec3 mid = fvec3_add(fvec3_scale(from, 0.45f), fvec3_scale(to, 0.55f));
+		const float a2 = a + (k & 1 ? 0.7f : -0.7f);
+		const FVec3 tip = local(c, x + cosf(a) * reach * 0.8f + cosf(a2) * w * 0.28f, y + top + h * 0.10f,
+			z + sinf(a) * reach * 0.8f + sinf(a2) * w * 0.28f);
+		solid_limb(c, mid, tip, 0.028f * w, 0.010f * w, cell, wood);
+	}
+}
+
 /* Vertices a solid tree takes, for the budget. */
 static uint32_t solid_cost(const Tree *t)
 {
@@ -1271,11 +1328,23 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 	case F3DS_LEAF_SAKURA: {
 		const int cell = t->cell == F3DS_LEAF_OAK ? F3DS_LEAF_WOOD_BROAD :
 			t->cell == F3DS_LEAF_MAPLE ? F3DS_LEAF_WOOD_MAPLE : F3DS_LEAF_WOOD_SAKURA;
+		/* The leaves fall tree by tree in autumn and come back in late winter. */
+		if (c->seasonLeafless > 0.02f && c->seasonLeafless > 0.12f + 0.80f * tree_chance(p->x, p->z)) {
+			bare_tree(c, x, y, z, w, h, yaw, bark);
+			break;
+		}
 		solid_prism(c, x, y, z, 0.16f * w, 0.10f * w, h * 0.5f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
 		const float ox = cosf(yaw) * w * 0.42f, oz = sinf(yaw) * w * 0.42f;
-		solid_blob(c, x, y + h * 0.68f, z, w * 0.62f, h * 0.30f, w * 0.62f, 6, cell, leaf, lit);
-		solid_blob(c, x + ox, y + h * 0.58f, z + oz, w * 0.46f, h * 0.22f, w * 0.46f, 6, cell, leaf, lit);
-		solid_blob(c, x - ox, y + h * 0.62f, z - oz, w * 0.44f, h * 0.20f, w * 0.44f, 6, cell, leaf, lit);
+		/* Cherry trees in flower: the pink of the leaf cell, not the green of the region. */
+		F3DSColor crown = leaf, crownTop = lit;
+		if (t->cell == F3DS_LEAF_SAKURA && c->seasonBlossom > 0.4f) {
+			const float bl[3] = { 1.12f, 1.0f, 1.06f };
+			crown = tinted(shade(WHITE, 0.92f * tint), bl);
+			crownTop = tinted(shade(WHITE, fminf(1.1f * tint, 1.0f)), bl);
+		}
+		solid_blob(c, x, y + h * 0.68f, z, w * 0.62f, h * 0.30f, w * 0.62f, 6, cell, crown, crownTop);
+		solid_blob(c, x + ox, y + h * 0.58f, z + oz, w * 0.46f, h * 0.22f, w * 0.46f, 6, cell, crown, crownTop);
+		solid_blob(c, x - ox, y + h * 0.62f, z - oz, w * 0.44f, h * 0.20f, w * 0.44f, 6, cell, crown, crownTop);
 		break;
 	}
 	case F3DS_LEAF_BAMBOO:
@@ -1944,6 +2013,8 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 	season_look_stage(seasonStage, &look);
 	memcpy(c.seasonFoliage, look.foliage, sizeof(c.seasonFoliage));
 	memcpy(c.seasonRoof, look.roof, sizeof(c.seasonRoof));
+	c.seasonLeafless = look.leafless;
+	c.seasonBlossom = look.blossom;
 	/* One part after the other, so that neighbouring quadrants of a part can
 	 * be drawn together. */
 	for (int part = 0; part < SPART_COUNT; ++part) {

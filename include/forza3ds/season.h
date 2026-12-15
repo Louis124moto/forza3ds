@@ -9,7 +9,7 @@
 /* Seasons are 0 spring, 1 summer, 2 autumn, 3 winter (F3DSSeason). The baked
  * colours (leaves, roofs) change in this many steps per season, so that the
  * sector meshes are rebuilt only now and then. */
-#define SEASON_STAGES_PER_SEASON 3
+#define SEASON_STAGES_PER_SEASON 6
 #define SEASON_STAGES (4 * SEASON_STAGES_PER_SEASON)
 
 typedef struct {
@@ -22,6 +22,8 @@ typedef struct {
 	float zenith[3];    /* multipliers on the sky */
 	float horizon[3];
 	float snow;         /* 0..1 snow on the ground */
+	float leafless;     /* 0..1 broadleaf trees without leaves (baked) */
+	float blossom;      /* 0..1 cherry trees in flower (baked) */
 	float cold;         /* 0..1 how cold: rain falls as snow above 0.6 */
 	float grip;         /* 0..1 how slippery the ground is, added to wet */
 	float showerK, strengthK, fogK; /* climate: how often, how hard, how foggy */

@@ -1,4 +1,5 @@
 #include "test.h"
+#include "season.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -381,7 +382,8 @@ static void season_baked(const F3DSWorld *w)
 	static F3DSVertex out[SECTOR_LOD0_CAPACITY];
 	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
 	double red[3] = { 0, 0, 0 }, green[3] = { 0, 0, 0 }, roof[3] = { 0, 0, 0 };
-	const int stages[3] = { 1, 7, 10 }; /* spring, autumn, winter */
+	uint32_t solid[3] = { 0, 0, 0 };
+	const int stages[3] = { season_stage(0, 0.5f), season_stage(2, 0.5f), season_stage(3, 0.5f) }; /* spring, autumn, winter */
 	int seen = 0;
 	for (int sz = 0; sz < w->sectors && seen < 12; ++sz)
 		for (int sx = 0; sx < w->sectors && seen < 12; ++sx) {
@@ -397,15 +399,17 @@ static void season_baked(const F3DSWorld *w)
 						green[k] += out[i].g;
 						++counts[k];
 					}
+					solid[k] += m.quad[q].part[SPART_SOLID].count;
 					for (uint32_t i = b.start; i < b.start + b.count; ++i)
 						roof[k] += out[i].r + out[i].g + out[i].b;
 				}
 			}
-			CHECK(counts[0] == counts[1] && counts[1] == counts[2]); /* only the colours change */
+			CHECK(counts[0] == counts[1]); /* only the colours change (bare trees free a few vertices) */
 			seen += counts[0] > 0;
 		}
 	CHECK(red[1] / fmax(green[1], 1.0) > red[0] / fmax(green[0], 1.0) * 1.8); /* russet leaves */
 	CHECK(roof[2] >= roof[0]);
+	CHECK(solid[2] <= solid[0] && solid[1] == solid[0]); /* bare trees take fewer vertices; autumn keeps its leaves */
 	/* No stage: the plain build, byte for byte. */
 	F3DSSectorMesh a, b;
 	static F3DSVertex other[SECTOR_LOD0_CAPACITY];

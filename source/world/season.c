@@ -56,6 +56,12 @@ static void look_at(float pos, F3DSSeasonLook *o)
 	}
 	/* Snow settles at the turn of autumn and melts before spring: a new year starts bare. */
 	o->snow = smoothstepf((pos - 2.75f) / 0.40f) * (1.0f - smoothstepf((pos - 3.60f) / 0.39f));
+	/* Leaves fall from autumn to winter and come back before spring; the cherry trees flower early. */
+	o->leafless = smoothstepf((pos - 2.6f) / 0.55f) * (1.0f - smoothstepf((pos - 3.7f) / 0.3f));
+	{
+		const float p2 = pos >= 3.7f ? pos - 4.0f : pos;
+		o->blossom = p2 < 1.0f ? smoothstepf((p2 + 0.3f) / 0.3f) * (1.0f - smoothstepf((p2 - 0.5f) / 0.4f)) : 0.0f;
+	}
 	/* The ground and the roofs turn white with the snow cover, not with the keyframe mix. */
 	for (int k = 0; k < 3; ++k) {
 		const int ia = i == 3 ? 0 : i, ib = j == 3 ? 0 : j;

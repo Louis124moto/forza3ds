@@ -618,4 +618,5 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Neige au sol : adhérence réduite (physique et IA de course), calendrier de la carrière seulement (hors carrière : aucune saison).
 - [x] Tests PC : année complète (continuité, neige/adhérence), climat, couleurs cuites, reconstruction du flux, flux appli (2 998 093 contrôles, 0 échec).
 - [ ] À voir sur console : rendu des couleurs (automne/neige), coût de la reconstruction des secteurs au changement d'étape, flocons.
-- [ ] Non fait : arbres sans feuilles l'hiver (les feuillages restent des textures), fleurs de cerisiers au printemps, neige sur les routes.
+- [x] Arbres 3D proches par saison (6 étapes/saison) : feuillus sans feuilles l'hiver (tronc + 5 branches + brindilles, chute arbre par arbre), cerisiers roses au printemps, roux l'automne.
+- [ ] Non fait : arbres lointains (billboards) restent teintés, pas de neige sur les routes.

@@ -1249,7 +1249,7 @@ static void events_flow(const char *dir)
 	}
 	a.career.ev.clock = (1.5f * CALENDAR_SEASON_DAYS) * F3DS_DAY_SECONDS;
 	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, FRAME);
-	CHECK(a.season.snow == 0.0f && !a.season.snowfall && a.season.stage == 4);
+	CHECK(a.season.snow == 0.0f && !a.season.snowfall && a.season.stage == season_stage(1, 0.5f));
 	a.career.ev.clock = clock0 + 2.0f;
 	for (int i = 0; i < 5; ++i) frame(&a, 0, 0, FRAME);
 	press(&a, KEY_START);
