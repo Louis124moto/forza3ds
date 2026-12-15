@@ -383,7 +383,9 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			/* The second turbo of a sequential pair joins up top. */
 			if (p->induction == F3DS_INDUCTION_SEQUENTIAL && revN > 0.45f)
 				whistle *= 1.25f;
-			engine += tone * amount * (p->cockpit ? 0.035f : 0.085f);
+			/* A pure whistle with a second ring and the rush of air behind it. */
+			const float rush = (n - s->lpMech) * amount * revN;
+			engine += (tone + 0.25f * osc(s->turboPhase * 2.0f)) * amount * (p->cockpit ? 0.04f : 0.10f) + rush * (p->cockpit ? 0.03f : 0.07f);
 			s->turboPhase += fminf(whistle, rate * 0.45f) / rate;
 		} else if (p->induction == F3DS_INDUCTION_SUPERCHARGER) {
 			/* A blower whines with the crank, louder as the revs rise. */
@@ -472,6 +474,11 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		if (s->seam > 0.001f) {
 			amb += (s->lpWind * 3.0f + osc(s->lopePhase * 2.5f) * 0.12f) * s->seam * (p->cockpit ? 1.8f : 1.0f);
 			s->seam *= 1.0f - 28.0f / rate;
+		}
+		if (wet > 0.01f && fine) {
+			/* Rain drumming on the body: sparse drops over a soft patter. */
+			s->lpRain += 0.45f * (noise(s) * ((s->rng & 7u) == 0u ? 3.0f : 0.25f) - s->lpRain);
+			amb += s->lpRain * wet * (p->cockpit ? 0.30f : 0.10f);
 		}
 		amb += s->lpRoll * s->thump * 2.5f + osc(s->lopePhase * 3.0f) * s->thump * 0.35f;
 		s->thump *= 1.0f - 12.0f / rate;

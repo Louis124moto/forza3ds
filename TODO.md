@@ -609,3 +609,4 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Rugosité de combustion = bruit filtré (grondement) au lieu de bruit blanc ; tic d'injecteur adouci ; limiteur plus discret.
 - [ ] À écouter sur la console (haut-parleurs 3DS).
 - [x] Volume moteur : monte maintenant avec les tours (avant il baissait, surtout V8) ; cockpit plus sourd (test de brillance ajusté à 0,7 car l'extérieur est plus lisse).
+- [x] Turbo : sifflement plus net avec harmonique et souffle d'air ; pluie : crépitement sur la carrosserie (plus fort en cockpit).
