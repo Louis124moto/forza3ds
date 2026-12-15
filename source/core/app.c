@@ -1653,7 +1653,8 @@ static void map_pick(F3DSApp *app)
 			snprintf(msg, sizeof(msg), "GPS : garage %.22s", app->world.sites[spot->site].name);
 			notify(app, msg);
 		} else {
-			notify(app, r == GPS_NO_ROUTE ? "Aucune route vers ce garage" : "Garage inaccessible");
+			notify(app, r == GPS_NO_ROAD ? "Aucune route vers ce garage" :
+				r == GPS_NO_MEMORY ? "Mémoire GPS insuffisante" : "Garage inaccessible");
 		}
 		return;
 	}
