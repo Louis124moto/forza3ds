@@ -26,7 +26,7 @@ static int differs(const int16_t *a, const int16_t *b)
 
 void test_procedural_audio(void)
 {
-	static int16_t base[TEST_SAMPLES], changed[TEST_SAMPLES];
+	static int16_t base[TEST_SAMPLES], changed[TEST_SAMPLES], reference[TEST_SAMPLES];
 	for (int type = 0; type < F3DS_ENGINE_COUNT; ++type) {
 		F3DSSynthParams p;
 		memset(&p, 0, sizeof(p));
@@ -47,6 +47,10 @@ void test_procedural_audio(void)
 		render_voice(&p, base);
 		CHECKF(memcmp(base, (int16_t[TEST_SAMPLES]){0}, sizeof(base)) != 0,
 			"engine family %d rendered silence", type);
+		if (type == F3DS_ENGINE_I4)
+			memcpy(reference, base, sizeof(reference));
+		else
+			CHECKF(differs(reference, base), "engine family %d has no distinct signature", type);
 
 		/* Every combustion family must react to every compatible engine part.
 		 * EVs have no exhaust, intake valves, injectors or pistons to upgrade. */

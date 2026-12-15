@@ -322,6 +322,18 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				s->crackle *= 1.0f - 70.0f / rate;
 			}
 			e *= level;
+			/* A small, engine-specific harmonic bed reinforces the firing train.
+			 * The weights are tuned per engine family in engines.c; the half-order
+			 * and near-order terms add the uneven beat heard on boxer/V engines. */
+			float harmonicBed = 0.0f;
+			for (int h = 0; h < 5; ++h)
+				harmonicBed += kind->harm[h] * osc(s->phase * (float)(h + 1)) / (float)(h + 1);
+			const float harmonicGain = (0.012f + 0.020f * load) * (0.25f + 0.75f * revN);
+			e += harmonicBed * harmonicGain * level;
+			if (kind->sub > 0.0f)
+				e += osc(s->subPhase) * kind->sub * harmonicGain * 0.30f * level;
+			if (kind->beat > 0.0f)
+				e += osc(s->beatPhase) * kind->beat * harmonicGain * 0.22f * level;
 		}
 		/* A wild camshaft makes the idle lope. */
 		const float lope = 1.0f - (0.08f + 0.55f * cam) * clampf(1.0f - revN * 3.0f, 0.0f, 1.0f) *
