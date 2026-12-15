@@ -747,6 +747,8 @@ static void draw_race_result(F3DSCanvas *c, const F3DSApp *app)
 	}
 	if (app->career.active)
 		draw_race_reward(c, app);
+	if (app->career.active && app->eventNote[0])
+		canvas_text(c, 18, 204, 1, C_GREEN, app->eventNote);
 	if (r->newRecord)
 		canvas_text(c, 18, 178, 1, C_GREEN, "NOUVEAU RECORD PERSONNEL !");
 	else if (r->bestBefore >= 0.0f) {
@@ -1018,7 +1020,7 @@ static void draw_progression(F3DSCanvas *c, const F3DSApp *app)
 
 static void career_row(const void *ctx, int row, char *out, int size)
 {
-	static const char *items[CAREER_COUNT] = { "Sortir du garage", "Course", "Classements", "Voitures et atelier", "Concession", "Réparer",
+	static const char *items[CAREER_COUNT] = { "Sortir du garage", "Course", "Classements", "Événements", "Voitures et atelier", "Concession", "Réparer",
 		"Sauvegarder", "Quitter la progression" };
 	const F3DSApp *app = ctx;
 	if (row == CAREER_REPAIR)
@@ -1043,11 +1045,80 @@ static void draw_career(F3DSCanvas *c, const F3DSApp *app)
 		owned += career_owns(&app->career, i) ? 1 : 0;
 	snprintf(buf, sizeof(buf), "%.20s - %d courses, %d victoires", catalog_info(app->garage.selected)->name,
 		(int)app->career.d.races, (int)app->career.d.wins);
-	canvas_text(c, 18, 166, 1, C_TEXT, buf);
+	canvas_text(c, 18, 178, 1, C_TEXT, buf);
 	snprintf(buf, sizeof(buf), "Voitures : %d/%d   Epaves : %d", owned, F3DS_CAR_COUNT, (int)app->career.d.wreckCount);
-	canvas_text(c, 18, 180, 1, C_DIM, buf);
+	canvas_text(c, 18, 191, 1, C_DIM, buf);
 	snprintf(buf, sizeof(buf), "Ile %u - %d km", (unsigned)app->career.d.seed, (int)app->career.d.islandKm);
-	canvas_text(c, 18, 194, 1, C_DIM, buf);
+	canvas_text(c, 18, 204, 1, C_DIM, buf);
+}
+
+/* ------------------------------------------------------------- events -- */
+
+static void event_row(const void *ctx, int row, char *out, int size)
+{
+	const F3DSApp *app = ctx;
+	const F3DSEventData *ev = &app->career.ev;
+	const uint32_t seed = app->career.d.seed;
+	if (row < EVENT_SLOTS) {
+		F3DSChallenge ch;
+		events_challenge(seed, ev, row, &ch);
+		const float have = ev->progress[row];
+		char what[24];
+		switch (ch.kind) {
+		case EV_DISTANCE: snprintf(what, sizeof(what), "Rouler %d km", (int)ch.target); break;
+		case EV_TOPSPEED: snprintf(what, sizeof(what), "Atteindre %d km/h", (int)ch.target); break;
+		case EV_WINS: snprintf(what, sizeof(what), "Gagner %d courses", (int)ch.target); break;
+		case EV_FINISH: snprintf(what, sizeof(what), "Finir %d courses", (int)ch.target); break;
+		default: snprintf(what, sizeof(what), "Trouver %d épaves", (int)ch.target); break;
+		}
+		if (events_claimed(ev, row))
+			snprintf(out, size, "%s%s  fait", row < EVENT_DAILY ? "" : "Sem. ", what);
+		else if (events_done(ev, seed, row))
+			snprintf(out, size, "%s%s  A : +%d", row < EVENT_DAILY ? "" : "Sem. ", what, ch.reward);
+		else if (ch.kind == EV_DISTANCE)
+			snprintf(out, size, "%s%s  %.1f/%d", row < EVENT_DAILY ? "" : "Sem. ", what, have, (int)ch.target);
+		else
+			snprintf(out, size, "%s%s  %d/%d", row < EVENT_DAILY ? "" : "Sem. ", what, (int)have, (int)ch.target);
+	} else if (row < EVROW_SPECIAL) {
+		const int tier = row - EVROW_CHAMP;
+		const F3DSChampInfo *info = events_champ(tier);
+		if (ev->round[tier] >= EVENT_ROUNDS)
+			snprintf(out, size, "%s  %d pts  %s", info->name, (int)ev->points[tier],
+				ev->points[tier] >= info->need ? "titre !" : "à refaire");
+		else
+			snprintf(out, size, "%s  manche %d/%d  %d/%d pts", info->name, (int)ev->round[tier] + 1, EVENT_ROUNDS,
+				(int)ev->points[tier], info->need);
+	} else if (row == EVROW_SPECIAL) {
+		if (ev->specialDone)
+			snprintf(out, size, "Spéciale de la semaine : gagnée");
+		else
+			snprintf(out, size, "Spéciale %s  +%d", events_special_hour_name(app->special.hour), app->special.reward);
+	} else {
+		snprintf(out, size, "Retour");
+	}
+}
+
+static void draw_events(F3DSCanvas *c, const F3DSApp *app)
+{
+	const int day = calendar_day(app->career.ev.clock);
+	char title[48];
+	snprintf(title, sizeof(title), "Événements - jour %d, %s", day + 1, calendar_season_name(calendar_season(day)));
+	frame(c, title, "A : valider   Y : guider");
+	list(c, EVROW_COUNT, app->selected, 10, event_row, app);
+	char buf[64] = "";
+	const int row = app->selected;
+	if (row < EVENT_DAILY)
+		snprintf(buf, sizeof(buf), "Défi du jour : A = prime");
+	else if (row < EVENT_SLOTS)
+		snprintf(buf, sizeof(buf), "Défi de la semaine");
+	else if (row < EVROW_SPECIAL)
+		snprintf(buf, sizeof(buf), "%d rivaux, titre à %d pts : +%d ¥", events_champ(row - EVROW_CHAMP)->opponents,
+			events_champ(row - EVROW_CHAMP)->need, events_champ(row - EVROW_CHAMP)->money);
+	else if (row == EVROW_SPECIAL)
+		snprintf(buf, sizeof(buf), "PI max %d%s, %d rivaux", app->special.piMax, app->special.rain ? ", pluie" : "",
+			app->special.opponents);
+	canvas_text(c, 18, 194, 1, C_CYAN, buf);
+	canvas_text(c, 18, 208, 1, C_DIM, "Les gagnants de coupe : prix en plus");
 }
 
 static void starter_row(const void *ctx, int row, char *out, int size)
@@ -1276,6 +1347,7 @@ void screens_draw(F3DSCanvas *c, const F3DSApp *app)
 	case F3DS_SCREEN_ENGINES: draw_engines(c, app); break;
 	case F3DS_SCREEN_DYNO: draw_dyno(c, app); break;
 	case F3DS_SCREEN_BOARD: draw_board(c, app); break;
+	case F3DS_SCREEN_EVENTS: draw_events(c, app); break;
 	case F3DS_SCREEN_CONFIRM_LEAVE: draw_confirm_leave(c); break;
 	case F3DS_SCREEN_TRAVEL: draw_travel(c, app); break;
 	case F3DS_SCREEN_ISLAND: draw_island(c, app); break;

@@ -53,13 +53,17 @@ typedef enum {
 	F3DS_SCREEN_ENGINES,      /* engine swap */
 	F3DS_SCREEN_DYNO,         /* power and torque curves */
 	F3DS_SCREEN_BOARD,        /* courses near this garage and the standings */
-	F3DS_SCREEN_PHOTO         /* free camera and pictures saved to the SD card */
+	F3DS_SCREEN_PHOTO,        /* free camera and pictures saved to the SD card */
+	F3DS_SCREEN_EVENTS        /* challenges, championships and the special race */
 } F3DSScreen;
 
 enum { MAIN_FREE = 0, MAIN_RACE, MAIN_ISLAND, MAIN_PROGRESSION, MAIN_SETTINGS, MAIN_QUIT, MAIN_COUNT };
 enum { PROG_CONTINUE = 0, PROG_NEW, PROG_BACK, PROG_COUNT };
-enum { CAREER_DRIVE = 0, CAREER_RACE, CAREER_BOARD, CAREER_GARAGE, CAREER_SHOP, CAREER_REPAIR, CAREER_SAVE, CAREER_LEAVE,
+enum { CAREER_DRIVE = 0, CAREER_RACE, CAREER_BOARD, CAREER_EVENTS, CAREER_GARAGE, CAREER_SHOP, CAREER_REPAIR, CAREER_SAVE, CAREER_LEAVE,
 	CAREER_COUNT };
+/* Rows of the events screen: the day's challenges, the week's, the three cups, the special race. */
+enum { EVROW_DAILY = 0, EVROW_WEEKLY = EVENT_DAILY, EVROW_CHAMP = EVENT_SLOTS, EVROW_SPECIAL = EVENT_SLOTS + EVENT_CHAMPS,
+	EVROW_BACK, EVROW_COUNT };
 enum { RACEMENU_MODE = 0, RACEMENU_KIND, RACEMENU_COURSE, RACEMENU_OPPONENTS, RACEMENU_LEVEL, RACEMENU_START, RACEMENU_BACK, RACEMENU_COUNT };
 enum { ISLAND_SEED = 0, ISLAND_SIZE, ISLAND_RANDOM, ISLAND_GENERATE, ISLAND_BACK, ISLAND_COUNT };
 enum {
@@ -128,6 +132,12 @@ typedef struct {
 	bool freeDirty;            /* the Free garage was unsaved when a career began */
 	int raceReward;            /* paid for the race that just ended */
 	bool rewardPaid;
+	/* A race started from the events: 0 none, 1 a round of a cup, 2 the special race. */
+	int eventRace, eventTier, eventOpponents, eventLevel;
+	F3DSSpecial special;       /* the special race of the week, drawn when the events open */
+	float eventHour;           /* the hour held during a special race, -1 none */
+	int eventWeather;          /* weather held during a special race, -1 none */
+	char eventNote[48];        /* what the race did for the events, shown with the result */
 	int wreckTick;
 	int garageAt;              /* the garage of the career the car is in or leaves from, -1 none */
 	bool garageLatch;          /* just left it: driving past does not go in again */

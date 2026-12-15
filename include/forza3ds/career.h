@@ -7,6 +7,7 @@
 
 #include "garage.h"
 #include "workshop.h"
+#include "events.h"
 
 #define CAREER_WRECKS_MAX 256
 #define CAREER_PARTS 5            /* intake, exhaust, camshaft, injectors, pistons */
@@ -46,6 +47,7 @@ typedef struct {
 typedef struct {
 	F3DSCareerData d;
 	bool active;
+	F3DSEventData ev;          /* calendar, challenges and championships */
 	float owed;                /* yen of fuel poured and not yet taken from the money */
 } F3DSCareer;
 
@@ -83,6 +85,9 @@ int career_tow(F3DSCareer *c, int car);
 bool career_owns(const F3DSCareer *c, int car);
 /* 0 bought, 1 already owned, 2 too expensive. */
 int career_buy_car(F3DSCareer *c, F3DSGarage *garage, int car);
+
+/* A prize car: owned from now on, restored, for no price. */
+void career_grant_car(F3DSCareer *c, F3DSGarage *g, int car);
 
 /* Workshop change under the rules of a career: raising what has to be bought
  * (engine parts, turbo, torque, revs, boost, tyres and grip, paint, rims) is paid for once, lowering and

@@ -1080,10 +1080,10 @@ static void fuzz(const char *dir)
 	srand(1234);
 	int visited = 0, bad = 0, islands = 0;
 	u32 held = 0;
-	const int allScreens = (1 << (F3DS_SCREEN_PHOTO + 1)) - 1;
+	const int allScreens = (1 << (F3DS_SCREEN_EVENTS + 1)) - 1;
 	const int rareScreens = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
 		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) |
-		(1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD) | (1 << F3DS_SCREEN_PHOTO);
+		(1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD) | (1 << F3DS_SCREEN_PHOTO) | (1 << F3DS_SCREEN_EVENTS);
 	/* At least 200000 frames, more until every screen random input can reach has been seen. */
 	for (int i = 0; i < 1500000 && (i < 200000 || (visited | rareScreens) != allScreens); ++i) {
 		F3DSRawInput raw;
@@ -1107,7 +1107,7 @@ static void fuzz(const char *dir)
 		if (!isfinite(a.car.pos.x) || !isfinite(a.car.pos.y) || !isfinite(a.car.pos.z) ||
 		    !isfinite(a.car.speed) || !isfinite(a.car.rpm) || !isfinite(a.camera.eye.x) ||
 		    !settings_valid(&a.settings) || !vehicle_def_valid(&a.garage.def[a.garage.selected]) ||
-		    a.screen > F3DS_SCREEN_PHOTO)
+		    a.screen > F3DS_SCREEN_EVENTS)
 			bad++;
 		if (i % 97 == 0) draw_checked(&a);
 	}
@@ -1115,8 +1115,8 @@ static void fuzz(const char *dir)
 	/* The result screen needs a finished race, the wheel screen a chosen body (see
 	 * models_flow): random input does not get there. */
 	const int rare = (1 << F3DS_SCREEN_RACE_RESULT) | (1 << F3DS_SCREEN_WHEELS) | (1 << F3DS_SCREEN_CAREER) |
-		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) | (1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD) | (1 << F3DS_SCREEN_PHOTO);
-	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_PHOTO + 1)) - 1, "visited %x", visited);
+		(1 << F3DS_SCREEN_STARTER) | (1 << F3DS_SCREEN_SHOP) | (1 << F3DS_SCREEN_CONFIRM_LEAVE) | (1 << F3DS_SCREEN_ENGINES) | (1 << F3DS_SCREEN_DYNO) | (1 << F3DS_SCREEN_BOARD) | (1 << F3DS_SCREEN_PHOTO) | (1 << F3DS_SCREEN_EVENTS);
+	CHECKF((visited | rare) == (1 << (F3DS_SCREEN_EVENTS + 1)) - 1, "visited %x", visited);
 	app_free(&a);
 }
 
@@ -1209,6 +1209,97 @@ static void photo_flow(const char *dir)
 	app_free(&a);
 }
 
+/* Events of Progression: the screen, the prizes, a round of a cup and the special race. */
+static void events_flow(const char *dir)
+{
+	static F3DSApp a;
+	launch(&a, dir);
+	choose(&a, MAIN_PROGRESSION);
+	choose(&a, PROG_NEW);
+	press(&a, KEY_A);
+	CHECK(app_load_world(&a, NULL, NULL));
+	CHECK(a.screen == F3DS_SCREEN_CAREER && a.career.active);
+	CHECK(a.courses.count > 0);
+	choose(&a, CAREER_EVENTS);
+	CHECK(a.screen == F3DS_SCREEN_EVENTS);
+	for (int row = 0; row < EVROW_COUNT; ++row) {
+		select_row(&a, row);
+		draw_checked(&a);
+	}
+	/* The calendar runs while driving. */
+	const float clock0 = a.career.ev.clock;
+	press(&a, KEY_B);
+	CHECK(a.screen == F3DS_SCREEN_CAREER && a.selected == CAREER_EVENTS);
+	draw_checked(&a);
+	choose(&a, CAREER_DRIVE);
+	for (int i = 0; i < 120; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.career.ev.clock > clock0 + 1.0f);
+	press(&a, KEY_START);
+	/* A finished challenge is paid with A, once. */
+	a.career.ev.progress[0] = 1.0e6f;
+	a.screen = F3DS_SCREEN_CAREER;
+	choose(&a, CAREER_EVENTS);
+	const int money = a.career.d.money;
+	F3DSChallenge ch;
+	events_challenge(a.career.d.seed, &a.career.ev, 0, &ch);
+	select_row(&a, 0);
+	press(&a, KEY_A);
+	CHECK(a.career.d.money == money + ch.reward && events_claimed(&a.career.ev, 0));
+	press(&a, KEY_A);
+	CHECK(a.career.d.money == money + ch.reward);
+	/* A car above the limit cannot start the special race. */
+	const int saved = a.special.piMax;
+	a.special.piMax = 1;
+	select_row(&a, EVROW_SPECIAL);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_EVENTS && !a.eventRace && !a.race.active);
+	a.special.piMax = saved;
+	/* A round of the bronze cup: the rivals and the course are the cup's. */
+	select_row(&a, EVROW_CHAMP);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE && a.race.active && a.eventRace == 1 && a.race.racerCount == events_champ(0)->opponents);
+	CHECK(a.courseChoice == events_champ_course(a.career.d.seed, 0, 0, &a.courses));
+	/* It ends first: points, the winnings and a line for the result. */
+	const int before = a.career.d.money;
+	a.race.state = RACE_FINISHED;
+	a.race.finishTime = 100.0f; /* nobody finished before: first place */
+	a.race.finishedFor = 4.0f;
+	frame(&a, 0, 0, FRAME);
+	CHECK(a.screen == F3DS_SCREEN_RACE_RESULT && a.race.place == 1);
+	CHECK(a.career.ev.round[0] == 1 && a.career.ev.points[0] == 10 && a.eventNote[0] && a.career.d.money > before);
+	draw_checked(&a);
+	press(&a, KEY_A);
+	CHECK(!a.eventRace && !a.race.active);
+	/* The special race: held at its hour and in its weather, paid once. */
+	choose(&a, CAREER_EVENTS);
+	a.special.piMax = 9999;
+	a.special.hour = 2;
+	a.special.rain = 1;
+	select_row(&a, EVROW_SPECIAL);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_DRIVE && a.eventRace == 2 && a.eventHour == events_special_hour(2) && a.eventWeather == F3DS_WEATHER_RAIN);
+	frame(&a, 0, 0, FRAME);
+	CHECK(fabsf(a.hour - events_special_hour(2)) < 0.01f);
+	const int m2 = a.career.d.money;
+	a.race.state = RACE_FINISHED;
+	a.race.finishTime = 100.0f;
+	a.race.finishedFor = 4.0f;
+	frame(&a, 0, 0, FRAME);
+	CHECK(a.career.ev.specialDone && a.career.d.money >= m2 + a.special.reward);
+	press(&a, KEY_A);
+	CHECK(a.eventHour < 0.0f && a.eventWeather < 0);
+	choose(&a, CAREER_EVENTS);
+	draw_checked(&a);
+	select_row(&a, EVROW_SPECIAL);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_EVENTS && !a.race.active);
+	/* Leaving the screen and the career. */
+	select_row(&a, EVROW_BACK);
+	press(&a, KEY_A);
+	CHECK(a.screen == F3DS_SCREEN_CAREER);
+	app_free(&a);
+}
+
 void test_app(const char *dir)
 {
 	char sub[160], other[160];
@@ -1221,6 +1312,7 @@ void test_app(const char *dir)
 	{ char c4[160]; snprintf(c4, sizeof(c4), "%s/fuel", dir); fuel_flow(c4); }
 	{ char c5[160]; snprintf(c5, sizeof(c5), "%s/gps", dir); gps_flow(c5); }
 	{ char c6[160]; snprintf(c6, sizeof(c6), "%s/photo", dir); photo_flow(c6); }
+	{ char c7[160]; snprintf(c7, sizeof(c7), "%s/events", dir); events_flow(c7); }
 	models_flow(sub);
 	install_demo(other);
 	fuzz(other);

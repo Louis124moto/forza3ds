@@ -593,3 +593,13 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Retour du joueur (haut-parleurs 3DS) : pas assez rauque ni puissant, pétarades trop fréquentes et trop aiguës.
 - [x] Corps du moteur poussé en harmoniques audibles sur petit haut-parleur, grain croissant avec la charge, volume qui ne s'effondre plus à haut régime, filtre sous 55 Hz, coupure aiguë abaissée ; pétarades au moins 0,35 s d'écart et sourdes (mesuré sur PC : +4 à +6 dB sur 150 Hz–1 kHz).
 - [ ] À réécouter sur console : le réglage au goût n'est vérifiable que par l'oreille ; V8 un peu moins fort à haut régime que les 4 cylindres.
+
+## Événements en Progression (15/12)
+- [x] Calendrier du jeu : 1 jour = un cycle jour/nuit (720 s de conduite), 1 semaine = 7 jours, 1 saison = 14 jours, 4 saisons par an ; l'horloge est sauvegardée avec la Progression (sauvegarde v5, les v4 se lisent avec un calendrier vide).
+- [x] Défis du jour (rouler, vitesse de pointe, finir des courses) et de la semaine (gagner des courses, rouler longtemps ou trouver des épaves), tirés de la graine de l'île et du jour ; prime touchée avec A, une fois.
+- [x] 3 coupes (Bronze, Argent, Or) de 4 manches, 3/4/5 rivaux, IA facile/moyenne/difficile, points 10-7-5-3-2-1, titre à 24/28/32 points ; titre = argent + (Bronze : un moteur ; Argent et Or : une voiture à PI croissant non possédée) ; une seule fois.
+- [x] Course spéciale de la semaine : heure (jour, crépuscule, nuit, aube) et pluie imposées, PI maximum, gagnée = grosse prime, une fois par semaine.
+- [x] Accès : garage de Progression > Événements ; Y guide la navigation vers le départ de la prochaine course (A la lance directement, comme les classements).
+- [x] Tests PC : module (calendrier, défis, coupes, prix, spéciale, sauvegarde v5/v4) et parcours dans l'application.
+- [ ] Non fait : défis de dérive, marqueur dédié sur la carte (seul l'itinéraire GPS), rien vu sur console ni à l'écran dans l'émulateur.
+- [ ] Prochain : saisons avec vraies atmosphères, qui suivent ce calendrier (calendar_season / calendar_season_progress sont prêts).

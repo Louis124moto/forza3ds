@@ -313,6 +313,8 @@ static void models_load_saved(F3DSApp *app)
 void app_init(F3DSApp *app, const char *dataDir)
 {
 	memset(app, 0, sizeof(*app));
+	app->eventHour = -1.0f;
+	app->eventWeather = -1;
 	snprintf(app->settingsPath, sizeof(app->settingsPath), "%s/settings.bin", dataDir);
 	snprintf(app->garagePath, sizeof(app->garagePath), "%s/saves/free_garage.bin", dataDir);
 	snprintf(app->photoDir, sizeof(app->photoDir), "%s/photos", dataDir);
@@ -586,12 +588,16 @@ static void update_settings(F3DSApp *app)
 
 static void stop_race(F3DSApp *app)
 {
+	app->eventRace = 0;
+	app->eventHour = -1.0f;
+	app->eventWeather = -1;
 	race_stop(&app->race);
 	traffic_clear(&app->traffic);
 	app->otherCount = 0;
 }
 
 static void go_home(F3DSApp *app, int mainRow, int careerRow);
+static void open_events(F3DSApp *app);
 static void select_car(F3DSApp *app, int car);
 
 static void start_race(F3DSApp *app)
@@ -603,8 +609,9 @@ static void start_race(F3DSApp *app)
 	app->ground.y = OPEN_SKY;
 	F3DSGroundRef ref = { &app->world, OPEN_SKY };
 	race_set_player_def(&app->garage.def[app->garage.selected]);
-	if (!race_start(&app->race, &app->world, &app->net, course, app->raceMode, app->settings.raceOpponents,
-	    app->settings.raceLevel, app->garage.selected, &app->records, &ref, app->weather.wet)) {
+	if (!race_start(&app->race, &app->world, &app->net, course, app->raceMode,
+	    app->eventRace ? app->eventOpponents : app->settings.raceOpponents,
+	    app->eventRace ? app->eventLevel : app->settings.raceLevel, app->garage.selected, &app->records, &ref, app->weather.wet)) {
 		notify(app, "Parcours impossible : mémoire");
 		return;
 	}
@@ -789,13 +796,55 @@ static void career_pay_race(F3DSApp *app)
 		return;
 	app->rewardPaid = true;
 	const float length = app->courseChoice < app->courses.count ? app->courses.course[app->courseChoice].length : 0.0f;
-	app->raceReward = career_race_reward(r->mode, r->place, r->racerCount, app->settings.raceLevel, length,
+	app->raceReward = career_race_reward(r->mode, r->place, r->racerCount, app->eventRace ? app->eventLevel : app->settings.raceLevel, length,
 		r->newRecord, r->bestBefore < 0.0f);
 	career_add_money(&app->career, app->raceReward);
 	app->career.d.races++;
 	if (r->mode == RACE_MODE_RACE && r->place == 1)
 		app->career.d.wins++;
 	app->careerDirty = true;
+	events_note_race(&app->career.ev, r->mode == RACE_MODE_RACE ? r->place : 0, r->racerCount);
+	app->eventNote[0] = '\0';
+	const uint32_t seed = app->career.d.seed;
+	if (app->eventRace == 1 && r->mode == RACE_MODE_RACE) {
+		const int tier = app->eventTier;
+		const F3DSChampInfo *info = events_champ(tier);
+		const int pts = events_race_points(r->place);
+		const int res = events_champ_finish(&app->career.ev, tier, r->place);
+		if (res == 1) {
+			snprintf(app->eventNote, sizeof(app->eventNote), "%.12s : +%d pts, %d/%d",
+				info->name, pts, (int)app->career.ev.points[tier], info->need);
+		} else if (res == 2) {
+			const int car = events_prize_car(seed, tier, app->career.d.ownedCars);
+			career_add_money(&app->career, info->money);
+			app->raceReward += info->money;
+			if (car >= 0) {
+				career_grant_car(&app->career, &app->garage, car);
+				snprintf(app->eventNote, sizeof(app->eventNote), "TITRE ! +%d et %.20s", info->money, catalog_info(car)->name);
+			} else if (tier == 0) {
+				const int eng = events_prize_engine(seed, app->career.d.engineOwned);
+				if (eng >= 0)
+					app->career.d.engineOwned |= 1u << eng;
+				snprintf(app->eventNote, sizeof(app->eventNote), "TITRE ! +%d et un moteur", info->money);
+			} else {
+				snprintf(app->eventNote, sizeof(app->eventNote), "TITRE ! +%d", info->money);
+			}
+		} else if (res == 3) {
+			snprintf(app->eventNote, sizeof(app->eventNote), "%.12s : %d pts, titre manqué", info->name,
+				(int)app->career.ev.points[tier]);
+		} else if (res == 4) {
+			snprintf(app->eventNote, sizeof(app->eventNote), "%.12s : titre refait", info->name);
+		}
+	} else if (app->eventRace == 2) {
+		const int pay = events_special_finish(&app->career.ev, &app->special, r->place, vehicle_pi(current_def(app)));
+		if (pay > 0) {
+			career_add_money(&app->career, pay);
+			app->raceReward += pay;
+			snprintf(app->eventNote, sizeof(app->eventNote), "Course spéciale gagnée : +%d", pay);
+		} else {
+			snprintf(app->eventNote, sizeof(app->eventNote), "Spéciale : il fallait gagner");
+		}
+	}
 }
 
 /* The "?" of the map: abandoned cars not found yet within reach of the car. */
@@ -852,6 +901,19 @@ static void gps_tick(F3DSApp *app, float dt)
 		gps_clear(&app->gps);
 		notify(app, "Vous êtes arrivé");
 	}
+}
+
+/* The calendar runs while driving; the challenges count the road covered and the top speed. */
+static void career_event_tick(F3DSApp *app, float dt)
+{
+	if (!app->career.active || dt <= 0.0f)
+		return;
+	events_advance(&app->career.ev, dt);
+	if (app->screen != F3DS_SCREEN_DRIVE)
+		return;
+	const float v = fabsf(app->car.speed);
+	events_note_distance(&app->career.ev, v * dt);
+	events_note_speed(&app->career.ev, v * 3.6f);
 }
 
 /* Fuel: burnt while driving, poured at a pump when stopped beside one. */
@@ -932,6 +994,7 @@ static void career_check_wrecks(F3DSApp *app)
 	const F3DSWreckResult r = career_wreck_found(&app->career, &app->garage, key, car);
 	if (!r.isNew)
 		return;
+	events_note_wreck(&app->career.ev);
 	char text[64];
 	if (r.gotCar)
 		snprintf(text, sizeof(text), "Épave trouvée : %.20s restaurée !", catalog_info(car)->name);
@@ -1064,6 +1127,9 @@ static void update_career(F3DSApp *app)
 			break;
 		}
 		go(app, F3DS_SCREEN_BOARD, 0);
+		break;
+	case CAREER_EVENTS:
+		open_events(app);
 		break;
 	case CAREER_GARAGE:
 		go_cars(app);
@@ -1406,6 +1472,110 @@ int app_board_rows(const F3DSApp *app, int out[BOARD_ROWS])
 			++n;
 	}
 	return n;
+}
+
+/* ------------------------------------------------------------- events -- */
+
+static void open_events(F3DSApp *app)
+{
+	events_sync(&app->career.ev);
+	events_special(app->career.d.seed, app->career.ev.week, &app->courses, &app->special);
+	go(app, F3DS_SCREEN_EVENTS, 0);
+}
+
+/* Starts a round of a cup (row EVROW_CHAMP + tier) or the special race. */
+static void start_event_race(F3DSApp *app, int row)
+{
+	F3DSEventData *ev = &app->career.ev;
+	int course, opponents, level;
+	if (row == EVROW_SPECIAL) {
+		if (ev->specialDone) {
+			notify(app, "Spéciale déjà gagnée cette semaine");
+			return;
+		}
+		if (app->special.course < 0) {
+			notify(app, "Aucun parcours sur cette île");
+			return;
+		}
+		const int pi = vehicle_pi(current_def(app));
+		if (pi > app->special.piMax) {
+			char t[64];
+			snprintf(t, sizeof(t), "Voiture trop forte : PI %d (max %d)", pi, app->special.piMax);
+			notify(app, t);
+			return;
+		}
+		course = app->special.course;
+		opponents = app->special.opponents;
+		level = app->special.level;
+	} else {
+		const int tier = row - EVROW_CHAMP;
+		if (ev->round[tier] >= EVENT_ROUNDS)
+			events_champ_restart(ev, tier);
+		course = events_champ_course(app->career.d.seed, tier, ev->round[tier], &app->courses);
+		if (course < 0) {
+			notify(app, "Aucun parcours sur cette île");
+			return;
+		}
+		opponents = events_champ(tier)->opponents;
+		level = events_champ(tier)->level;
+		app->eventTier = tier;
+	}
+	app->courseChoice = course;
+	app->raceMode = RACE_MODE_RACE;
+	app->eventOpponents = opponents;
+	app->eventLevel = level;
+	app->eventRace = row == EVROW_SPECIAL ? 2 : 1;
+	if (row == EVROW_SPECIAL) {
+		app->eventHour = events_special_hour(app->special.hour);
+		app->hour = app->eventHour;
+		app->eventWeather = app->special.rain ? F3DS_WEATHER_RAIN : F3DS_WEATHER_SUN;
+	}
+	start_race(app);
+	if (app->screen != F3DS_SCREEN_DRIVE) { /* start_race gave up */
+		app->eventRace = 0;
+		app->eventHour = -1.0f;
+		app->eventWeather = -1;
+	}
+}
+
+static void update_events(F3DSApp *app)
+{
+	F3DSEventData *ev = &app->career.ev;
+	move_selection(app, EVROW_COUNT);
+	if (app->input.menuBack || (app->input.menuConfirm && app->selected == EVROW_BACK)) {
+		go(app, F3DS_SCREEN_CAREER, CAREER_EVENTS);
+		return;
+	}
+	const int row = app->selected;
+	const bool race = row >= EVROW_CHAMP && row < EVROW_BACK;
+	if (app->input.menuConfirm && row < EVENT_SLOTS) {
+		const int pay = events_claim(ev, app->career.d.seed, row);
+		if (pay > 0) {
+			char t[48];
+			career_add_money(&app->career, pay);
+			snprintf(t, sizeof(t), "Défi réussi : +%d ¥", pay);
+			notify(app, t);
+			app->careerDirty = true;
+		}
+	} else if (app->input.menuConfirm && race) {
+		start_event_race(app, row);
+	} else if ((app->input.keysDown & KEY_Y) && race && app->gpsReady) {
+		/* The navigation takes the player to the start of the next race. */
+		int course = -1;
+		if (row == EVROW_SPECIAL)
+			course = app->special.course;
+		else
+			course = events_champ_course(app->career.d.seed, row - EVROW_CHAMP,
+				ev->round[row - EVROW_CHAMP] >= EVENT_ROUNDS ? 0 : ev->round[row - EVROW_CHAMP], &app->courses);
+		if (course >= 0 && gps_set_destination(&app->gps, &app->net, app->courses.course[course].startX,
+		    app->courses.course[course].startZ, app->car.pos.x, app->car.pos.z) == GPS_OK) {
+			notify(app, "Navigation vers le départ");
+			place_for_drive(app);
+			go(app, F3DS_SCREEN_DRIVE, 0);
+		} else {
+			notify(app, "Départ introuvable");
+		}
+	}
 }
 
 static void update_board(F3DSApp *app)
@@ -1821,6 +1991,7 @@ static void update_drive(F3DSApp *app, int steps)
 		app->career.d.posZ = app->car.pos.z;
 		app->career.d.yaw = app->car.yaw;
 		career_fuel_tick(app, steps * app->loop.dt);
+		career_event_tick(app, steps * app->loop.dt);
 		career_check_wrecks(app);
 		career_check_garage(app);
 	}
@@ -1840,10 +2011,10 @@ static void update_drive(F3DSApp *app, int steps)
 		place_car_on_road(app);
 		notify(app, "Voiture sortie de l'eau");
 	}
-	app->hour = app->settings.timeMode == F3DS_TIME_CYCLE ?
+	app->hour = app->eventHour >= 0.0f ? app->eventHour : app->settings.timeMode == F3DS_TIME_CYCLE ?
 		fmodf(app->hour + steps * app->loop.dt * 24.0f / F3DS_DAY_SECONDS, 24.0f) :
 		settings_hour(app->settings.timeMode);
-	weather_update(&app->weather, app->settings.weather, (uint32_t)app->world.seed,
+	weather_update(&app->weather, app->eventWeather >= 0 ? app->eventWeather : app->settings.weather, (uint32_t)app->world.seed,
 		steps * app->loop.dt);
 }
 
@@ -1958,6 +2129,7 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	case F3DS_SCREEN_ENGINES: update_engines(app); break;
 	case F3DS_SCREEN_DYNO: update_dyno(app); break;
 	case F3DS_SCREEN_BOARD: update_board(app); break;
+	case F3DS_SCREEN_EVENTS: update_events(app); break;
 	case F3DS_SCREEN_CONFIRM_LEAVE: update_confirm_leave(app); break;
 	case F3DS_SCREEN_CONFIRM_QUIT:
 		if (app->input.menuConfirm) app->quit = true;
