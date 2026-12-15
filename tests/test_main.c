@@ -25,6 +25,7 @@ int main(void)
 	test_island();
 	test_saves(dir);
 	test_workshop_audio();
+	test_procedural_audio();
 	test_app(dir);
 	test_render();
 	test_weather();

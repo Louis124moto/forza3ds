@@ -1,12 +1,36 @@
-# Sound sources
+# Sound system
 
-The engine sounds are sampled from `data/eng_banks.bin`: four seamless loops per
-engine family, one per RPM band, rendered offline by `tools/gen_engine_banks.c` from
-the engine voice (see below). The tyre, rolling, wind, rain, turbo/induction and city
-sounds are still made by the code. The nature ambiences are field recordings from
+## Live engine audio
+
+All live engine sounds are generated procedurally at runtime by
+`source/audio/synth.c`. The game does not play pre-rendered engine loops.
+This is intentional: a sampled loop would mask part of the engine voice and
+make some mechanical upgrades unable to affect the sound consistently.
+
+The procedural voice models the firing sequence, exhaust-bank resonances,
+intake resonance, combustion roughness, valvetrain/injector noise, engine-body
+harmonics and induction sounds. Its inputs come from the active vehicle
+definition and state, so RPM, load, boost, engine family and installed parts
+are evaluated together on every audio buffer.
+
+The same synthesis path is used for all engine families. Engine-specific
+firing patterns and parameters preserve their individual character. The
+outside/cockpit perspective is rendered from the same mechanical state with
+different filtering and balance.
+
+The sampled-bank parser and `tools/gen_engine_banks.c` remain available for
+offline experiments and regression comparisons, but sampled engine banks are
+not part of the live game audio path. The old generated
+`data/eng_banks.bin` asset has been removed from the game data to avoid
+shipping an unused 2.4 MB blob.
+
+## Other sound sources
+
+The tyre, rolling, wind, rain, turbo/induction and city sounds are generated
+by code. The nature ambiences are field recordings from
 [Freesound](https://freesound.org) published under
-[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain). No
-attribution is required; the recordists are thanked here.
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) (public domain).
+No attribution is required; the recordists are thanked here.
 
 | File | Recording | Recordist | Used part |
 |---|---|---|---|
@@ -27,27 +51,16 @@ How far the licence was checked (1 December 2026):
   could be read: their Freesound pages were not opened. Check them before any
   redistribution that depends on it.
 
-`tools/make_sounds.py` turns the copies into the loops of `data/` (mono, 22050 Hz,
-G.711 mu-law, end crossfaded into the start).
+`tools/make_sounds.py` turns the copies into the loops of `data/` (mono,
+22050 Hz, G.711 mu-law, end crossfaded into the start).
 
-## Engine banks
+## Procedural engine-bank experiments
 
-`data/eng_banks.bin` holds one bank per engine family (14 today): four RPM bands,
-each with two 0.5 s mono 16-bit loops at 22050 Hz (closed and open throttle). At
-play time the player picks the two bands around the current RPM, crossfades them,
-blends the two load layers and shifts each loop's rate with the RPM; exhaust and
-intake levels only filter the result. The format is documented in
-`include/forza3ds/enginebank.h`.
-
-The loops are generated, not recorded: `tools/gen_engine_banks.c` renders the same
-engine voice the game synthesises, folds each loop's end into its start and
-normalises the family together. They can be replaced by real recordings without
-touching the player:
+`tools/gen_engine_banks.c` can still render short synthetic engine banks for
+offline comparison and testing. They are not loaded by the game. The bank
+format is documented in `include/forza3ds/enginebank.h`.
 
     cc -O2 -Itests -Iinclude/forza3ds tools/gen_engine_banks.c \
        source/audio/synth.c source/audio/enginebank.c source/vehicle/engines.c \
        -lm -o gen_engine_banks
-    ./gen_engine_banks data/eng_banks.bin
-
-Turbo, supercharger and anti-lag sounds are still synthesised at runtime: the bank
-format can carry more layers, but no sampled induction layers exist yet.
+    ./gen_engine_banks /tmp/eng_banks.bin

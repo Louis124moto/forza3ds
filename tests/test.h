@@ -27,6 +27,7 @@ void test_world(void);
 void test_island(void);
 void test_saves(const char *dir);
 void test_workshop_audio(void);
+void test_procedural_audio(void);
 void test_app(const char *dir);
 void test_render(void);
 void test_weather(void);

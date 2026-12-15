@@ -1,12 +1,10 @@
 /* Buffers are refilled on a dedicated high-priority thread woken by the DSP
  * frame callback, so audio does not depend on the video frame rate. */
 #include "engine_audio.h"
-#include "engines.h"
 #include "amb_birds_bin.h"
 #include "amb_crickets_bin.h"
 #include "amb_stream_bin.h"
 #include "amb_waves_bin.h"
-#include "eng_banks_bin.h"
 #include <3ds.h>
 #include <string.h>
 
@@ -19,8 +17,6 @@ static ndspWaveBuf s_wave[BUFFERS];
 static s16 *s_pcm;
 static F3DSSynth s_synth;
 static F3DSSynthParams s_params;
-static F3DSEngineBank s_banks[F3DS_ENGINE_COUNT];
-static bool s_bankReady[F3DS_ENGINE_COUNT];
 static F3DSAmbienceParams s_around;
 static F3DSAmbience s_amb;
 static int16_t s_car[SAMPLES];
@@ -42,8 +38,9 @@ static void fill_free_buffers(void)
 		around = s_around;
 		s_params.impact = 0.0f; /* an impact is heard once */
 		LightLock_Unlock(&s_lock);
-		p.bank = (unsigned)p.engineType < F3DS_ENGINE_COUNT && s_bankReady[p.engineType]
-			? &s_banks[p.engineType] : NULL;
+		/* Live engine audio is always procedural. A sampled loop would bypass
+		 * combustion, intake, exhaust and mechanical-part interactions. */
+		p.bank = NULL;
 		s16 *dst = s_pcm + i * SAMPLES * 2;
 		synth_render(&s_synth, &p, s_car, SAMPLES, RATE);
 		ambience_render(&s_amb, &around, s_car, dst, SAMPLES);
@@ -78,11 +75,6 @@ bool engine_audio_init(void)
 	}
 	synth_init(&s_synth);
 	ambience_init(&s_amb);
-	/* The sampled engines: one bank per family, read from the blob. */
-	const size_t bankSize = (size_t)(eng_banks_bin_end - eng_banks_bin);
-	for (int t = 0; t < F3DS_ENGINE_COUNT; ++t)
-		s_bankReady[t] = engine_bank_find(&s_banks[t], eng_banks_bin, bankSize, t);
-	/* A recording that cannot be read leaves its loop silent. */
 	ambience_set_loop(&s_amb, F3DS_AMB_BIRDS, amb_birds_bin, (size_t)(amb_birds_bin_end - amb_birds_bin));
 	ambience_set_loop(&s_amb, F3DS_AMB_CRICKETS, amb_crickets_bin,
 		(size_t)(amb_crickets_bin_end - amb_crickets_bin));
@@ -127,6 +119,9 @@ void engine_audio_set(const F3DSSynthParams *p, const F3DSAmbienceParams *a)
 	LightLock_Lock(&s_lock);
 	const float pending = s_params.impact;
 	s_params = *p;
+	/* Do not let a caller accidentally switch the live game back to sampled
+	 * loops: all installed parts must reach the procedural engine voice. */
+	s_params.bank = NULL;
 	s_around = *a;
 	s_params.impact = fmaxf(p->impact, pending);
 	LightLock_Unlock(&s_lock);

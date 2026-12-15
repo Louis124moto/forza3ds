@@ -1,0 +1,77 @@
+#include "test.h"
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+#include "synth.h"
+#include "engines.h"
+
+#define TEST_RATE 22050.0f
+#define TEST_SAMPLES 4096
+
+static const int s_cylinders[F3DS_ENGINE_COUNT] = {
+	4, 4, 3, 6, 6, 8, 10, 12, 2, 0, 4, 2, 3, 16
+};
+
+static void render_voice(const F3DSSynthParams *p, int16_t *out)
+{
+	F3DSSynth s;
+	synth_init(&s);
+	synth_render(&s, p, out, TEST_SAMPLES, TEST_RATE);
+}
+
+static int differs(const int16_t *a, const int16_t *b)
+{
+	return memcmp(a, b, sizeof(int16_t) * TEST_SAMPLES) != 0;
+}
+
+void test_procedural_audio(void)
+{
+	static int16_t base[TEST_SAMPLES], changed[TEST_SAMPLES];
+	for (int type = 0; type < F3DS_ENGINE_COUNT; ++type) {
+		F3DSSynthParams p;
+		memset(&p, 0, sizeof(p));
+		p.active = true;
+		p.engineType = type;
+		p.cylinders = s_cylinders[type];
+		p.rpm = 900.0f;
+		p.idleRpm = 650.0f;
+		p.maxRpm = 7600.0f;
+		p.load = 0.78f;
+		p.boost = 1.1f;
+		p.displacementLitres = 3.0f;
+		p.engineVolume = 1.0f;
+		p.grounded = 1;
+		p.surface = F3DS_SURFACE_ASPHALT;
+		p.bank = NULL;
+
+		render_voice(&p, base);
+		CHECKF(memcmp(base, (int16_t[TEST_SAMPLES]){0}, sizeof(base)) != 0,
+			"engine family %d rendered silence", type);
+
+		/* Every combustion family must react to every compatible engine part.
+		 * EVs have no exhaust, intake valves, injectors or pistons to upgrade. */
+		if (type != F3DS_ENGINE_ELECTRIC) {
+			for (int part = 0; part < 5; ++part) {
+				F3DSSynthParams q = p;
+				int *levels[] = { &q.intake, &q.exhaust, &q.camshaft, &q.injectors, &q.pistons };
+				*levels[part] = 5;
+				render_voice(&q, changed);
+				CHECKF(differs(base, changed), "engine %d ignores mechanical part %d", type, part);
+			}
+			/* Forced induction and the supercharger each alter the same voice. */
+			for (int induction = F3DS_INDUCTION_TURBO;
+			     induction <= F3DS_INDUCTION_SUPERCHARGER; ++induction) {
+				F3DSSynthParams q = p;
+				q.induction = induction;
+				render_voice(&q, changed);
+				CHECKF(differs(base, changed), "engine %d ignores induction %d", type, induction);
+			}
+		}
+
+		/* Interior and exterior are two renderings of every engine family. */
+		F3DSSynthParams cabin = p;
+		cabin.cockpit = 1;
+		render_voice(&cabin, changed);
+		CHECKF(differs(base, changed), "engine %d has identical interior/exterior", type);
+	}
+}
