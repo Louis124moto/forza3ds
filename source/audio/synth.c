@@ -134,7 +134,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const F3DSEngineKind *kind = engine_kind(p->engineType);
 	const bool electric = engine_is_electric(p->engineType);
 
-	const float cutoff = p->cockpit ? 700.0f : (2400.0f + exhaust * 3000.0f + intake * 1000.0f) * kind->cut *
+	const float revDark = 0.40f + 0.60f * clampf((p->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.0f);
+	const float cutoff = p->cockpit ? 700.0f : (2400.0f + exhaust * 3000.0f + intake * 1000.0f) * kind->cut * revDark *
 		(p->bank ? 0.45f + 0.55f * clampf(p->load, 0.0f, 1.0f) : 1.0f);
 	const float aEngine = pole(cutoff, rate);
 	const float aWind = pole(p->cockpit ? 450.0f : 900.0f + p->speed * 12.0f, rate);
@@ -226,7 +227,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			s->limTimer = 0.5f;
 		}
 		if (cutting && s->limiter < 0.5f && kind->pop > 0.0f)
-			s->crackle = 0.7f;
+			s->crackle = 0.25f;
 		s->limiter = cutting ? 1.0f : 0.0f;
 		const float revN = clampf((s->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.2f);
 		const float firing = synth_firing_hz(p, s->rpm);
@@ -284,7 +285,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				s->pipe[b][0] = y;
 				ring[b] = y;
 			}
-			e = (ring[0] + ring[1]) * (0.75f + 0.5f * size) + (x0 + x1) * (0.40f + 0.25f * exhaust);
+			e = (ring[0] + ring[1]) * (0.75f + 0.5f * size) + (x0 + x1) * (0.14f + 0.10f * exhaust);
 			if (fine) {
 				const float dy = droneA1 * s->drone[0] + droneA2 * s->drone[1] + droneIn * (x0 + x1);
 				s->drone[1] = s->drone[0];
@@ -297,12 +298,14 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			s->intakeRes[0] = iy;
 			s->intakeExc *= intakeDecay;
 			e += iy * (0.10f + 0.9f * intake) * (0.25f + 0.75f * load);
-			/* Combustion roughness. */
-			e += n * (x0 + x1) * (0.05f + load * (0.06f + 0.45f * intake));
-			e += n * (kind->rasp * revN * revN + 0.5f * pistons) * (x0 + x1 + 0.05f) * (0.55f + 0.9f * load);
+			/* Combustion roughness: a rumble, not a hiss. */
+			s->lpRough += 0.10f * (n - s->lpRough);
+			const float nr = s->lpRough * 3.0f;
+			e += nr * (x0 + x1) * (0.05f + load * (0.06f + 0.45f * intake));
+			e += nr * (kind->rasp * revN * revN + 0.5f * pistons) * (x0 + x1 + 0.05f) * (0.55f + 0.9f * load);
 			/* Injector and valve tick, and the diesel's knock at every stroke. */
 			if (s->tick > 0.001f) {
-				e += n * s->tick * (0.03f + 9.0f * injectors) * (0.5f + revN);
+				e += s->lpRough * 3.0f * s->tick * (0.03f + 5.0f * injectors) * (0.5f + revN);
 				s->tick *= tickDecay;
 			}
 			if (s->knock > 0.001f) {
@@ -310,9 +313,9 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				s->knock *= knockDecay;
 			}
 			/* Lifting off at speed: unburnt fuel crackles in the exhaust. */
-			if (kind->pop > 0.0f && load < 0.10f && revN > 0.40f && s->popWait <= 0.0f && (s->rng & 4095u) == 0u) {
+			if (kind->pop > 0.0f && s->load < 0.06f && s->shiftDuck < 0.05f && revN > 0.45f && s->popWait <= 0.0f && (s->rng & 8191u) == 0u) {
 				s->crackle = 1.0f;
-				s->popWait = 0.35f + 0.002f * (float)(s->rng >> 20 & 255u); /* seconds between two pops */
+				s->popWait = 0.9f + 0.004f * (float)(s->rng >> 20 & 255u); /* seconds between two pops */
 			}
 			s->popWait -= 1.0f / rate;
 			if (s->crackle > 0.001f) {
@@ -388,9 +391,9 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			s->turboPhase += fminf(180.0f + 900.0f * drive, rate * 0.45f) / rate;
 		}
 		/* Anti-lag: unburnt fuel lights in the exhaust while off the throttle. */
-		if (p->antiLag && load < 0.2f && revN > 0.35f && s->popWait <= 0.0f && (s->rng & 4095u) == 0u) {
+		if (p->antiLag && s->load < 0.1f && s->shiftDuck < 0.05f && revN > 0.40f && s->popWait <= 0.0f && (s->rng & 8191u) == 0u) {
 			s->bang = 0.9f;
-			s->popWait = 0.30f;
+			s->popWait = 0.8f;
 		}
 		if (s->bang > 0.001f) {
 			s->lpPop += 0.12f * (n - s->lpPop);
@@ -402,7 +405,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			const float flutter = 0.55f + 0.45f * osc(s->flutterPhase);
 			s->flutterPhase += 13.0f / rate;
 			if (s->flutterPhase >= 64.0f) s->flutterPhase -= 64.0f;
-			engine += (n - s->hpPrev) * 0.5f * s->blowoff * flutter * (p->cockpit ? 0.4f : 0.8f);
+			s->lpPop += 0.12f * (n - s->lpPop);
+			engine += s->lpPop * 3.0f * s->blowoff * flutter * (p->cockpit ? 0.4f : 0.8f);
 			s->blowoff *= 1.0f - 9.0f / rate;
 		}
 		if (s->chirp > 0.001f) {

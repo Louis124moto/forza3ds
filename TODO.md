@@ -603,3 +603,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Tests PC : module (calendrier, défis, coupes, prix, spéciale, sauvegarde v5/v4) et parcours dans l'application.
 - [ ] Non fait : défis de dérive, marqueur dédié sur la carte (seul l'itinéraire GPS), rien vu sur console ni à l'écran dans l'émulateur.
 - [ ] Prochain : saisons avec vraies atmosphères, qui suivent ce calendrier (calendar_season / calendar_season_progress sont prêts).
+
+## Son moteur v3 (15/12)
+- [x] Pops/pétarades uniquement au lâcher d'accélérateur (plus pendant les changements de rapport ni à pleine charge), graves et rares (≥0,9 s).
+- [x] Rugosité de combustion = bruit filtré (grondement) au lieu de bruit blanc ; tic d'injecteur adouci ; limiteur plus discret.
+- [ ] À écouter sur la console (haut-parleurs 3DS).

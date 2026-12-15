@@ -48,7 +48,7 @@ typedef struct {
 	float bankPhase[F3DS_BANK_BANDS * F3DS_BANK_LAYERS]; /* sampled engine: loop positions */
 	uint32_t rng;
 	/* Realism details: limiter, shifts, drone, seams, chirp, squeal wobble. */
-	float lpBody, lpSub, lpPop, popWait;
+	float lpRough, lpBody, lpSub, lpPop, popWait;
 	float limiter, limTimer, shiftDuck, drone[2], dronePhase, mech, lpMech;
 	float seam, seamDist, tread, treadPhase, flutterPhase, chirp, chirpPhase;
 	float squealWobble, lpWob, squealNoise, lpSq;
