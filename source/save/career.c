@@ -8,7 +8,7 @@
 #include <string.h>
 
 #define CAREER_MAGIC 0x41433346u /* "F3CA" */
-#define CAREER_VERSION 5u
+#define CAREER_VERSION 6u
 /* Version 1: sixteen cars and sixty-four finds. */
 #define V1_CARS 16
 #define V1_WRECKS 64
@@ -18,7 +18,16 @@ typedef struct {
 	int32_t selected;
 	uint8_t garage[CAREER_GARAGE_BYTES];
 	F3DSEventData ev;
+	uint32_t garageKnown[4];
 } File;
+
+/* Version 5: before persistent garage discovery. */
+typedef struct {
+	F3DSCareerData d;
+	int32_t selected;
+	uint8_t garage[CAREER_GARAGE_BYTES];
+	F3DSEventData ev;
+} FileV5;
 
 /* Version 4: the same, before the events. */
 typedef struct {
@@ -547,6 +556,7 @@ bool career_save(const F3DSCareer *c, const F3DSGarage *g, const char *path)
 	memset(&f, 0, sizeof(f));
 	f.d = c->d;
 	f.ev = c->ev;
+	memcpy(f.garageKnown, c->garageKnown, sizeof(f.garageKnown));
 	f.selected = g->selected;
 	if (!garage_blob_write(g, f.garage, sizeof(f.garage)))
 		return false;
@@ -565,6 +575,19 @@ static bool read_v1(File *f, const char *path)
 	if (!garage_blob_read_v3(&g, o.garage, sizeof(o.garage)))
 		return false;
 	return garage_blob_write(&g, f->garage, sizeof(f->garage)) && valid(f);
+}
+
+static bool read_v5(File *f, const char *path)
+{
+	static FileV5 o;
+	if (!save_read(path, CAREER_MAGIC, 5u, &o, sizeof(o), NULL))
+		return false;
+	memset(f, 0, sizeof(*f));
+	f->d = o.d;
+	f->selected = o.selected;
+	memcpy(f->garage, o.garage, sizeof(f->garage));
+	f->ev = o.ev;
+	return valid(f);
 }
 
 static bool read_v4(File *f, const char *path)
@@ -601,7 +624,7 @@ static bool read_v2(File *f, const char *path)
 bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 {
 	static File f;
-	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) && !read_v4(&f, path) && !read_v3(&f, path) &&
+	if (!save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) && !read_v5(&f, path) && !read_v4(&f, path) && !read_v3(&f, path) &&
 	    !read_v2(&f, path) && !read_v1(&f, path))
 		return false;
 	static F3DSGarage tmp;
@@ -610,6 +633,7 @@ bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 	memset(c, 0, sizeof(*c));
 	c->d = f.d;
 	c->ev = f.ev;
+	memcpy(c->garageKnown, f.garageKnown, sizeof(c->garageKnown));
 	c->active = true;
 	*g = tmp;
 	return true;
@@ -618,7 +642,7 @@ bool career_load(F3DSCareer *c, F3DSGarage *g, const char *path)
 bool career_exists(const char *path)
 {
 	static File f;
-	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) || read_v4(&f, path) || read_v3(&f, path) || read_v2(&f, path) ||
+	return save_read(path, CAREER_MAGIC, CAREER_VERSION, &f, sizeof(f), valid) || read_v5(&f, path) || read_v4(&f, path) || read_v3(&f, path) || read_v2(&f, path) ||
 	       read_v1(&f, path);
 }
 

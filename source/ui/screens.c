@@ -399,10 +399,10 @@ static void car_marker(F3DSCanvas *c, float x, float y, float yaw, float length)
 
 /* The whole island with its places, ramps and the car. */
 /* A garage: a white square. */
-static void garage_mark(F3DSCanvas *c, float x, float y)
+static void garage_mark(F3DSCanvas *c, float x, float y, bool current)
 {
-	canvas_fill(c, (int)x - 3, (int)y - 3, 7, 7, C_BLACK);
-	canvas_fill(c, (int)x - 2, (int)y - 2, 5, 5, C_TEXT);
+	canvas_fill(c, (int)x - 4, (int)y - 4, 9, 9, C_BLACK);
+	canvas_fill(c, (int)x - 3, (int)y - 3, 7, 7, current ? C_GREEN : C_TEXT);
 }
 
 /* A petrol station: a red square. */
@@ -445,9 +445,12 @@ static void draw_overview(F3DSCanvas *c, const F3DSApp *app, int highlight)
 		canvas_disc(c, x, y, i == highlight ? 6.0f : 2.5f, C_BLACK);
 		canvas_disc(c, x, y, i == highlight ? 4.5f : 1.5f, i == highlight ? C_YELLOW : C_SITE);
 	}
-	for (int i = 0; i < app->world.garageCount; ++i)
+	for (int i = 0; i < app->world.garageCount; ++i) {
+		if (!app->career.active || !(app->career.garageKnown[i >> 5] & (1u << (i & 31))))
+			continue;
 		garage_mark(c, MAP_X + (half - app->world.garage[i].doorX) * scale,
-			MAP_Y + (half - app->world.garage[i].doorZ) * scale);
+			MAP_Y + (half - app->world.garage[i].doorZ) * scale, app->garageAt == i);
+	}
 	for (int i = 0; i < app->world.stationCount; ++i)
 		station_mark(c, MAP_X + (half - app->world.station[i].doorX) * scale,
 			MAP_Y + (half - app->world.station[i].doorZ) * scale);
@@ -517,6 +520,26 @@ static void draw_map(F3DSCanvas *c, const F3DSApp *app)
 			const char *of = strstr(app->regions.region[rg].name, " de ");
 			snprintf(line, sizeof(line), "%.15s", of ? of + 1 : "");
 			canvas_text(c, 200, 229, 1, C_DIM, line);
+		}
+		if (app->mapVisible && app->screen != F3DS_SCREEN_DRIVE && app->career.active) {
+			const float radius = fmaxf(90.0f, app->world.size / (float)MAP_OVERVIEW * 7.0f);
+			int found = -1;
+			float best = radius;
+			for (int i = 0; i < app->world.garageCount; ++i) {
+				if (!(app->career.garageKnown[i >> 5] & (1u << (i & 31)))) continue;
+				const float d = hypotf(app->world.garage[i].doorX - app->mapCursorX,
+					app->world.garage[i].doorZ - app->mapCursorZ);
+				if (d <= best) { best = d; found = i; }
+			}
+			if (found >= 0) {
+				const F3DSGarageSpot *g = &app->world.garage[found];
+				canvas_text(c, 200, 194, 1, C_YELLOW, "GARAGE");
+				canvas_text(c, 200, 206, 1, C_TEXT, app->world.sites[g->site].name);
+				char info[32];
+				snprintf(info, sizeof(info), "%.0f m - %s", best, app->garageAt == found ? "Ici" : "Découvert");
+				canvas_text(c, 200, 218, 1, app->garageAt == found ? C_GREEN : C_DIM, info);
+				canvas_text(c, 200, 229, 1, C_CYAN, "A : définir GPS");
+			}
 		}
 	}
 }

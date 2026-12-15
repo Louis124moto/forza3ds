@@ -48,6 +48,7 @@ typedef struct {
 	F3DSCareerData d;
 	bool active;
 	F3DSEventData ev;          /* calendar, challenges and championships */
+	uint32_t garageKnown[4];   /* discovered world garages, persisted in career save */
 	float owed;                /* yen of fuel poured and not yet taken from the money */
 } F3DSCareer;
 

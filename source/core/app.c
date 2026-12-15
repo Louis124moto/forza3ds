@@ -980,6 +980,25 @@ static void career_check_garage(F3DSApp *app)
 }
 
 /* Abandoned cars found by driving close to them. */
+static void career_check_garage_discovery(F3DSApp *app)
+{
+	if (!app->career.active || !app->worldReady || app->race.active || app->world.garageCount <= 0)
+		return;
+	for (int i = 0; i < app->world.garageCount; ++i) {
+		const uint32_t bit = 1u << (i & 31);
+		if (app->career.garageKnown[i >> 5] & bit)
+			continue;
+		const F3DSGarageSpot *g = &app->world.garage[i];
+		if (hypotf(app->car.pos.x - g->doorX, app->car.pos.z - g->doorZ) > 100.0f)
+			continue;
+		app->career.garageKnown[i >> 5] |= bit;
+		app->careerDirty = true;
+		char msg[64];
+		snprintf(msg, sizeof(msg), "Garage découvert : %.28s", app->world.sites[g->site].name);
+		notify(app, msg);
+	}
+}
+
 static void career_check_wrecks(F3DSApp *app)
 {
 	if (!app->career.active || !app->worldReady || app->race.active || (app->wreckTick++ & 7) != 0)
@@ -1594,6 +1613,21 @@ static void update_board(F3DSApp *app)
 }
 
 /* Moves the map cursor and sets or cancels the destination of the navigation. */
+static int map_garage_at(const F3DSApp *app, float x, float z, float radius)
+{
+	if (!app->career.active)
+		return -1;
+	int best = -1;
+	float bestD = radius;
+	for (int i = 0; i < app->world.garageCount; ++i) {
+		if (!(app->career.garageKnown[i >> 5] & (1u << (i & 31))))
+			continue;
+		const float d = hypotf(app->world.garage[i].doorX - x, app->world.garage[i].doorZ - z);
+		if (d <= bestD) { bestD = d; best = i; }
+	}
+	return best;
+}
+
 static void map_pick(F3DSApp *app)
 {
 	if (!app->worldReady)
@@ -1609,6 +1643,20 @@ static void map_pick(F3DSApp *app)
 	if (!app->input.menuConfirm || !app->gpsReady)
 		return;
 	const float reach = app->world.size / (float)MAP_OVERVIEW * 7.0f;
+	const int garage = map_garage_at(app, app->mapCursorX, app->mapCursorZ, fmaxf(90.0f, reach));
+	if (garage >= 0) {
+		const F3DSGarageSpot *spot = &app->world.garage[garage];
+		const int r = gps_set_destination(&app->gps, &app->net, spot->doorX, spot->doorZ,
+			app->car.pos.x, app->car.pos.z);
+		if (r == GPS_OK) {
+			char msg[64];
+			snprintf(msg, sizeof(msg), "GPS : garage %.22s", app->world.sites[spot->site].name);
+			notify(app, msg);
+		} else {
+			notify(app, r == GPS_NO_ROUTE ? "Aucune route vers ce garage" : "Garage inaccessible");
+		}
+		return;
+	}
 	if (app->gps.active && hypotf(app->gps.destX - app->mapCursorX, app->gps.destZ - app->mapCursorZ) < reach) {
 		gps_clear(&app->gps);
 		notify(app, "Itinéraire annulé");
@@ -1993,6 +2041,7 @@ static void update_drive(F3DSApp *app, int steps)
 		career_fuel_tick(app, steps * app->loop.dt);
 		career_event_tick(app, steps * app->loop.dt);
 		career_check_wrecks(app);
+		career_check_garage_discovery(app);
 		career_check_garage(app);
 	}
 	if (steps > 0 && !app->race.active)
