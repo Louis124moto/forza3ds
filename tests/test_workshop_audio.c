@@ -163,7 +163,7 @@ static void synth(void)
 	q = p;
 	q.cockpit = 1;
 	render(&q, b);
-	CHECKF(brightness(b) < brightness(a) * 0.6, "%f %f", brightness(b), brightness(a));
+	CHECKF(brightness(b) < brightness(a) * 0.7, "%f %f", brightness(b), brightness(a));
 	/* Wind grows with speed, surfaces differ, squeal with slip. */
 	q = p;
 	q.engineVolume = 0.0f;

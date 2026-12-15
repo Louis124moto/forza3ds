@@ -135,7 +135,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const bool electric = engine_is_electric(p->engineType);
 
 	const float revDark = 0.40f + 0.60f * clampf((p->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.0f);
-	const float cutoff = p->cockpit ? 700.0f : (2400.0f + exhaust * 3000.0f + intake * 1000.0f) * kind->cut * revDark *
+	const float cutoff = p->cockpit ? 560.0f : (2400.0f + exhaust * 3000.0f + intake * 1000.0f) * kind->cut * revDark *
 		(p->bank ? 0.45f + 0.55f * clampf(p->load, 0.0f, 1.0f) : 1.0f);
 	const float aEngine = pole(cutoff, rate);
 	const float aWind = pole(p->cockpit ? 450.0f : 900.0f + p->speed * 12.0f, rate);
@@ -148,7 +148,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float wetK = surface == F3DS_SURFACE_ASPHALT ? 1.0f : 0.4f;
 	const float rollCut = rollCuts[surface] * (1.0f + 1.4f * wet * wetK);
 	const float aRoll = pole(p->cockpit ? rollCut * 0.5f : rollCut, rate);
-	const float aOut = pole(p->cockpit ? 1600.0f : 9000.0f, rate);
+	const float aOut = pole(p->cockpit ? 1100.0f : 9000.0f, rate);
 
 	const float speedN = clampf(p->speed / 60.0f, 0.0f, 1.3f);
 	const float windTarget = speedN * speedN * (p->cockpit ? 0.22f : 0.45f);
@@ -188,7 +188,9 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	}
 	/* The pulse sum grows with the revs and with the number of cylinders; keep the
 	 * overall level close to what it always was. */
-	const float level = 0.76f * powf(fmaxf(p->rpm, 600.0f) / 900.0f, -0.62f) * sqrtf(4.0f / (float)(pulses > 0 ? pulses : 4));
+	const float revTop = clampf((p->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.0f);
+	/* Engines grow louder with the revs; many-cylinder engines lose more to the fixed filters. */
+	const float level = 0.70f * powf(fmaxf(p->rpm, 600.0f) / 900.0f, 0.05f) * (1.0f + 1.8f * revTop * clampf((float)(pulses - 4) / 4.0f, 0.0f, 1.0f)) * sqrtf(4.0f / (float)(pulses > 0 ? pulses : 4));
 	const float bankGain[2] = { 1.0f, p->engineType == F3DS_ENGINE_BOXER4 ? 0.8f : 1.0f };
 	const float inHz = clampf(520.0f - 160.0f * size + 260.0f * intake, 300.0f, 900.0f);
 	const float inR = expf(-F3DS_PI * inHz * 0.5f / rate);
@@ -290,7 +292,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				const float dy = droneA1 * s->drone[0] + droneA2 * s->drone[1] + droneIn * (x0 + x1);
 				s->drone[1] = s->drone[0];
 				s->drone[0] = dy;
-				e += dy * (p->cockpit ? 0.80f : 0.28f) * (0.35f + 0.65f * load) / (1.0f + 3.0f * kind->clatter);
+				e += dy * (p->cockpit ? 0.45f : 0.28f) * (0.35f + 0.65f * load) / (1.0f + 3.0f * kind->clatter);
 			}
 			/* Induction: the engine breathing through the intake, a roar when open. */
 			const float iy = inA1 * s->intakeRes[0] + inA2 * s->intakeRes[1] + inIn * s->intakeExc;
@@ -368,7 +370,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		if (!electric && fine) {
 			/* Valvetrain and chain whirr, growing with the revs. */
 			s->lpMech += 0.30f * (n - s->lpMech);
-			engine += (n - s->lpMech) * revN * revN * (0.006f + 0.010f * cam + 0.008f * injectors) * (p->cockpit ? 1.5f : 1.0f);
+			engine += (n - s->lpMech) * revN * revN * (0.006f + 0.010f * cam + 0.008f * injectors) * (p->cockpit ? 1.0f : 1.0f);
 		}
 
 		if (blown) {

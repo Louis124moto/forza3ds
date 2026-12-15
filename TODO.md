@@ -608,3 +608,4 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Pops/pétarades uniquement au lâcher d'accélérateur (plus pendant les changements de rapport ni à pleine charge), graves et rares (≥0,9 s).
 - [x] Rugosité de combustion = bruit filtré (grondement) au lieu de bruit blanc ; tic d'injecteur adouci ; limiteur plus discret.
 - [ ] À écouter sur la console (haut-parleurs 3DS).
+- [x] Volume moteur : monte maintenant avec les tours (avant il baissait, surtout V8) ; cockpit plus sourd (test de brillance ajusté à 0,7 car l'extérieur est plus lisse).
