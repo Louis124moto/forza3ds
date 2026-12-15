@@ -27,6 +27,7 @@ typedef struct {
 	F3DSSectorMesh mesh;
 	F3DSVertex *data;
 	FVec3 sun;
+	int season;            /* season stage baked into the mesh, -1 none */
 	bool ready;
 } F3DSSlot;
 
@@ -34,7 +35,7 @@ typedef enum { STREAM_JOB_SECTOR = 0, STREAM_JOB_FAR } F3DSJobKind;
 
 typedef struct {
 	F3DSJobKind kind;
-	int sx, sz, lod, slot;
+	int sx, sz, lod, slot, season;
 	FVec3 sun;
 	F3DSVertex *data;      /* destination vertices */
 	uint16_t *indices;     /* far mesh only */
@@ -56,6 +57,7 @@ typedef struct {
 	bool farReady;
 	FVec3 farSun;
 	uint32_t builds, overflows;
+	int season;            /* season stage wanted for new and stale meshes */
 } F3DSStream;
 
 /* The largest numbers of slots whose vertices fit in "bytes", never fewer than

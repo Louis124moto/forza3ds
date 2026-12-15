@@ -15,6 +15,7 @@ typedef struct {
 	int sx, sz, lod, quad;
 	float ox, oz;
 	FVec3 sun;
+	float seasonFoliage[3], seasonRoof[3]; /* the baked colours of the season */
 	/* Foliage: sun on a 32 m grid, share of the deep wood that fits in the
 	 * buffer, and the vertex where the foliage has to stop. */
 	float light[9][9], keep;

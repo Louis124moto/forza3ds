@@ -466,3 +466,33 @@ F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, 
 	b->factor = 1.0f;
 	return mb_since(b, start);
 }
+
+F3DSRange effects_mesh_snow(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity)
+{
+	const uint32_t start = b->count;
+	const float box = 9.0f, fall = 6.5f, speed = 1.6f;
+	const int shown = (int)(clampf(intensity, 0.0f, 1.0f) * F3DS_RAIN_DROPS * 0.8f);
+	const F3DSColor colour = { 0.95f, 0.97f, 1.0f };
+	for (int i = 0; i < shown && b->count + 6 <= b->capacity; ++i) {
+		const float ux = (float)(drop_hash(i, 1u) & 0xffffu) / 65535.0f;
+		const float uz = (float)(drop_hash(i, 2u) & 0xffffu) / 65535.0f;
+		const float uy = (float)(drop_hash(i, 3u) & 0xffffu) / 65535.0f;
+		const float phase = uy * 6.283f;
+		const float x = wrap(ux * 2.0f * box * 7.0f + 0.35f * sinf(time * 0.9f + phase), eye.x, box);
+		const float z = wrap(uz * 2.0f * box * 7.0f + 0.35f * cosf(time * 0.7f + phase), eye.z, box);
+		const float d = uy * fall + time * speed;
+		const float y = 4.5f - (d - floorf(d / fall) * fall);
+		const FVec3 c = fvec3(x, y, z);
+		const float distance = fvec3_len(c);
+		if (distance < 1.0f)
+			continue;
+		const FVec3 side = fvec3_scale(right, 0.030f + 0.0045f * distance);
+		const FVec3 along = fvec3(0.0f, 0.030f + 0.0045f * distance, 0.0f);
+		b->factor = clampf(0.9f - distance / 20.0f, 0.3f, 0.9f);
+		mb_quad_uv(b, fvec3_sub(fvec3_sub(c, side), along), fvec3_sub(fvec3_add(c, side), along),
+			fvec3_add(fvec3_add(c, side), along), fvec3_add(fvec3_sub(c, side), along),
+			0.25f, 0.5f, 0.25f, 0.5f, fvec3_scale(c, -1.0f), colour);
+	}
+	b->factor = 1.0f;
+	return mb_since(b, start);
+}

@@ -1,5 +1,6 @@
 #include "bodydent.h"
 #include "scene.h"
+#include "season.h"
 #include "region.h"
 #include <string.h>
 #include "textures.h"
@@ -865,6 +866,9 @@ static int choose_sectors(Ctx *c, Shown *shown, uint8_t covered[WORLD_SECTORS_MA
 
 static void add_far(Ctx *c, const uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX])
 {
+	float ground[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+	if (season_active(&c->v->season))
+		memcpy(ground, c->v->season.ground, 3 * sizeof(float));
 	const F3DSFarMesh *far = stream_far(c->stream);
 	if (!far)
 		return;
@@ -889,7 +893,7 @@ static void add_far(Ctx *c, const uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECT
 			continue;
 		}
 		if (run.count)
-			add(c, F3DS_MAT_TERRAIN, F3DS_BUF_FAR, run, &model, WHITE, F3DS_DRAW_INDEXED);
+			add(c, F3DS_MAT_TERRAIN, F3DS_BUF_FAR, run, &model, ground, F3DS_DRAW_INDEXED);
 		run = r;
 	}
 }
@@ -1012,7 +1016,8 @@ static void add_effects(Ctx *c, F3DSMaterial material)
 		effects_mesh_particles(fx, &b, c->v->eye, c->right, c->up);
 	/* Rain falls in the open only, and is drawn with the particles. */
 	if (material == F3DS_MAT_PARTICLE && c->v->rain > 0.03f && !c->inTunnel && !c->v->garageScene) {
-		const F3DSRange rain = effects_mesh_rain(&b, c->v->eye, c->right, c->v->time, c->v->rain);
+		const F3DSRange rain = (season_active(&c->v->season) && c->v->season.snowfall) ? effects_mesh_snow(&b, c->v->eye, c->right, c->v->time, c->v->rain) :
+			effects_mesh_rain(&b, c->v->eye, c->right, c->v->time, c->v->rain);
 		r.count += rain.count;
 	}
 	s->fxCount = b.count;
@@ -1034,8 +1039,11 @@ static void add_island(Ctx *c)
 	if (c->stream) {
 		count = choose_sectors(c, shown, covered);
 		add_parked(c, shown, count);
-		add_part(c, shown, count, -1, F3DS_MAT_TERRAIN, WHITE);
-		add_part(c, shown, count, SPART_GROUND, F3DS_MAT_TERRAIN, WHITE);
+		float ground[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		if (season_active(&c->v->season))
+			memcpy(ground, c->v->season.ground, 3 * sizeof(float));
+		add_part(c, shown, count, -1, F3DS_MAT_TERRAIN, ground);
+		add_part(c, shown, count, SPART_GROUND, F3DS_MAT_TERRAIN, ground);
 		add_part(c, shown, count, SPART_TUNNEL, F3DS_MAT_TUNNEL, WHITE);
 		add_part(c, shown, count, SPART_ROAD, F3DS_MAT_ROAD, WHITE);
 		add_part(c, shown, count, SPART_BUILDING, F3DS_MAT_BUILDING, WHITE);
@@ -1098,6 +1106,8 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	daylight_compute(v->hour, &c.day);
 	if (!v->garageScene)
 		daylight_weather(&c.day, fmaxf(v->cloud, 0.6f * v->fog), v->rain);
+	if (!v->garageScene)
+		season_apply_daylight(&v->season, &c.day);
 	c.light = v->garageScene ? fvec3_normalize(fvec3(0.35f, 0.82f, 0.45f)) : c.day.light;
 
 	c.forward = fvec3_normalize(fvec3_sub(v->target, v->eye));

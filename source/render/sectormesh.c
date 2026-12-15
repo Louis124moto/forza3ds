@@ -3,6 +3,7 @@
 #include "catalog.h"
 #include "noise.h"
 #include "region.h"
+#include "season.h"
 #include "rng.h"
 #include "textures.h"
 
@@ -206,6 +207,17 @@ static void terrain(const F3DSWorld *w, F3DSBuilder *b, int lod, float ox, float
 /* ------------------------------------------------------------- context -- */
 
 typedef F3DSBuild Build;
+
+/* The look of the region with the colours of the season over it. */
+static F3DSRegionStyle style_at(const Build *c, float x, float z)
+{
+	F3DSRegionStyle s = region_style(c->w->regions, x, z);
+	for (int i = 0; i < 3; ++i) {
+		s.foliage[i] *= c->seasonFoliage[i];
+		s.roof[i] *= c->seasonRoof[i];
+	}
+	return s;
+}
 
 #define in_quad sector_in_quad
 #define local sector_local
@@ -750,7 +762,7 @@ static void building(Build *c, const F3DSBuilding *bd)
 	static const F3DSColor metal[4] = {
 		{ 0.76f, 0.82f, 0.88f }, { 0.90f, 0.66f, 0.42f }, { 0.66f, 0.78f, 0.66f }, { 0.80f, 0.80f, 0.82f } };
 	const Frame f = { bd, cosf(bd->yaw), sinf(bd->yaw) };
-	const F3DSRegionStyle sty = region_style(c->w->regions, bd->x, bd->z);
+	const F3DSRegionStyle sty = style_at(c, bd->x, bd->z);
 	const float hx = bd->hx, hz = bd->hz, h = bd->height;
 	const int v = bd->variant & 3;
 	const bool fine = c->lod == SECTOR_LOD0;
@@ -1115,7 +1127,7 @@ static float foliage_sun(const Build *c, float x, float z)
 static void leaves(Build *c, float x, float y, float z, float yaw, const Tree *t, int crossed, float low,
 	float tint)
 {
-	const F3DSRegionStyle sty = region_style(c->w->regions, x, z);
+	const F3DSRegionStyle sty = style_at(c, x, z);
 	if (c->b->count + 6u * (uint32_t)crossed > c->foliageEnd)
 		return;
 	c->b->sun = foliage_sun(c, x, z);
@@ -1225,7 +1237,7 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 	if (cost == 0u || cost > c->solidLeft || c->b->count + cost + 12u > c->foliageEnd)
 		return false;
 	c->solidLeft -= cost;
-	const F3DSRegionStyle sty = region_style(c->w->regions, p->x, p->z);
+	const F3DSRegionStyle sty = style_at(c, p->x, p->z);
 	c->b->sun = foliage_sun(c, p->x, p->z);
 	const F3DSColor bark = RGBF(0.62f * tint, 0.46f * tint, 0.32f * tint);
 	const F3DSColor leaf = tinted(shade(WHITE, 0.92f * tint), sty.foliage);
@@ -1898,6 +1910,12 @@ static void part_glow(Build *c)
 bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
 	FVec3 sun, F3DSVertex *out, uint32_t capacity, F3DSSectorMesh *m)
 {
+	return sector_mesh_build_season(w, props, sx, sz, lod, sun, -1, out, capacity, m);
+}
+
+bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
+	FVec3 sun, int seasonStage, F3DSVertex *out, uint32_t capacity, F3DSSectorMesh *m)
+{
 	memset(m, 0, sizeof(*m));
 	m->sx = sx;
 	m->sz = sz;
@@ -1922,6 +1940,10 @@ bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int 
 	};
 	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,
 		.ox = m->ox, .oz = m->oz, .sun = sun };
+	F3DSSeasonLook look;
+	season_look_stage(seasonStage, &look);
+	memcpy(c.seasonFoliage, look.foliage, sizeof(c.seasonFoliage));
+	memcpy(c.seasonRoof, look.roof, sizeof(c.seasonRoof));
 	/* One part after the other, so that neighbouring quadrants of a part can
 	 * be drawn together. */
 	for (int part = 0; part < SPART_COUNT; ++part) {

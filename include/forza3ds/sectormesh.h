@@ -68,6 +68,9 @@ void sector_terrain_indices(int lod, uint16_t *out, F3DSRange quads[SECTOR_QUADS
  * is the scenery of the sector. Returns false when "capacity" is too small. */
 bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
 	FVec3 sun, F3DSVertex *out, uint32_t capacity, F3DSSectorMesh *m);
+/* The same with the baked colours (leaves, roofs) of a season stage, -1 for none. */
+bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
+	FVec3 sun, int seasonStage, F3DSVertex *out, uint32_t capacity, F3DSSectorMesh *m);
 
 /* How much of the light reaches (x, y, z) past the surrounding relief. */
 float sector_sun_visibility(const F3DSWorld *w, float x, float y, float z, FVec3 sun);

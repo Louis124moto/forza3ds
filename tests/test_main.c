@@ -29,6 +29,7 @@ int main(void)
 	test_app(dir);
 	test_render();
 	test_weather();
+	test_season();
 	test_ambience();
 	test_camera_feel();
 	test_bodydent();

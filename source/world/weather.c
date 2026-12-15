@@ -14,15 +14,20 @@ static float unit(uint32_t h) { return (float)(h & 0xffffu) / 65535.0f; }
 
 void weather_schedule(uint32_t seed, float clock, float *rain, float *cloud)
 {
+	weather_schedule_climate(seed, clock, 1.0f, 1.0f, rain, cloud);
+}
+
+void weather_schedule_climate(uint32_t seed, float clock, float showerK, float strengthK, float *rain, float *cloud)
+{
 	const float slotF = clock / F3DS_WEATHER_SLOT;
 	const uint32_t slot = slotF > 0.0f ? (uint32_t)slotF : 0u;
 	const float into = (slotF - (float)slot) * F3DS_WEATHER_SLOT;
 	/* The first slot is always dry: a drive starts under a clear sky. */
 	const uint32_t h = mix(seed ^ 0x57e47e12u, slot);
-	const bool shower = slot > 0 && unit(h) < 0.45f;
+	const bool shower = slot > 0 && unit(h) < 0.45f * showerK;
 	const float start = 10.0f + 50.0f * unit(h >> 16);
 	const float length = 70.0f + 110.0f * unit(mix(h, 3u));
-	const float strength = 0.45f + 0.55f * unit(mix(h, 5u));
+	const float strength = clampf((0.45f + 0.55f * unit(mix(h, 5u))) * strengthK, 0.30f, 1.0f);
 	*rain = shower && into >= start && into < start + length ? strength : 0.0f;
 	/* A grey sky comes before and stays after a shower. */
 	const float grey = shower ? 0.55f : 0.30f * unit(mix(h, 7u));
@@ -31,11 +36,16 @@ void weather_schedule(uint32_t seed, float clock, float *rain, float *cloud)
 
 float weather_fog_schedule(uint32_t seed, float clock)
 {
+	return weather_fog_schedule_climate(seed, clock, 1.0f);
+}
+
+float weather_fog_schedule_climate(uint32_t seed, float clock, float fogK)
+{
 	const float slotF = clock / F3DS_WEATHER_SLOT;
 	const uint32_t slot = slotF > 0.0f ? (uint32_t)slotF : 0u;
 	const float into = (slotF - (float)slot) * F3DS_WEATHER_SLOT;
 	const uint32_t h = mix(seed ^ 0xf06f06f0u, slot);
-	if (slot == 0 || unit(h) >= 0.28f)
+	if (slot == 0 || unit(h) >= 0.28f * fogK)
 		return 0.0f;
 	const float start = 20.0f * unit(h >> 16);
 	const float length = 120.0f + 100.0f * unit(mix(h, 3u));
@@ -52,6 +62,8 @@ void weather_reset(F3DSWeather *w)
 {
 	w->clock = 0.0f;
 	w->rain = w->cloud = w->wet = w->fog = 0.0f;
+	w->showerK = w->strengthK = w->fogK = 1.0f;
+	w->cloudBase = 0.0f;
 }
 
 void weather_update(F3DSWeather *w, int mode, uint32_t seed, float dt)
@@ -69,8 +81,9 @@ void weather_update(F3DSWeather *w, int mode, uint32_t seed, float dt)
 		cloud = 0.6f;
 		fog = 0.85f;
 	} else if (mode == F3DS_WEATHER_AUTO) {
-		weather_schedule(seed, w->clock, &rain, &cloud);
-		fog = weather_fog_schedule(seed, w->clock);
+		weather_schedule_climate(seed, w->clock, w->showerK, w->strengthK, &rain, &cloud);
+		cloud = clampf(cloud + w->cloudBase, 0.0f, 1.0f);
+		fog = weather_fog_schedule_climate(seed, w->clock, w->fogK);
 		if (fog > 0.0f)
 			cloud = fmaxf(cloud, 0.35f + 0.3f * fog);
 	}
@@ -87,4 +100,12 @@ void weather_update(F3DSWeather *w, int mode, uint32_t seed, float dt)
 	/* The road soaks quickly and takes minutes to dry. */
 	const float soak = clampf(fmaxf(w->rain * 1.6f, w->fog * 0.25f), 0.0f, 1.0f);
 	w->wet = soak > w->wet ? approachf(w->wet, soak, 0.10f * dt) : approachf(w->wet, soak, 0.007f * dt);
+}
+
+void weather_set_climate(F3DSWeather *w, float showerK, float strengthK, float fogK, float cloudBase)
+{
+	w->showerK = isfinite(showerK) ? clampf(showerK, 0.0f, 2.0f) : 1.0f;
+	w->strengthK = isfinite(strengthK) ? clampf(strengthK, 0.5f, 1.6f) : 1.0f;
+	w->fogK = isfinite(fogK) ? clampf(fogK, 0.0f, 2.5f) : 1.0f;
+	w->cloudBase = isfinite(cloudBase) ? clampf(cloudBase, 0.0f, 0.4f) : 0.0f;
 }

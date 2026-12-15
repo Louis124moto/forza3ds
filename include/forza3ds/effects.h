@@ -72,6 +72,8 @@ void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicl
 /* Falling streaks around the eye, fixed in the world; "intensity" 0..1 sets
  * how many. Drawn with the particle material. */
 F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity);
+/* Snowflakes: the same box of air, bigger and white, falling slowly and drifting. */
+F3DSRange effects_mesh_snow(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity);
 int effects_particle_count(const F3DSEffects *fx);
 
 /* Append the visible geometry, positioned relative to the eye. Texture

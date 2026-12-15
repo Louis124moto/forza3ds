@@ -149,6 +149,7 @@ static void update_stream(const F3DSView *v)
 		return;
 	F3DSDaylight day;
 	daylight_compute(v->hour, &day);
+	s_stream->season = season_active(&v->season) ? v->season.stage : -1;
 	const float jump = hypotf(v->eye.x - s_lastEye.x, v->eye.z - s_lastEye.z);
 	s_lastEye = v->eye;
 	if (s_stream->world != v->world || s_revision != v->worldRevision) {

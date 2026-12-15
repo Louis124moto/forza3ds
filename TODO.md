@@ -610,3 +610,12 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [ ] À écouter sur la console (haut-parleurs 3DS).
 - [x] Volume moteur : monte maintenant avec les tours (avant il baissait, surtout V8) ; cockpit plus sourd (test de brillance ajusté à 0,7 car l'extérieur est plus lisse).
 - [x] Turbo : sifflement plus net avec harmonique et souffle d'air ; pluie : crépitement sur la carrosserie (plus fort en cockpit).
+
+## Saisons avec atmosphères (15/12)
+- [x] Module portable season.c : année continue (4 saisons du calendrier, 14 jours chacune) : feuillage (vert frais, été, automne roux, hiver givré), sol (neige blanche, fonte avant le printemps), toits enneigés, lumière du soleil/ambiance, ciel et horizon par saison.
+- [x] Feuillage et toits cuits par étapes (3 par saison) dans les secteurs ; les secteurs déjà construits sont refaits automatiquement, les plus proches d'abord. Sol et décor lointain : teinte par frame (sans reconstruction).
+- [x] Météo saisonnière : averses plus fréquentes au printemps/automne, orages violents l'été, brouillard d'automne, neige qui tombe l'hiver (flocons au lieu de pluie).
+- [x] Neige au sol : adhérence réduite (physique et IA de course), calendrier de la carrière seulement (hors carrière : aucune saison).
+- [x] Tests PC : année complète (continuité, neige/adhérence), climat, couleurs cuites, reconstruction du flux, flux appli (2 998 093 contrôles, 0 échec).
+- [ ] À voir sur console : rendu des couleurs (automne/neige), coût de la reconstruction des secteurs au changement d'étape, flocons.
+- [ ] Non fait : arbres sans feuilles l'hiver (les feuillages restent des textures), fleurs de cerisiers au printemps, neige sur les routes.

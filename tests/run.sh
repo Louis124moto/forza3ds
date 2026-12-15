@@ -10,7 +10,7 @@ CC="${CC:-cc}"
 FLAGS="-std=gnu11 -O1 -g -D_GNU_SOURCE -Itests -Iinclude/forza3ds -I$CITRO3D_DIR/include"
 SAN="${SAN:--fsanitize=address,undefined -fno-sanitize-recover=undefined}"
 
-PORTABLE="source/core/core.c source/core/photo.c source/world/events.c source/core/app.c source/input/input.c source/physics/physics.c
+PORTABLE="source/core/core.c source/core/photo.c source/world/events.c source/world/season.c source/core/app.c source/input/input.c source/physics/physics.c
 source/physics/collision.c source/vehicle/vehicle.c source/vehicle/fuel.c source/vehicle/engines.c source/vehicle/bodydent.c source/vehicle/parts.c source/vehicle/kit.c source/vehicle/catalog.c
 source/world/world.c source/world/roadnet.c source/world/traffic.c source/world/race.c source/world/gps.c source/world/region.c source/world/groundref.c source/world/props.c source/generation/noise.c
 source/generation/gen_relief.c source/generation/gen_water.c source/generation/gen_sites.c

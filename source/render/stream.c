@@ -40,6 +40,7 @@ void stream_init(F3DSStream *s, F3DSVertex *vertices, int slots0, int slots1, F3
 	uint16_t *farIndices, uint16_t *farScratch)
 {
 	memset(s, 0, sizeof(*s));
+	s->season = -1;
 	s->slots0 = slots0 < 1 ? 1 : slots0 > STREAM_SLOTS0_MAX ? STREAM_SLOTS0_MAX : slots0;
 	s->slots1 = slots1 < 1 ? 1 : slots1 > STREAM_SLOTS1_MAX ? STREAM_SLOTS1_MAX : slots1;
 	for (int i = 0; i < s->slots0 + s->slots1; ++i) {
@@ -91,6 +92,7 @@ static void sector_job(F3DSStream *s, F3DSJob *job, int sx, int sz, int lod, int
 	job->lod = lod;
 	job->slot = slot;
 	job->sun = sun;
+	job->season = s->season;
 	job->data = s->spare[lod];
 }
 
@@ -150,7 +152,7 @@ static bool plan_stale(F3DSStream *s, float x, float z, int lod, float radius, F
 	const int first = first_slot(s, lod);
 	for (int i = first; i < first + slot_count(s, lod); ++i) {
 		const F3DSSlot *slot = &s->slot[i];
-		if (!slot->ready || fvec3_dot(slot->sun, sun) >= SECTOR_SUN_COS)
+		if (!slot->ready || (fvec3_dot(slot->sun, sun) >= SECTOR_SUN_COS && slot->season == s->season))
 			continue;
 		const float d = stream_sector_distance(s->world, x, z, slot->mesh.sx, slot->mesh.sz);
 		if (d <= best) {
@@ -206,7 +208,7 @@ void stream_build(F3DSStream *s, F3DSJob *job)
 	}
 	const F3DSSector *props = scenery_sector(&s->scenery, job->sx, job->sz);
 	const uint32_t capacity = job->lod == SECTOR_LOD0 ? SECTOR_LOD0_CAPACITY : SECTOR_LOD1_CAPACITY;
-	job->complete = sector_mesh_build(s->world, props, job->sx, job->sz, job->lod, job->sun,
+	job->complete = sector_mesh_build_season(s->world, props, job->sx, job->sz, job->lod, job->sun, job->season,
 		job->data, capacity, &job->mesh);
 }
 
@@ -226,5 +228,6 @@ void stream_commit(F3DSStream *s, const F3DSJob *job)
 	slot->data = job->data;
 	slot->mesh = job->mesh;
 	slot->sun = job->sun;
+	slot->season = job->season;
 	slot->ready = true;
 }

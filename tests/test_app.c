@@ -1234,6 +1234,24 @@ static void events_flow(const char *dir)
 	choose(&a, CAREER_DRIVE);
 	for (int i = 0; i < 120; ++i) frame(&a, 0, 0, FRAME);
 	CHECK(a.career.ev.clock > clock0 + 1.0f);
+	/* The season follows the calendar: spring first, white winter, then back. */
+	CHECK(season_active(&a.season) && a.season.snow == 0.0f && a.season.stage < SEASON_STAGES_PER_SEASON);
+	a.career.ev.clock = (3.5f * CALENDAR_SEASON_DAYS) * F3DS_DAY_SECONDS;
+	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.season.snow > 0.99f && a.season.snowfall && a.season.stage >= 3 * SEASON_STAGES_PER_SEASON);
+	CHECK(a.weather.strengthK < 1.0f && a.weather.fogK > 1.0f);
+	CHECK(season_slick(&a.season, 0.0f) > 0.7f);
+	{
+		F3DSView v;
+		app_view(&a, &v);
+		CHECK(v.season.snow > 0.99f && season_active(&v.season));
+		draw_checked(&a);
+	}
+	a.career.ev.clock = (1.5f * CALENDAR_SEASON_DAYS) * F3DS_DAY_SECONDS;
+	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, FRAME);
+	CHECK(a.season.snow == 0.0f && !a.season.snowfall && a.season.stage == 4);
+	a.career.ev.clock = clock0 + 2.0f;
+	for (int i = 0; i < 5; ++i) frame(&a, 0, 0, FRAME);
 	press(&a, KEY_START);
 	/* A finished challenge is paid with A, once. */
 	a.career.ev.progress[0] = 1.0e6f;

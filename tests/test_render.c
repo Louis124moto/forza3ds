@@ -374,6 +374,47 @@ static void models(const F3DSWorld *w)
 }
 
 /* Ground detail around the car: every sector, both levels, several islands. */
+/* Leaves and roofs carry the colours of the season: autumn is redder than spring, winter whiter. */
+static void season_baked(const F3DSWorld *w)
+{
+	static F3DSSector props;
+	static F3DSVertex out[SECTOR_LOD0_CAPACITY];
+	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
+	double red[3] = { 0, 0, 0 }, green[3] = { 0, 0, 0 }, roof[3] = { 0, 0, 0 };
+	const int stages[3] = { 1, 7, 10 }; /* spring, autumn, winter */
+	int seen = 0;
+	for (int sz = 0; sz < w->sectors && seen < 12; ++sz)
+		for (int sx = 0; sx < w->sectors && seen < 12; ++sx) {
+			props_build(w, sx, sz, &props);
+			uint32_t counts[3] = { 0, 0, 0 };
+			for (int k = 0; k < 3; ++k) {
+				F3DSSectorMesh m;
+				CHECK(sector_mesh_build_season(w, &props, sx, sz, SECTOR_LOD0, sun, stages[k], out, SECTOR_LOD0_CAPACITY, &m));
+				for (int q = 0; q < SECTOR_QUADS; ++q) {
+					const F3DSRange f = m.quad[q].part[SPART_FOLIAGE], b = m.quad[q].part[SPART_BUILDING];
+					for (uint32_t i = f.start; i < f.start + f.count; ++i) {
+						red[k] += out[i].r;
+						green[k] += out[i].g;
+						++counts[k];
+					}
+					for (uint32_t i = b.start; i < b.start + b.count; ++i)
+						roof[k] += out[i].r + out[i].g + out[i].b;
+				}
+			}
+			CHECK(counts[0] == counts[1] && counts[1] == counts[2]); /* only the colours change */
+			seen += counts[0] > 0;
+		}
+	CHECK(red[1] / fmax(green[1], 1.0) > red[0] / fmax(green[0], 1.0) * 1.8); /* russet leaves */
+	CHECK(roof[2] >= roof[0]);
+	/* No stage: the plain build, byte for byte. */
+	F3DSSectorMesh a, b;
+	static F3DSVertex other[SECTOR_LOD0_CAPACITY];
+	props_build(w, w->sectors / 2, w->sectors / 2, &props);
+	CHECK(sector_mesh_build(w, &props, w->sectors / 2, w->sectors / 2, SECTOR_LOD0, sun, out, SECTOR_LOD0_CAPACITY, &a));
+	CHECK(sector_mesh_build_season(w, &props, w->sectors / 2, w->sectors / 2, SECTOR_LOD0, sun, -1, other, SECTOR_LOD0_CAPACITY, &b));
+	CHECK(a.vertices == b.vertices && memcmp(out, other, a.vertices * sizeof(F3DSVertex)) == 0);
+}
+
 static void sectors(const F3DSWorld *w)
 {
 	static F3DSSector props;
@@ -557,6 +598,19 @@ static void streaming(const F3DSWorld *w)
 		settle(-w->half + 1.0f, -w->half + 1.0f, near, mid, noon);
 		covered(-w->half + 1.0f, -w->half + 1.0f, near, mid);
 	}
+	/* A new season stage rebuilds what is built, nearest first, and nothing else. */
+	stream_reset(&s_stream, w);
+	CHECK(s_stream.season == -1);
+	settle(w->spawnX, w->spawnZ, 130.0f, 300.0f, noon);
+	const int built = s_stream.builds > 0;
+	CHECK(built && settle(w->spawnX, w->spawnZ, 130.0f, 300.0f, noon) == 0);
+	s_stream.season = 7;
+	const int redone = settle(w->spawnX, w->spawnZ, 130.0f, 300.0f, noon);
+	CHECK(redone > 0);
+	for (int i = 0; i < s_stream.slots0 + s_stream.slots1; ++i)
+		CHECK(!s_stream.slot[i].ready || s_stream.slot[i].season == 7);
+	CHECK(settle(w->spawnX, w->spawnZ, 130.0f, 300.0f, noon) == 0);
+	s_stream.season = -1;
 	/* The longest distances: more than the slots can hold. */
 	stream_reset(&s_stream, w);
 	for (int k = 0; k < 12; ++k) {
@@ -888,6 +942,7 @@ void test_render(void)
 		cel_look();
 		sectors(&s_app.world);
 		models(&s_app.world);
+		season_baked(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,
 			s_farScratch);
 		streaming(&s_app.world);

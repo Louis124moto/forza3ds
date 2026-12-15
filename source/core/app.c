@@ -109,7 +109,7 @@ void app_ground(const F3DSApp *app, F3DSGround *out)
 	out->height = groundref_height;
 	out->surface = groundref_surface;
 	out->water = groundref_water;
-	out->wet = app->weather.wet;
+	out->wet = season_slick(&app->season, app->weather.wet);
 }
 
 /* "level" is the height the car is dropped from: it picks the floor of a
@@ -313,6 +313,7 @@ static void models_load_saved(F3DSApp *app)
 void app_init(F3DSApp *app, const char *dataDir)
 {
 	memset(app, 0, sizeof(*app));
+	season_neutral(&app->season);
 	app->eventHour = -1.0f;
 	app->eventWeather = -1;
 	snprintf(app->settingsPath, sizeof(app->settingsPath), "%s/settings.bin", dataDir);
@@ -435,6 +436,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	app->worldReady = true;
 	app->worldRevision++;
 	weather_reset(&app->weather);
+	season_neutral(&app->season);
 	place_car_at_start(app);
 	app->garageAt = -1;
 	app->garageLatch = true;
@@ -611,7 +613,7 @@ static void start_race(F3DSApp *app)
 	race_set_player_def(&app->garage.def[app->garage.selected]);
 	if (!race_start(&app->race, &app->world, &app->net, course, app->raceMode,
 	    app->eventRace ? app->eventOpponents : app->settings.raceOpponents,
-	    app->eventRace ? app->eventLevel : app->settings.raceLevel, app->garage.selected, &app->records, &ref, app->weather.wet)) {
+	    app->eventRace ? app->eventLevel : app->settings.raceLevel, app->garage.selected, &app->records, &ref, season_slick(&app->season, app->weather.wet))) {
 		notify(app, "Parcours impossible : mémoire");
 		return;
 	}
@@ -901,6 +903,19 @@ static void gps_tick(F3DSApp *app, float dt)
 		gps_clear(&app->gps);
 		notify(app, "Vous êtes arrivé");
 	}
+}
+
+/* The season of the calendar: only a career has one. It sets the look and the climate. */
+static void update_season(F3DSApp *app)
+{
+	if (app->career.active) {
+		const float clock = app->career.ev.clock;
+		season_look(calendar_season(calendar_day(clock)), calendar_season_progress(clock), &app->season);
+	} else {
+		season_neutral(&app->season);
+	}
+	const F3DSSeasonLook *s = &app->season;
+	weather_set_climate(&app->weather, s->showerK, s->strengthK, s->fogK, s->cloudBase);
 }
 
 /* The calendar runs while driving; the challenges count the road covered and the top speed. */
@@ -2014,7 +2029,7 @@ static void update_drive(F3DSApp *app, int steps)
 		}
 		if (app->race.active)
 			race_update(&app->race, &app->scenery, current_def(app), &app->car, &app->records,
-				app->weather.wet, app->loop.dt);
+				season_slick(&app->season, app->weather.wet), app->loop.dt);
 		impact = fmaxf(impact, app->car.impact);
 		if (app->car.hit.speed + app->car.hit.slide > hit.speed + hit.slide)
 			hit = app->car.hit;
@@ -2064,6 +2079,7 @@ static void update_drive(F3DSApp *app, int steps)
 	app->hour = app->eventHour >= 0.0f ? app->eventHour : app->settings.timeMode == F3DS_TIME_CYCLE ?
 		fmodf(app->hour + steps * app->loop.dt * 24.0f / F3DS_DAY_SECONDS, 24.0f) :
 		settings_hour(app->settings.timeMode);
+	update_season(app);
 	weather_update(&app->weather, app->eventWeather >= 0 ? app->eventWeather : app->settings.weather, (uint32_t)app->world.seed,
 		steps * app->loop.dt);
 }
@@ -2259,6 +2275,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->cloud = app->weather.cloud;
 	v->wet = app->weather.wet;
 	v->fog = app->weather.fog;
+	v->season = app->season;
 	v->time = app->time;
 	v->world = app->worldReady ? &app->world : NULL;
 	if (app->race.active && app->screen == F3DS_SCREEN_DRIVE) {
