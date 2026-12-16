@@ -634,3 +634,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 ## Routes et bâtiments par région (16/12)
 - [x] Bitume teinté par région (Alpes froid sombre, côte délavé, campagne usé, forêt humide, ville sombre) ; glissières bois (Alpes), blanches (côte), acier ailleurs — compilé, jugement visuel à faire sur console.
 - [x] Chalets alpins (socle pierre, murs bois, toit raide profond, cheminée, balcon), conteneurs empilés près des entrepôts côtiers, rizières près des fermes en campagne (si terrain plat) — compilé, non vu sur console.
+
+## Décor (16/12)
+- [x] Fils électriques entre poteaux voisins (3 fils, affaissement) — compilé et testé (validité/budget des secteurs), non vu sur console.
+- [x] Falaises : bandes de strates + saillie sur les pentes raides (roche, haute montagne, neige, côte), visuel seulement (pas de collision) — non vu sur console.
+- [ ] Contour (encre) des arbres solides : non fait. Les arbres solides sont dessinés dans la passe feuillage (alpha), les coques d'encre sont une autre passe ; il faut mémoriser quels arbres sont solides.

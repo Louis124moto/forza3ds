@@ -1739,6 +1739,44 @@ static void pole_model(Build *c, const F3DSProp *p)
 			RGBF(0.50f, 0.52f, 0.54f), true);
 }
 
+/* Wires from a pole to the nearest one that follows it along the same road, sagging in between. */
+static void pole_wires(Build *c, int k)
+{
+	const F3DSProp *p = &c->props->props[k];
+	int best = -1;
+	float bestD = 70.0f * 70.0f;
+	for (int j = k + 1; j < c->props->propCount; ++j) {
+		const F3DSProp *q = &c->props->props[j];
+		if (q->kind != F3DS_PROP_POLE)
+			continue;
+		const float d = (q->x - p->x) * (q->x - p->x) + (q->z - p->z) * (q->z - p->z);
+		float dy = fabsf(q->yaw - p->yaw);
+		if (dy > 3.14159f)
+			dy = 6.28318f - dy;
+		if (d > 100.0f && d < bestD && dy < 0.35f) {
+			bestD = d;
+			best = j;
+		}
+	}
+	if (best < 0)
+		return;
+	const F3DSProp *q = &c->props->props[best];
+	const FVec3 a = local(c, p->x, p->y, p->z), b = local(c, q->x, q->y, q->z), l = yaw_left(p->yaw);
+	const float sag = 0.012f * sqrtf(bestD);
+	const F3DSColor wire = RGBF(0.10f, 0.10f, 0.11f);
+	for (int i = -1; i <= 1; ++i) {
+		const float u = i * 0.95f;
+		FVec3 prev = fvec3(a.x + l.x * u, a.y + 7.72f, a.z + l.z * u);
+		for (int seg = 1; seg <= 3; ++seg) {
+			const float t = (float)seg / 3.0f, drop = 4.0f * sag * t * (1.0f - t);
+			const FVec3 cur = fvec3(a.x + (b.x - a.x) * t + l.x * u, a.y + 7.72f + (b.y - a.y) * t - drop,
+				a.z + (b.z - a.z) * t + l.z * u);
+			mb_beam(c->b, prev, cur, 0.018f, wire);
+			prev = cur;
+		}
+	}
+}
+
 /* Road signs on a post: a limit disc, a warning triangle, a direction board, a diamond. */
 static void sign_model(Build *c, const F3DSProp *p)
 {
@@ -1799,11 +1837,62 @@ static void vending_model(Build *c, const F3DSProp *p)
 	solid_box(c, &f, -0.47f, -0.36f, 0.47f, 0.36f, 1.85f, 1.92f, shade(col, 0.8f), F3DS_WALL_PLAIN);
 }
 
+/* Bare rock faces over the steepest slopes: strata bands and a jagged outcrop on each patch. */
+static void cliffs(Build *c)
+{
+	const float step = 12.0f, x0 = c->ox + (float)(c->quad & 1) * HALF_SECTOR, z0 = c->oz + (float)(c->quad >> 1) * HALF_SECTOR;
+	const int n = (int)(HALF_SECTOR / step);
+	int placed = 0;
+	for (int j = 0; j < n && placed < 40; ++j)
+		for (int i = 0; i < n && placed < 40; ++i) {
+			const float xa = x0 + i * step, za = z0 + j * step, xb = xa + step, zb = za + step;
+			const uint32_t h = hash_2d(41u, (int)xa, (int)za);
+			if (h % 5u > 2u)
+				continue;
+			const F3DSBiome bio = world_biome(c->w, xa + 6.0f, za + 6.0f);
+			if (bio != F3DS_BIOME_ROCK && bio != F3DS_BIOME_HIGHLAND && bio != F3DS_BIOME_SNOW && bio != F3DS_BIOME_COAST)
+				continue;
+			const float y00 = world_height(c->w, xa, za), y10 = world_height(c->w, xb, za),
+				y01 = world_height(c->w, xa, zb), y11 = world_height(c->w, xb, zb);
+			const float gx = (y10 + y11 - y00 - y01) / (2.0f * step), gz = (y01 + y11 - y00 - y10) / (2.0f * step);
+			if (hypotf(gx, gz) < 0.95f || fminf(fminf(y00, y10), fminf(y01, y11)) < 1.0f)
+				continue;
+			if (c->rockLeft < 60u || c->b->count + 9000u >= c->b->capacity)
+				break;
+			const uint32_t start = c->b->count;
+			const float inv = 1.0f / sqrtf(gx * gx + 1.0f + gz * gz);
+			const FVec3 nrm = fvec3(-gx * inv, inv, -gz * inv);
+			const bool snow = bio == F3DS_BIOME_SNOW;
+			const F3DSColor base = snow ? RGBF(0.80f, 0.82f, 0.86f) : bio == F3DS_BIOME_COAST ? RGBF(0.70f, 0.64f, 0.54f) : RGBF(0.50f, 0.47f, 0.43f);
+			const float ys[4] = { y00, y10, y01, y11 }, xs[4] = { xa, xb, xa, xb }, zs[4] = { za, za, zb, zb };
+			FVec3 v[4];
+			for (int k = 0; k < 4; ++k) {
+				const float push = 0.25f + 0.35f * (float)((h >> (k * 3)) & 7u) / 7.0f;
+				v[k] = fvec3(xs[k] - c->ox + nrm.x * push, ys[k] + nrm.y * push, zs[k] - c->oz + nrm.z * push);
+			}
+			const FVec3 m0 = fvec3((v[0].x + v[1].x) * 0.5f, (v[0].y + v[1].y) * 0.5f, (v[0].z + v[1].z) * 0.5f),
+				m1 = fvec3((v[2].x + v[3].x) * 0.5f, (v[2].y + v[3].y) * 0.5f, (v[2].z + v[3].z) * 0.5f);
+			c->b->sun = sector_sun_visibility(c->w, xa + 6.0f, (y00 + y11) * 0.5f + 1.0f, za + 6.0f, c->sun);
+			mb_quad(c->b, v[0], m0, m1, v[2], nrm, shade(base, 0.82f + 0.12f * (float)(h & 3u)));
+			mb_quad(c->b, m0, v[1], v[3], m1, nrm, shade(base, 1.08f - 0.10f * (float)((h >> 2) & 3u)));
+			const FVec3 tip = fvec3((m0.x + m1.x) * 0.5f + nrm.x * 1.3f, (m0.y + m1.y) * 0.5f + nrm.y * 1.3f,
+				(m0.z + m1.z) * 0.5f + nrm.z * 1.3f);
+			const FVec3 ts[3] = { m0, m1, tip };
+			const float uv[6] = { 0.0f, 0.0f, 2.0f, 0.0f, 1.0f, 2.0f };
+			mb_tri(c->b, ts, uv, fvec3(nrm.x + 0.3f, nrm.y, nrm.z), shade(base, 1.15f));
+			const uint32_t used = c->b->count - start;
+			c->rockLeft = c->rockLeft > used ? c->rockLeft - used : 0u;
+			++placed;
+		}
+}
+
 static void part_solid(Build *c)
 {
 	c->detailLeft = 2400u;
 	c->rockLeft = 1200u;
 	for_segments(c, bridge_segment, true);
+	if (c->lod == SECTOR_LOD0)
+		cliffs(c);
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
 		if (!in_quad(c, p->x, p->z))
@@ -1861,6 +1950,8 @@ static void part_solid(Build *c)
 			if (detail_room(c, 320u)) {
 				const uint32_t start = c->b->count;
 				pole_model(c, p);
+				if (detail_room(c, 260u))
+					pole_wires(c, k);
 				detail_spent(c, start);
 				break;
 			}
