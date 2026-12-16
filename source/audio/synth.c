@@ -415,6 +415,8 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			s->bang = 0.9f;
 			s->popWait = 0.8f;
 		}
+		if (s->load > 0.12f)
+			s->bang = 0.0f; /* Reapplying throttle ends exhaust afterfire immediately. */
 		if (s->bang > 0.001f) {
 			s->lpPop += 0.12f * (n - s->lpPop);
 			engine += s->lpPop * s->bang * (p->cockpit ? 1.4f : 2.8f);
