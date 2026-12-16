@@ -630,3 +630,7 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Tests PC : 3 005 553 contrôles, 0 échec. Mémoire des maillages fixes 136 000 -> 140 000 sommets.
 - [ ] À juger à l'œil sur console/émulateur : positions des kits sur chaque voiture, décalques (z-fighting possible), finitions.
 - [ ] Non fait : kits/vinyles sur les voitures adverses et sur les carrosseries importées (OBJ).
+
+## Routes et bâtiments par région (16/12)
+- [x] Bitume teinté par région (Alpes froid sombre, côte délavé, campagne usé, forêt humide, ville sombre) ; glissières bois (Alpes), blanches (côte), acier ailleurs — compilé, jugement visuel à faire sur console.
+- [x] Chalets alpins (socle pierre, murs bois, toit raide profond, cheminée, balcon), conteneurs empilés près des entrepôts côtiers, rizières près des fermes en campagne (si terrain plat) — compilé, non vu sur console.

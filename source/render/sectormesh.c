@@ -208,6 +208,28 @@ static void terrain(const F3DSWorld *w, F3DSBuilder *b, int lod, float ox, float
 
 typedef F3DSBuild Build;
 
+/* The kind of region around a point, -1 with none. */
+static int region_kind_at(const Build *c, float x, float z)
+{
+	if (!c->w->regions || c->w->regions->count <= 0)
+		return -1;
+	const F3DSRegionMix m = region_mix(c->w->regions, x, z);
+	return m.a >= 0 && m.a < c->w->regions->count ? c->w->regions->region[m.a].kind : -1;
+}
+
+/* The tarmac of a region: cold and dark in the mountains, bleached by the sea, worn in the fields. */
+static F3DSColor road_colour(const Build *c, float x, float z)
+{
+	switch (region_kind_at(c, x, z)) {
+	case REGION_ALPS: return RGBF(0.86f, 0.89f, 0.96f);
+	case REGION_COAST: return RGBF(1.08f, 1.05f, 0.96f);
+	case REGION_COUNTRY: return RGBF(1.0f, 0.97f, 0.90f);
+	case REGION_FOREST: return RGBF(0.90f, 0.94f, 0.90f);
+	case REGION_METRO: return RGBF(0.92f, 0.92f, 0.95f);
+	default: return WHITE;
+	}
+}
+
 /* The look of the region with the colours of the season over it. */
 static F3DSRegionStyle style_at(const Build *c, float x, float z)
 {
@@ -264,6 +286,7 @@ static void road_segment(Build *c, int s)
 	const int pieces = c->lod == SECTOR_LOD0 ? 2 : 1, lanes = c->lod == SECTOR_LOD0 ? 2 : 1;
 	const float column = (float)p->type / 8.0f;
 	const float v0 = (float)(s & 7);
+	const F3DSColor road = road_colour(c, p->x, p->z);
 	b->sun = sector_sun_visibility(w, p->x, p->y + 0.2f, p->z, c->sun);
 	for (int i = 0; i < pieces; ++i) {
 		FVec3 edge[2][3];
@@ -281,7 +304,7 @@ static void road_segment(Build *c, int s)
 			const float u0 = column + (0.012f + 0.976f * k / lanes) / 8.0f;
 			const float u1 = column + (0.012f + 0.976f * (k + 1) / lanes) / 8.0f;
 			mb_quad_uv(b, edge[0][k], edge[0][k + 1], edge[1][k + 1], edge[1][k],
-				u0, v0 + (float)i / pieces, u1, v0 + (float)(i + 1) / pieces, fvec3(0, 1, 0), WHITE);
+				u0, v0 + (float)i / pieces, u1, v0 + (float)(i + 1) / pieces, fvec3(0, 1, 0), road);
 		}
 	}
 }
@@ -773,9 +796,57 @@ static void building(Build *c, const F3DSBuilding *bd)
 		walls(c, &f, hx, hz, -1.8f, 0.02f, F3DS_WALL_PLAIN, shade(stone, 0.75f));
 	switch (bd->kind) {
 	case F3DS_BUILD_HOUSE: {
+		const int region = region_kind_at(c, bd->x, bd->z);
+		if (region == REGION_ALPS) {
+			/* A chalet: stone foot, timber walls, a steep deep roof, a balcony and a chimney. */
+			static const F3DSColor timber[4] = { { 0.62f, 0.44f, 0.27f }, { 0.55f, 0.38f, 0.23f },
+				{ 0.70f, 0.52f, 0.33f }, { 0.48f, 0.34f, 0.21f } };
+			const float eaves = h * 0.52f;
+			const F3DSColor stone = RGBF(0.62f, 0.60f, 0.57f);
+			const F3DSColor wood = timber[v];
+			solid_box(c, &f, -hx - 0.05f, -hz - 0.05f, hx + 0.05f, hz + 0.05f, -0.2f, 0.7f, stone, F3DS_WALL_PLAIN);
+			walls(c, &f, hx, hz, 0.7f, eaves, F3DS_WALL_PLAIN, wood);
+			gable_roof(c, &f, hx, hz, eaves, h * 1.18f, fine ? 1.1f : 0.4f,
+				tinted(RGBF(0.34f, 0.27f, 0.22f), sty.roof), wood);
+			if (fine && detail_room(c, 300u)) {
+				const uint32_t start = c->b->count;
+				solid_box(c, &f, hx * 0.30f, hz * 0.45f, hx * 0.30f + 0.5f, hz * 0.45f + 0.5f, eaves * 0.9f, h * 1.18f + 1.0f,
+					stone, F3DS_WALL_PLAIN);
+				solid_box(c, &f, -hx * 0.7f, hz + 0.02f, hx * 0.7f, hz + 1.1f, eaves * 0.55f, eaves * 0.60f, shade(wood, 0.8f), F3DS_WALL_PLAIN);
+				for (int k = -1; k <= 1; k += 2)
+					solid_box(c, &f, k * hx * 0.66f - 0.05f, hz + 1.0f, k * hx * 0.66f + 0.05f, hz + 1.1f, eaves * 0.55f, eaves * 0.95f,
+						shade(wood, 0.8f), F3DS_WALL_PLAIN);
+				detail_spent(c, start);
+			}
+			break;
+		}
 		const float eaves = h * 0.66f;
 		walls(c, &f, hx, hz, 0.0f, eaves, F3DS_WALL_HOUSE, tinted(plaster[v], sty.wall));
 		gable_roof(c, &f, hx, hz, eaves, h, fine ? 0.5f : 0.2f, tinted(tiles[(bd->variant >> 2) & 3], sty.roof), tinted(plaster[v], sty.wall));
+		/* In the fields, a paddy or two beside the farm, when the ground is level enough. */
+		if (fine && region == REGION_COUNTRY && detail_room(c, 400u)) {
+			const uint32_t start = c->b->count;
+			const float pw = 11.0f + 3.0f * (float)(v & 1), pd = 8.0f + 2.0f * (float)((v >> 1) & 1);
+			for (int side = (v & 1) ? -1 : 1; side <= 1; side += 2) {
+				const float u0 = side > 0 ? hx + 3.0f : -hx - 3.0f - pw, u1 = u0 + pw, v0 = -pd * 0.5f, v1 = pd * 0.5f;
+				bool flat = true;
+				for (int k = 0; k < 4 && flat; ++k) {
+					const float cu = k & 1 ? u1 : u0, cv = k & 2 ? v1 : v0;
+					const float gx = bd->x + cu * f.co + cv * f.si, gz = bd->z - cu * f.si + cv * f.co;
+					flat = fabsf(world_height(c->w, gx, gz) - bd->y) < 0.35f &&
+						world_biome(c->w, gx, gz) != F3DS_BIOME_OCEAN && world_biome(c->w, gx, gz) != F3DS_BIOME_LAKE;
+				}
+				if (!flat)
+					continue;
+				solid_box(c, &f, u0, v0, u1, v1, 0.0f, 0.045f, RGBF(0.42f, 0.60f, 0.38f), F3DS_WALL_PLAIN);
+				const F3DSColor bank = RGBF(0.40f, 0.34f, 0.22f);
+				solid_box(c, &f, u0 - 0.25f, v0 - 0.25f, u1 + 0.25f, v0, 0.0f, 0.22f, bank, F3DS_WALL_PLAIN);
+				solid_box(c, &f, u0 - 0.25f, v1, u1 + 0.25f, v1 + 0.25f, 0.0f, 0.22f, bank, F3DS_WALL_PLAIN);
+				solid_box(c, &f, u0 - 0.25f, v0, u0, v1, 0.0f, 0.22f, bank, F3DS_WALL_PLAIN);
+				solid_box(c, &f, u1, v0, u1 + 0.25f, v1, 0.0f, 0.22f, bank, F3DS_WALL_PLAIN);
+			}
+			detail_spent(c, start);
+		}
 		break;
 	}
 	case F3DS_BUILD_SHOP:
@@ -799,6 +870,21 @@ static void building(Build *c, const F3DSBuilding *bd)
 	case F3DS_BUILD_WAREHOUSE:
 		walls(c, &f, hx, hz, 0.0f, h * 0.82f, F3DS_WALL_WAREHOUSE, metal[v]);
 		gable_roof(c, &f, hx, hz, h * 0.82f, h, 0.15f, shade(metal[v], 0.78f), metal[v]);
+		/* By the sea, containers are stacked beside the sheds. */
+		if (fine && region_kind_at(c, bd->x, bd->z) == REGION_COAST && detail_room(c, 400u)) {
+			const uint32_t start = c->b->count;
+			static const F3DSColor box[5] = { { 0.78f, 0.20f, 0.14f }, { 0.16f, 0.34f, 0.66f }, { 0.20f, 0.52f, 0.30f },
+				{ 0.90f, 0.52f, 0.12f }, { 0.86f, 0.86f, 0.84f } };
+			const float u0 = hx + 2.5f;
+			for (int row = 0; row < 2; ++row)
+				for (int col = 0; col < 2; ++col) {
+					const int tiers = 1 + ((bd->variant + row + col) & 1);
+					for (int t = 0; t < tiers; ++t)
+						solid_box(c, &f, u0 + row * 2.7f, -7.4f + col * 6.4f, u0 + row * 2.7f + 2.45f, -7.4f + col * 6.4f + 6.0f,
+							t * 2.6f, t * 2.6f + 2.55f, box[(bd->variant + row * 3 + col + t) % 5], F3DS_WALL_PLAIN);
+				}
+			detail_spent(c, start);
+		}
 		break;
 	case F3DS_BUILD_FACTORY: {
 		walls(c, &f, hx, hz, 0.0f, h * 0.7f, F3DS_WALL_WAREHOUSE, metal[v]);
@@ -1535,7 +1621,12 @@ static void rail(Build *c, const F3DSRail *r)
 	const FVec3 a = local(c, r->ax, r->ay, r->az), e = local(c, r->bx, r->by, r->bz);
 	const float dx = e.x - a.x, dz = e.z - a.z, len = fmaxf(hypotf(dx, dz), 0.1f);
 	const FVec3 side = fvec3(-dz / len, 0.0f, dx / len);
-	const F3DSColor steel = RGBF(0.78f, 0.80f, 0.82f);
+	/* Steel, but timber in the mountains and painted white by the sea. */
+	const int kind = region_kind_at(c, r->ax, r->az);
+	const F3DSColor steel = kind == REGION_ALPS ? RGBF(0.55f, 0.38f, 0.22f) :
+		kind == REGION_COAST ? RGBF(0.93f, 0.93f, 0.92f) : RGBF(0.78f, 0.80f, 0.82f);
+	const F3DSColor postColour = kind == REGION_ALPS ? RGBF(0.40f, 0.28f, 0.17f) :
+		kind == REGION_COAST ? RGBF(0.80f, 0.80f, 0.80f) : RGBF(0.45f, 0.46f, 0.48f);
 	for (int face = -1; face <= 1; face += 2)
 		mb_quad(c->b, fvec3(a.x, a.y + 0.48f, a.z), fvec3(e.x, e.y + 0.48f, e.z),
 			fvec3(e.x, e.y + 0.80f, e.z), fvec3(a.x, a.y + 0.80f, a.z), fvec3_scale(side, (float)face), steel);
@@ -1543,7 +1634,7 @@ static void rail(Build *c, const F3DSRail *r)
 	for (int face = -1; face <= 1; face += 2)
 		mb_quad(c->b, fvec3(a.x - px, a.y - 0.2f, a.z - pz), fvec3(a.x + px, a.y - 0.2f, a.z + pz),
 			fvec3(a.x + px, a.y + 0.74f, a.z + pz), fvec3(a.x - px, a.y + 0.74f, a.z - pz),
-			fvec3_scale(side, (float)face), RGBF(0.45f, 0.46f, 0.48f));
+			fvec3_scale(side, (float)face), postColour);
 }
 
 
