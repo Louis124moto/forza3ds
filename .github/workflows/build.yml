@@ -72,7 +72,7 @@ jobs:
           name: forza3ds-3dsx
           path: forza3ds.3dsx
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
       - name: Build diagnostics
         if: failure() && steps.build.outcome == 'failure'
