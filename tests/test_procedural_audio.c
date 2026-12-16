@@ -98,7 +98,7 @@ void test_procedural_audio(void)
 		p.surface = F3DS_SURFACE_ASPHALT;
 		synth_init(&s);
 		synth_render(&s, &p, samples, 22050, TEST_RATE);
-		CHECK(s.crackle == 0.0f, "rev limiter generated exhaust pops under throttle");
+		CHECKF(s.crackle == 0.0f, "rev limiter generated exhaust pops under throttle");
 	}
 
 	/* Overrun pops are allowed after lifting off at speed, and a throttle
@@ -128,11 +128,11 @@ void test_procedural_audio(void)
 			if (s.crackle > peak)
 				peak = s.crackle;
 		}
-		CHECK(peak > 0.0f, "V8 produced no exhaust pops during sustained overrun");
+		CHECKF(peak > 0.0f, "V8 produced no exhaust pops during sustained overrun");
 		p.load = 0.85f;
 		synth_render(&s, &p, &sample, 1, TEST_RATE);
-		CHECK(s.crackle == 0.0f, "exhaust pop continued after throttle re-application");
-		CHECK(s.bang == 0.0f, "anti-lag afterfire continued after throttle re-application");
+		CHECKF(s.crackle == 0.0f, "exhaust pop continued after throttle re-application");
+		CHECKF(s.bang == 0.0f, "anti-lag afterfire continued after throttle re-application");
 	}
 
 }
