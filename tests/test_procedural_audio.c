@@ -106,6 +106,7 @@ void test_procedural_audio(void)
 	{
 		F3DSSynthParams p;
 		F3DSSynth s;
+		int16_t samples[32];
 		int16_t sample;
 		float peak = 0.0f;
 		memset(&p, 0, sizeof(p));
@@ -122,8 +123,8 @@ void test_procedural_audio(void)
 		p.grounded = 1;
 		p.surface = F3DS_SURFACE_ASPHALT;
 		synth_init(&s);
-		for (int i = 0; i < 150000; ++i) {
-			synth_render(&s, &p, &sample, 1, TEST_RATE);
+		for (int i = 0; i < 150000; i += 32) {
+			synth_render(&s, &p, samples, 32, TEST_RATE);
 			if (s.crackle > peak)
 				peak = s.crackle;
 		}
