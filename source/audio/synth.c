@@ -228,8 +228,6 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		} else {
 			s->limTimer = 0.5f;
 		}
-		if (cutting && s->limiter < 0.5f && kind->pop > 0.0f)
-			s->crackle = 0.25f;
 		s->limiter = cutting ? 1.0f : 0.0f;
 		const float revN = clampf((s->rpm - p->idleRpm) / fmaxf(p->maxRpm - p->idleRpm, 1.0f), 0.0f, 1.2f);
 		const float firing = synth_firing_hz(p, s->rpm);
@@ -314,16 +312,34 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				e += n * s->knock * 6.0f * kind->clatter * (0.45f + 0.55f * load);
 				s->knock *= knockDecay;
 			}
-			/* Lifting off at speed: unburnt fuel crackles in the exhaust. */
-			if (kind->pop > 0.0f && s->load < 0.06f && s->shiftDuck < 0.05f && revN > 0.45f && s->popWait <= 0.0f && (s->rng & 8191u) == 0u) {
-				s->crackle = 1.0f;
-				s->popWait = 0.9f + 0.004f * (float)(s->rng >> 20 & 255u); /* seconds between two pops */
+			/* Overrun pops belong to closed-throttle deceleration, never to
+			 * acceleration or the rev limiter. Their character follows the
+			 * exhaust and engine parts rather than a fixed generic sample. */
+			const float overrun = clampf((0.12f - s->load) / 0.12f, 0.0f, 1.0f);
+			const float popRpm = clampf((revN - 0.35f) / 0.55f, 0.0f, 1.0f);
+			const float exhaustParts = clampf(0.65f + 0.55f * soft(p->exhaust) +
+				0.22f * soft(p->camshaft) + 0.18f * soft(p->injectors) +
+				0.10f * soft(p->pistons), 0.55f, 1.45f);
+			const float popCharacter = kind->pop * exhaustParts * popRpm;
+			const bool overrunActive = !electric && p->speed > 4.0f &&
+				overrun > 0.5f && s->shiftDuck < 0.05f && popRpm > 0.0f;
+			/* A throttle re-application cancels any pending exhaust transient
+			 * immediately; it must not leak into the next acceleration. */
+			if (!overrunActive || popCharacter <= 0.001f)
+				s->crackle = 0.0f;
+			if (overrunActive && kind->pop > 0.0f && s->popWait <= 0.0f &&
+				(s->rng & 8191u) == 0u) {
+				s->crackle = clampf(0.65f + 0.35f * popRpm, 0.0f, 1.0f);
+				/* Freer exhausts and more aggressive valve/fuel setups pop
+				 * somewhat more often, but remain intermittent. */
+				s->popWait = 0.75f + 0.75f / fmaxf(exhaustParts, 0.55f) +
+					0.35f * (1.0f - popRpm);
 			}
-			s->popWait -= 1.0f / rate;
-			if (s->crackle > 0.001f) {
-				/* A dull thump: the noise goes through a low-pass, not a hiss. */
+			s->popWait = fmaxf(0.0f, s->popWait - 1.0f / rate);
+			if (s->crackle > 0.001f && overrunActive) {
+				/* A dull exhaust thump, coloured by the installed hardware. */
 				s->lpPop += 0.09f * (n - s->lpPop);
-				e += s->lpPop * s->crackle * kind->pop * 7.0f;
+				e += s->lpPop * s->crackle * popCharacter * 7.0f;
 				s->crackle *= 1.0f - 70.0f / rate;
 			}
 			e *= level;
