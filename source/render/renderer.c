@@ -46,6 +46,7 @@ static F3DSStream *s_stream;
 static F3DSScene s_scene;
 static bool s_c3d;
 static int s_fpsLimit;
+static float s_textureBias = 0.0f;
 static uint32_t s_revision;
 static uint32_t s_customRevision;
 static FVec3 s_lastEye;
@@ -721,8 +722,18 @@ static bool target_set(int level)
 	return true;
 }
 
+/* The road keeps a finer copy: its own bias comes before the player's. */
+static void textures_bias(float bias)
+{
+	for (int id = 0; id < s_textureCount; ++id)
+		C3D_TexSetLodBias(&s_textures[id], (id == F3DS_TEX_ROAD ? -1.0f : 0.0f) + bias);
+	s_textureBias = bias;
+}
+
 void renderer_render(const F3DSView *view, int fpsLimit)
 {
+	if (view->textureBias != s_textureBias)
+		textures_bias(view->textureBias);
 	if (fpsLimit != s_fpsLimit) {
 		s_fpsLimit = fpsLimit;
 		C3D_FrameRate(fpsLimit == 60 ? 60.0f : 30.0f);

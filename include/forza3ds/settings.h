@@ -66,6 +66,8 @@ typedef struct {
 	float masterVolume, tyreVolume, windVolume; /* 0..1 */
 	int32_t soundView;     /* F3DS_SOUNDVIEW_*: where the listener sits */
 	int32_t audioQuality;  /* 0 light, 1 full: layers of fine detail in the synthesis */
+	/* Added in version 15. */
+	int32_t textureSharpness; /* 0 soft, 1 normal, 2 sharp: which mipmap level the GPU picks */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };
@@ -84,6 +86,10 @@ int settings_item_row(int page, int item);
 const char *settings_item_help(int item);
 
 enum { F3DS_HAZE_COUNT = 4 };
+enum { F3DS_TEXSHARP_COUNT = 3 };
+
+/* Mipmap bias added to the textures: positive is softer and lighter on the memory bus. */
+float settings_texture_bias(const F3DSSettings *s);
 
 /* Share of the view distance where the haze starts, and how far it closes in. */
 float settings_haze_start(const F3DSSettings *s);

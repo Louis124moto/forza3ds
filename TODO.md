@@ -639,3 +639,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Fils électriques entre poteaux voisins (3 fils, affaissement) — compilé et testé (validité/budget des secteurs), non vu sur console.
 - [x] Falaises : bandes de strates + saillie sur les pentes raides (roche, haute montagne, neige, côte), visuel seulement (pas de collision) — non vu sur console.
 - [ ] Contour (encre) des arbres solides : non fait. Les arbres solides sont dessinés dans la passe feuillage (alpha), les coques d'encre sont une autre passe ; il faut mémoriser quels arbres sont solides.
+
+## Réglages graphiques (16/12)
+- [x] Déjà présents : limiteur 30/60 FPS, compteur FPS, ombres, distances (détail proche/moyen, vue), végétation, pause au clapet fermé (app_suspend) avec son coupé (engine_audio_pause).
+- [x] Nouveau : « Netteté des textures » (douce/normale/nette) = biais de mipmap sur toutes les textures (la route garde son -1) ; réglages version 15 avec migration depuis la 14 — testé sur PC, effet visuel non vu sur console.
+- [ ] Reprise explicite après clapet (pas d'écran « appuie pour reprendre » en plus de l'écran Pause) : l'écran Pause déjà affiché fait office de reprise.
