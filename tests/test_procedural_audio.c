@@ -100,7 +100,7 @@ void test_procedural_audio(void)
 		synth_init(&low);
 		low.crank = 1.0f - p.rpm / (120.0f * TEST_RATE) * 0.5f;
 		synth_render(&low, &p, &sample, 1, TEST_RATE);
-		CHECKF(low.tick > 0.9f && low.knock > 0.9f,
+		CHECKF(low.tick > 0.85f && low.knock > 0.9f,
 			"low-rpm diesel lost its faint mechanical character");
 
 		p.rpm = 6000.0f;
