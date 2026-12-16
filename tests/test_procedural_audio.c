@@ -83,7 +83,7 @@ void test_procedural_audio(void)
 	{
 		F3DSSynthParams p;
 		F3DSSynth s;
-		int16_t sample;
+		static int16_t samples[22050];
 		memset(&p, 0, sizeof(p));
 		p.active = true;
 		p.engineType = F3DS_ENGINE_V8;
@@ -97,7 +97,7 @@ void test_procedural_audio(void)
 		p.grounded = 1;
 		p.surface = F3DS_SURFACE_ASPHALT;
 		synth_init(&s);
-		synth_render(&s, &p, &sample, 22050, TEST_RATE);
+		synth_render(&s, &p, samples, 22050, TEST_RATE);
 		CHECK(s.crackle == 0.0f, "rev limiter generated exhaust pops under throttle");
 	}
 
