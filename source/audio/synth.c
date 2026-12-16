@@ -266,9 +266,14 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 					const float cyl = 1.0f + 0.07f * ((float)((j * 37 + 11) & 15) - 7.5f) * (1.0f / 7.5f);
 					const float amp = (0.30f + 0.70f * load) * (1.0f + 0.35f * pistons) * (1.0f + jitter * n) * cyl;
 					s->exc[bank[j]] += amp * bankGain[bank[j]];
-					s->tick = 1.0f;
-					if (kind->clatter > 0.0f)
-						s->knock = 1.0f;
+					/* Mechanical ticking is only faintly audible at low revs.
+					 * It fades out completely before the engine reaches its upper range. */
+					const float clatterFade = 1.0f - clampf(revN / 0.45f, 0.0f, 1.0f);
+					if (clatterFade > 0.0f) {
+						s->tick = clatterFade;
+						if (kind->clatter > 0.0f)
+							s->knock = clatterFade;
+					}
 				}
 				if (breathe)
 					s->intakeExc += (0.20f + load) * (0.25f + intake * 1.3f) * (1.0f + 0.5f * jitter * n);
@@ -303,13 +308,14 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			const float nr = s->lpRough * 3.0f;
 			e += nr * (x0 + x1) * (0.05f + load * (0.06f + 0.45f * intake));
 			e += nr * (kind->rasp * revN * revN + 0.5f * pistons) * (x0 + x1 + 0.05f) * (0.55f + 0.9f * load);
-			/* Injector and valve tick, and the diesel's knock at every stroke. */
+			/* Keep injector/valvetrain noise subtle; the main firing pulse carries
+			 * the engine character. Diesel knock is also heavily restrained. */
 			if (s->tick > 0.001f) {
-				e += s->lpRough * 3.0f * s->tick * (0.03f + 5.0f * injectors) * (0.5f + revN);
+				e += s->lpRough * 0.06f * s->tick * (0.03f + 5.0f * injectors) * (0.5f + revN);
 				s->tick *= tickDecay;
 			}
 			if (s->knock > 0.001f) {
-				e += n * s->knock * 6.0f * kind->clatter * (0.45f + 0.55f * load);
+				e += n * s->knock * 0.02f * kind->clatter * (0.45f + 0.55f * load);
 				s->knock *= knockDecay;
 			}
 			/* Overrun pops belong to closed-throttle deceleration, never to
