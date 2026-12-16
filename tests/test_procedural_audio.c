@@ -78,6 +78,39 @@ void test_procedural_audio(void)
 		render_voice(&cabin, changed);
 		CHECKF(differs(base, changed), "engine %d has identical interior/exterior", type);
 	}
+	/* Mechanical ticking is barely present at idle and is not triggered
+	 * once the engine reaches the upper half of its rev range. */
+	{
+		F3DSSynthParams p;
+		F3DSSynth low, high;
+		int16_t sample;
+		memset(&p, 0, sizeof(p));
+		p.active = true;
+		p.engineType = F3DS_ENGINE_DIESEL;
+		p.cylinders = 4;
+		p.idleRpm = 650.0f;
+		p.maxRpm = 7600.0f;
+		p.load = 0.5f;
+		p.displacementLitres = 2.0f;
+		p.engineVolume = 1.0f;
+		p.grounded = 1;
+		p.surface = F3DS_SURFACE_ASPHALT;
+
+		p.rpm = 700.0f;
+		synth_init(&low);
+		low.crank = 1.0f - p.rpm / (120.0f * TEST_RATE) * 0.5f;
+		synth_render(&low, &p, &sample, 1, TEST_RATE);
+		CHECKF(low.tick > 0.9f && low.knock > 0.9f,
+			"low-rpm diesel lost its faint mechanical character");
+
+		p.rpm = 6000.0f;
+		synth_init(&high);
+		high.crank = 1.0f - p.rpm / (120.0f * TEST_RATE) * 0.5f;
+		synth_render(&high, &p, &sample, 1, TEST_RATE);
+		CHECKF(high.tick == 0.0f && high.knock == 0.0f,
+			"mechanical clatter is still triggered at high rpm");
+	}
+
 	/* The rev limiter may cut combustion, but it must never create exhaust
 	 * pops while the driver is holding the throttle. */
 	{
