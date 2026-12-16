@@ -78,4 +78,60 @@ void test_procedural_audio(void)
 		render_voice(&cabin, changed);
 		CHECKF(differs(base, changed), "engine %d has identical interior/exterior", type);
 	}
+	/* The rev limiter may cut combustion, but it must never create exhaust
+	 * pops while the driver is holding the throttle. */
+	{
+		F3DSSynthParams p;
+		F3DSSynth s;
+		int16_t sample;
+		memset(&p, 0, sizeof(p));
+		p.active = true;
+		p.engineType = F3DS_ENGINE_V8;
+		p.cylinders = 8;
+		p.rpm = p.maxRpm = 7600.0f;
+		p.idleRpm = 650.0f;
+		p.load = 1.0f;
+		p.speed = 25.0f;
+		p.displacementLitres = 5.0f;
+		p.engineVolume = 1.0f;
+		p.grounded = 1;
+		p.surface = F3DS_SURFACE_ASPHALT;
+		synth_init(&s);
+		synth_render(&s, &p, &sample, 22050, TEST_RATE);
+		CHECK(s.crackle == 0.0f, "rev limiter generated exhaust pops under throttle");
+	}
+
+	/* Overrun pops are allowed after lifting off at speed, and a throttle
+	 * re-application must cancel the remaining transient immediately. */
+	{
+		F3DSSynthParams p;
+		F3DSSynth s;
+		int16_t sample;
+		float peak = 0.0f;
+		memset(&p, 0, sizeof(p));
+		p.active = true;
+		p.engineType = F3DS_ENGINE_V8;
+		p.cylinders = 8;
+		p.rpm = 5600.0f;
+		p.idleRpm = 650.0f;
+		p.maxRpm = 7600.0f;
+		p.load = 0.0f;
+		p.speed = 25.0f;
+		p.displacementLitres = 5.0f;
+		p.engineVolume = 1.0f;
+		p.grounded = 1;
+		p.surface = F3DS_SURFACE_ASPHALT;
+		synth_init(&s);
+		for (int i = 0; i < 150000; ++i) {
+			synth_render(&s, &p, &sample, 1, TEST_RATE);
+			if (s.crackle > peak)
+				peak = s.crackle;
+		}
+		CHECK(peak > 0.0f, "V8 produced no exhaust pops during sustained overrun");
+		p.load = 0.85f;
+		synth_render(&s, &p, &sample, 1, TEST_RATE);
+		CHECK(s.crackle == 0.0f, "exhaust pop continued after throttle re-application");
+		CHECK(s.bang == 0.0f, "anti-lag afterfire continued after throttle re-application");
+	}
+
 }
