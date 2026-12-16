@@ -100,6 +100,30 @@ void catalog_custom_visual(int car, const float lo[3], const float hi[3], const 
 	F3DSCarVisual *out);
 void catalog_default_wheels(int car, F3DSWheelTune *out);
 
+/* The "paint" number of a car holds more than the colour: bits 0-7 the colour,
+ * 8-9 the finish, 10-11 the body kit, 12-14 the vinyl, 15-17 its colour. */
+#define F3DS_FINISH_COUNT 4   /* gloss, matte, metallic, pearl */
+#define F3DS_BODYKIT_COUNT 4  /* stock, sport, race, extreme */
+#define F3DS_VINYL_COUNT 6    /* none, centre stripes, twin lines, side stripe, race number, bonnet and roof */
+#define F3DS_VINYL_COLORS 8
+#define F3DS_PAINT_MASK 0x3FFFFu
+int paint_base(int paint);
+int paint_finish(int paint);
+int paint_bodykit(int paint);
+int paint_vinyl(int paint);
+int paint_vinyl_color(int paint);
+int paint_pack(int base, int finish, int bodykit, int vinyl, int vinylColor);
+bool paint_valid(int paint);
+const char *look_finish_name(int finish);
+const char *look_bodykit_name(int level);
+const char *look_vinyl_name(int vinyl);
+const char *look_vinyl_color_name(int color);
+void look_vinyl_color(int color, float rgb[3]);
+/* Money of changing the look from one paint number to another: each part that
+ * changes is paid, the old one resold at half price. The colour itself is
+ * paid apart (career_paint_price). */
+int look_swap_cost(int from, int to);
+
 const char *catalog_paint_name(int paint);
 void catalog_paint_color(int paint, float rgb[3]);
 const char *catalog_rim_name(int rim);

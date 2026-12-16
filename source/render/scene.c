@@ -464,6 +464,77 @@ static void add_bodywork(Ctx *c, F3DSMaterial material, F3DSRange range, const C
 	add_static(c, material, range, body, tint, flags);
 }
 
+/* The finish of the paint: matte is lit and dull, metallic is darker and mirrors the sky, pearl is
+ * lighter with a cool and warm sheen. Returns the material to draw the bodywork with. */
+static F3DSMaterial finish_paint(int paint, float rgb[3])
+{
+	switch (paint_finish(paint)) {
+	case 1:
+		for (int i = 0; i < 3; ++i)
+			rgb[i] *= 0.90f;
+		return F3DS_MAT_TRIM;
+	case 2:
+		for (int i = 0; i < 3; ++i)
+			rgb[i] *= 0.70f;
+		return F3DS_MAT_PAINT;
+	case 3:
+		rgb[0] = fminf(rgb[0] * 0.88f + 0.10f, 1.0f);
+		rgb[1] = fminf(rgb[1] * 0.86f + 0.07f, 1.0f);
+		rgb[2] = fminf(rgb[2] * 0.92f + 0.13f, 1.0f);
+		return F3DS_MAT_PAINT;
+	default:
+		return F3DS_MAT_PAINT;
+	}
+}
+
+static void kit_box(Ctx *c, const C3D_Mtx *body, float cx, float cy, float cz, float hx, float hy, float hz,
+	F3DSMaterial material, const float tint[4], int flags)
+{
+	C3D_Mtx model;
+	Mtx_Copy(&model, body);
+	Mtx_Translate(&model, cx, cy, cz, true);
+	Mtx_Scale(&model, hx, hy, hz);
+	add_static(c, material, c->m->box, &model, tint, flags);
+}
+
+/* The body kit of a level, drawn as boxes scaled onto the car: a splitter and a duck tail, then skirts, a
+ * diffuser and a wing, then canards, a vent and a second wing element. */
+static void add_bodykit(Ctx *c, const F3DSCarVisual *vis, const F3DSVehicleDef *def, int level, const C3D_Mtx *body,
+	const float paint[4], int flags)
+{
+	if (level <= 0 || !c->m->box.count)
+		return;
+	static const float carbon[4] = { 0.06f, 0.06f, 0.07f, 1.0f };
+	const float w = vis->halfWidth, l = vis->halfLength, f = vis->floorY;
+	const float tailTop = vis->beltY - vis->tailDrop, hoodTop = vis->beltY - vis->noseDrop;
+	const float axle = def ? def->wheelBase * 0.5f : l * 0.6f;
+	const F3DSMaterial dark = F3DS_MAT_TRIM, painted = F3DS_MAT_PAINT;
+	kit_box(c, body, 0.0f, f + 0.03f, l - 0.02f, w * 0.93f, 0.025f, 0.20f, dark, carbon, flags);
+	if (level == 1) {
+		kit_box(c, body, 0.0f, tailTop + 0.05f, -l + 0.22f, w * 0.78f, 0.022f, 0.12f, painted, paint, flags);
+		return;
+	}
+	const float skirt = fmaxf(axle - (def ? def->wheelRadius : 0.33f) - 0.22f, 0.3f);
+	for (int s = -1; s <= 1; s += 2) {
+		const float x = (float)s;
+		kit_box(c, body, x * (w + 0.025f), f + 0.08f, 0.0f, 0.03f, 0.06f, skirt, dark, carbon, flags);
+		kit_box(c, body, x * w * 0.45f, f + 0.09f, -l + 0.05f, 0.015f, 0.07f, 0.16f, dark, carbon, flags);
+		kit_box(c, body, x * w * 0.45f, tailTop + 0.18f, -l + 0.30f, 0.02f, 0.18f, 0.05f, dark, carbon, flags);
+		kit_box(c, body, x * w * 0.92f, tailTop + 0.34f, -l + 0.28f, 0.012f, 0.10f, 0.19f, painted, paint, flags);
+	}
+	kit_box(c, body, 0.0f, f + 0.09f, -l + 0.05f, 0.015f, 0.07f, 0.16f, dark, carbon, flags);
+	kit_box(c, body, 0.0f, tailTop + 0.36f, -l + 0.28f, w * 0.90f, 0.018f, 0.15f, painted, paint, flags);
+	if (level == 2)
+		return;
+	kit_box(c, body, 0.0f, f + 0.02f, l + 0.05f, w * 1.0f, 0.015f, 0.26f, dark, carbon, flags);
+	for (int s = -1; s <= 1; s += 2)
+		kit_box(c, body, (float)s * w * 0.88f, f + 0.20f, l - 0.10f, 0.12f, 0.012f, 0.06f, dark, carbon, flags);
+	kit_box(c, body, 0.0f, hoodTop + 0.012f, lerpf(vis->cabinFront, l, 0.5f), w * 0.28f, 0.012f, 0.22f, dark, carbon, flags);
+	kit_box(c, body, 0.0f, tailTop + 0.47f, -l + 0.30f, w * 0.90f, 0.014f, 0.10f, painted, paint, flags);
+	if (!catalog_open_top(vis))
+		kit_box(c, body, 0.0f, vis->roofY + 0.045f, vis->roofFront - 0.5f, 0.12f, 0.04f, 0.20f, dark, carbon, flags);
+}
+
 /* "flags" mirrors the whole car for the workshop floor. */
 static void add_car(Ctx *c, int flags)
 {
@@ -472,6 +543,7 @@ static void add_car(Ctx *c, int flags)
 	const F3DSCarMesh *cm = car_mesh(c, v->carId);
 	float rgb[3], paint[4], rim[4];
 	catalog_paint_color(v->paint, rgb);
+	const F3DSMaterial bodyMaterial = finish_paint(v->paint, rgb);
 	tint3(paint, rgb);
 	catalog_rim_color(v->rim, rgb);
 	tint3(rim, rgb);
@@ -527,7 +599,14 @@ static void add_car(Ctx *c, int flags)
 	C3D_Mtx body;
 	body_matrix(c, &base, &body);
 	const int dents = v->showDamage && v->state && !v->garageScene ? v->state->dentCount : 0;
-	add_bodywork(c, F3DS_MAT_PAINT, cm->paint, &body, paint, flags, dents);
+	add_bodywork(c, bodyMaterial, cm->paint, &body, paint, flags, dents);
+	if (paint_vinyl(v->paint) > 0 && paint_vinyl(v->paint) < F3DS_VINYL_COUNT) {
+		float vrgb[3], vtint[4];
+		look_vinyl_color(paint_vinyl_color(v->paint), vrgb);
+		tint3(vtint, vrgb);
+		add_static(c, F3DS_MAT_TRIM, cm->vinyl[paint_vinyl(v->paint)], &body, vtint, flags);
+	}
+	add_bodykit(c, vis, v->def, paint_bodykit(v->paint), &body, paint, flags);
 	add_bodywork(c, F3DS_MAT_TRIM, cm->trim, &body, WHITE, flags, dents);
 	add_bodywork(c, F3DS_MAT_GLASS, cm->glass, &body, WHITE, flags, dents);
 	add_bodywork(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags, dents);

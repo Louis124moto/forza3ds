@@ -620,3 +620,13 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [ ] À voir sur console : rendu des couleurs (automne/neige), coût de la reconstruction des secteurs au changement d'étape, flocons.
 - [x] Arbres 3D proches par saison (6 étapes/saison) : feuillus sans feuilles l'hiver (tronc + 5 branches + brindilles, chute arbre par arbre), cerisiers roses au printemps, roux l'automne.
 - [ ] Non fait : arbres lointains (billboards) restent teintés, pas de neige sur les routes.
+
+## Visuels d'amélioration (16/12)
+- [x] Numéro de peinture enrichi (bits : couleur, finition, kit carrosserie, vinyle, couleur du vinyle) ; sauvegardes existantes compatibles.
+- [x] Finitions : brillante, mate, métallisée, nacrée (matériau et teinte du corps).
+- [x] Kits carrosserie 3 niveaux (boîtes mises à l'échelle sur la voiture) : sport (splitter + becquet), course (jupes, diffuseur, aileron GT), extrême (canards, évent de capot, 2e élément d'aileron, déflecteur de toit).
+- [x] Vinyles : bandes centrales, doubles filets, bande latérale, numéro de course, capot et toit ; 8 couleurs ; suivent la carrosserie.
+- [x] Atelier : 6 lignes sur la page Apparence ; en carrière chaque pièce est payée et revendue à 50 %.
+- [x] Tests PC : 3 005 553 contrôles, 0 échec. Mémoire des maillages fixes 136 000 -> 140 000 sommets.
+- [ ] À juger à l'œil sur console/émulateur : positions des kits sur chaque voiture, décalques (z-fighting possible), finitions.
+- [ ] Non fait : kits/vinyles sur les voitures adverses et sur les carrosseries importées (OBJ).

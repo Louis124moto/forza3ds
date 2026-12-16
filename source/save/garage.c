@@ -125,7 +125,7 @@ static bool unpack(const Record *records, const int32_t *engines, int count, int
 			garage_set_engine(g, i, fitted - 1);
 		F3DSVehicleDef *d = &g->def[i];
 		if (legacy && engine_is_electric(d->engineType)) {
-			if (r->paint < 0 || r->paint >= F3DS_PAINT_COUNT || r->rim < 0 || r->rim >= F3DS_RIM_COUNT)
+			if (!paint_valid(r->paint) || r->rim < 0 || r->rim >= F3DS_RIM_COUNT)
 				return false;
 			g->paint[i] = r->paint;
 			g->rim[i] = r->rim;
@@ -148,7 +148,7 @@ static bool unpack(const Record *records, const int32_t *engines, int count, int
 		parts_apply(d, parts);
 		/* The rim number holds the chassis kits in its upper bits. */
 		const int32_t rim = r->rim & 0xFF;
-		if (!vehicle_def_valid(d) || r->paint < 0 || r->paint >= F3DS_PAINT_COUNT ||
+		if (!vehicle_def_valid(d) || !paint_valid(r->paint) ||
 		    r->rim < 0 || rim >= F3DS_RIM_COUNT)
 			return false;
 		g->paint[i] = r->paint;

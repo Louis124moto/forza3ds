@@ -8,7 +8,7 @@
 #include "meshbuild.h"
 #include "objmodel.h"
 
-#define F3DS_MESH_CAPACITY 136000u
+#define F3DS_MESH_CAPACITY 140000u
 /* Room after the fixed meshes for imported bodies (two large ones). */
 #define F3DS_IMPORT_CAPACITY 24000u
 #define F3DS_MESH_TOTAL (F3DS_MESH_CAPACITY + F3DS_IMPORT_CAPACITY)
@@ -25,6 +25,7 @@ typedef struct {
 	F3DSRange cockpitGlow; /* instruments */
 	F3DSRange steering;    /* wheel centred on the origin, facing -Z */
 	F3DSRange parkedWheels;/* the four wheels at rest, for parked cars */
+	F3DSRange vinyl[F3DS_VINYL_COUNT]; /* flat decals following the body (0: none), drawn in the vinyl colour */
 	/* Box around the body, used to grow its black outline evenly. */
 	float centre[3], half[3];
 } F3DSCarMesh;
@@ -42,6 +43,7 @@ typedef struct {
 	F3DSCarMesh cars[F3DS_CAR_COUNT];
 	F3DSCarMesh stock[F3DS_CAR_COUNT]; /* as built, before any imported body */
 	F3DSRange tyre, rim;   /* unit radius and half width, axle along X */
+	F3DSRange box;         /* unit cube, half extent 1: body kits are boxes scaled onto the car */
 	F3DSRange needle;      /* unit length along +Y, facing -Z */
 	F3DSRange blob;        /* soft disc, unit half extents in X and Z */
 	F3DSRange beam;        /* head light patch ahead of the car */

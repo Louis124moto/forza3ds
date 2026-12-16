@@ -495,10 +495,72 @@ static const float s_rims[F3DS_RIM_COUNT][3] = {
 	{ 0.66f, 0.68f, 0.72f }, { 0.20f, 0.20f, 0.22f }, { 0.82f, 0.64f, 0.18f }, { 0.94f, 0.94f, 0.94f },
 };
 
-const char *catalog_paint_name(int p) { return s_paintNames[(unsigned)p < F3DS_PAINT_COUNT ? p : 0]; }
+int paint_base(int p) { return p & 0xFF; }
+int paint_finish(int p) { return (p >> 8) & 3; }
+int paint_bodykit(int p) { return (p >> 10) & 3; }
+int paint_vinyl(int p) { return (p >> 12) & 7; }
+int paint_vinyl_color(int p) { return (p >> 15) & 7; }
+int paint_pack(int base, int finish, int bodykit, int vinyl, int vinylColor)
+{
+	return (base & 0xFF) | (finish & 3) << 8 | (bodykit & 3) << 10 | (vinyl & 7) << 12 | (vinylColor & 7) << 15;
+}
+bool paint_valid(int p)
+{
+	return p >= 0 && (p & ~(int)F3DS_PAINT_MASK) == 0 && paint_base(p) < F3DS_PAINT_COUNT &&
+		paint_vinyl(p) < F3DS_VINYL_COUNT;
+}
+const char *look_finish_name(int f)
+{
+	static const char *const n[F3DS_FINISH_COUNT] = { "Brillante", "Mate", "Métallisée", "Nacrée" };
+	return n[(unsigned)f < F3DS_FINISH_COUNT ? f : 0];
+}
+const char *look_bodykit_name(int l)
+{
+	static const char *const n[F3DS_BODYKIT_COUNT] = { "Origine", "Sport", "Course", "Extrême" };
+	return n[(unsigned)l < F3DS_BODYKIT_COUNT ? l : 0];
+}
+const char *look_vinyl_name(int v)
+{
+	static const char *const n[F3DS_VINYL_COUNT] = { "Aucun", "Bandes centrales", "Doubles filets", "Bande latérale",
+		"Numéro de course", "Capot et toit" };
+	return n[(unsigned)v < F3DS_VINYL_COUNT ? v : 0];
+}
+static const float s_vinylColors[F3DS_VINYL_COLORS][3] = {
+	{ 0.95f, 0.95f, 0.93f }, { 0.05f, 0.05f, 0.06f }, { 0.85f, 0.08f, 0.08f }, { 0.96f, 0.80f, 0.10f },
+	{ 0.10f, 0.24f, 0.80f }, { 0.97f, 0.45f, 0.06f }, { 0.08f, 0.55f, 0.20f }, { 0.68f, 0.70f, 0.74f } };
+const char *look_vinyl_color_name(int c)
+{
+	static const char *const n[F3DS_VINYL_COLORS] = { "Blanc", "Noir", "Rouge", "Jaune", "Bleu", "Orange", "Vert", "Argent" };
+	return n[(unsigned)c < F3DS_VINYL_COLORS ? c : 0];
+}
+void look_vinyl_color(int c, float rgb[3])
+{
+	memcpy(rgb, s_vinylColors[(unsigned)c < F3DS_VINYL_COLORS ? c : 0], sizeof(float) * 3);
+}
+static int part_price(int kind, int level)
+{
+	static const int finish[F3DS_FINISH_COUNT] = { 0, 1500, 4000, 9000 };
+	static const int kit[F3DS_BODYKIT_COUNT] = { 0, 6000, 14000, 30000 };
+	static const int vinyl[F3DS_VINYL_COUNT] = { 0, 1200, 1500, 1800, 2400, 3000 };
+	if (kind == 0) return finish[(unsigned)level < F3DS_FINISH_COUNT ? level : 0];
+	if (kind == 1) return kit[(unsigned)level < F3DS_BODYKIT_COUNT ? level : 0];
+	return vinyl[(unsigned)level < F3DS_VINYL_COUNT ? level : 0];
+}
+int look_swap_cost(int from, int to)
+{
+	const int a[3] = { paint_finish(from), paint_bodykit(from), paint_vinyl(from) };
+	const int b[3] = { paint_finish(to), paint_bodykit(to), paint_vinyl(to) };
+	int cost = 0;
+	for (int k = 0; k < 3; ++k)
+		if (a[k] != b[k])
+			cost += part_price(k, b[k]) - part_price(k, a[k]) / 2;
+	return cost;
+}
+const char *catalog_paint_name(int p) { p = paint_base(p); return s_paintNames[(unsigned)p < F3DS_PAINT_COUNT ? p : 0]; }
 const char *catalog_rim_name(int r) { return s_rimNames[(unsigned)r < F3DS_RIM_COUNT ? r : 0]; }
 void catalog_paint_color(int p, float rgb[3])
 {
+	p = paint_base(p);
 	memcpy(rgb, s_paints[(unsigned)p < F3DS_PAINT_COUNT ? p : 0], sizeof(float) * 3);
 }
 void catalog_rim_color(int r, float rgb[3])

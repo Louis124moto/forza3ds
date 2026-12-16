@@ -40,6 +40,7 @@ int main(void)
 	test_race();
 	test_objmodel(dir);
 	test_career(dir);
+	test_look(dir);
 	test_events(dir);
 	test_worldcache(dir);
 	test_wreck_placement();

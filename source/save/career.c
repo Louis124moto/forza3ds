@@ -362,7 +362,8 @@ static int64_t purchase(const F3DSCareer *c, int car, const F3DSGarage *before, 
 	for (int k = 0; k < KIT_COUNT; ++k)
 		if (before->kit[car][k] != after->kit[car][k])
 			cost += kit_swap_cost(k, before->kit[car][k], after->kit[car][k]);
-	const int paint = after->paint[car], rim = after->rim[car];
+	const int paint = paint_base(after->paint[car]), rim = after->rim[car];
+	cost += look_swap_cost(before->paint[car], after->paint[car]);
 	if (!(c->d.paintOwned >> paint & 1u)) {
 		cost += career_paint_price();
 		grant->paintOwned |= 1u << paint;

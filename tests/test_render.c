@@ -105,6 +105,20 @@ static void geometry(void)
 			c->cockpitPaint, c->cockpitTrim, c->cockpitGlow, c->steering, c->parkedWheels };
 		for (unsigned r = 0; r < sizeof(parts) / sizeof(parts[0]); ++r)
 			CHECKF(parts[r].count && inside(parts[r]), "car %d part %u", i, r);
+		/* Decals: flat quads on the bodywork, within its box. */
+		{
+			const F3DSCarVisual *vz = catalog_visual(i);
+			int stray = 0;
+			for (int k = 1; k < F3DS_VINYL_COUNT; ++k) {
+				CHECKF(c->vinyl[k].count && inside(c->vinyl[k]), "car %d vinyl %d", i, k);
+				for (uint32_t q = 0; q < c->vinyl[k].count; ++q) {
+					const F3DSVertex *p = &s_buffer[c->vinyl[k].start + q];
+					stray += fabsf(p->x) > vz->halfWidth + 0.03f || fabsf(p->z) > vz->halfLength + 0.03f ||
+						p->y < 0.0f || p->y > vz->roofY + 0.06f;
+				}
+			}
+			CHECKF(stray == 0, "car %d: %d decal vertices outside", i, stray);
+		}
 		/* Bodies stay within the collision footprint. */
 		const F3DSCarVisual *v = catalog_visual(i);
 		int outside = 0;
@@ -782,6 +796,33 @@ static void scenes(void)
 	}
 	CHECK(gates >= 1);
 	CHECKF(more >= paints + 2, "other cars: %d paint draws, was %d", more, paints);
+	/* The look of the player's car: finish, decal and body kit add draws, all valid. */
+	v.raceGate = false;
+	v.otherCount = 0;
+	s_scene.fx = NULL;
+	s_scene.fxCapacity = s_scene.fxCount = 0;
+	const int paint0 = v.paint;
+	int plainDraws = 0;
+	for (int level = 0; level < F3DS_BODYKIT_COUNT; ++level) {
+		v.paint = paint_pack(paint_base(paint0), 0, level, 0, 0);
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+		check_scene();
+		if (level == 0)
+			plainDraws = s_scene.count;
+		else
+			CHECKF(s_scene.count > plainDraws, "kit %d: %d draws, plain %d", level, s_scene.count, plainDraws);
+	}
+	for (int vinyl = 1; vinyl < F3DS_VINYL_COUNT; ++vinyl) {
+		v.paint = paint_pack(paint_base(paint0), 2, 0, vinyl, 3);
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+		check_scene();
+		CHECK(s_scene.count == plainDraws + 1);
+	}
+	v.paint = paint_pack(paint_base(paint0), 1, 0, 0, 0); /* matte: the body goes through the plain material */
+	scene_build(&s_scene, &s_meshes, &s_stream, &v);
+	check_scene();
+	CHECK(s_scene.count == plainDraws);
+	v.paint = paint0;
 	v.raceGate = false;
 	v.otherCount = 0;
 	s_scene.fx = NULL;

@@ -14,7 +14,7 @@ enum { G_MODE, G_COUNT_GEARS, G_FINAL, G_RATIO, G_COUNT = G_RATIO + F3DS_MAX_GEA
 enum { D_SPLIT, D_FRONT, D_CENTER, D_REAR, D_COUNT };
 enum { S_COUNT = 8 };
 enum { T_TYPE, T_GRIP, T_BRAKE, T_BIAS, T_HAND, T_COUNT };
-enum { L_PAINT, L_RIM, L_COUNT };
+enum { L_PAINT, L_FINISH, L_BODYKIT, L_VINYL, L_VCOLOR, L_RIM, L_COUNT };
 enum { KT_COUNT = KIT_COUNT + 1 }; /* the kits, then the performance index */
 
 int workshop_item_count(F3DSWorkshopPage page)
@@ -104,6 +104,10 @@ void workshop_item_text(const F3DSGarage *g, F3DSWorkshopPage page, int item, ch
 		break;
 	case F3DS_PAGE_LOOK:
 		if (item == L_PAINT) snprintf(out, size, "Peinture : %s", catalog_paint_name(g->paint[car]));
+		else if (item == L_FINISH) snprintf(out, size, "Finition : %s", look_finish_name(paint_finish(g->paint[car])));
+		else if (item == L_BODYKIT) snprintf(out, size, "Kit carrosserie : %s", look_bodykit_name(paint_bodykit(g->paint[car])));
+		else if (item == L_VINYL) snprintf(out, size, "Vinyle : %s", look_vinyl_name(paint_vinyl(g->paint[car])));
+		else if (item == L_VCOLOR) snprintf(out, size, "Couleur du vinyle : %s", look_vinyl_color_name(paint_vinyl_color(g->paint[car])));
 		else if (item == L_RIM) snprintf(out, size, "Jantes : %s", catalog_rim_name(g->rim[car]));
 		break;
 	default:
@@ -203,8 +207,17 @@ bool workshop_adjust(F3DSGarage *g, F3DSWorkshopPage page, int item, int dir)
 		}
 		break;
 	case F3DS_PAGE_LOOK:
-		if (item == L_PAINT) g->paint[car] = (g->paint[car] + dir + F3DS_PAINT_COUNT) % F3DS_PAINT_COUNT;
-		else g->rim[car] = (g->rim[car] + dir + F3DS_RIM_COUNT) % F3DS_RIM_COUNT;
+		if (item < L_RIM) {
+			const int p = g->paint[car];
+			int base = paint_base(p), finish = paint_finish(p), kit = paint_bodykit(p), vinyl = paint_vinyl(p),
+				vc = paint_vinyl_color(p);
+			if (item == L_PAINT) base = (base + dir + F3DS_PAINT_COUNT) % F3DS_PAINT_COUNT;
+			else if (item == L_FINISH) finish = (finish + dir + F3DS_FINISH_COUNT) % F3DS_FINISH_COUNT;
+			else if (item == L_BODYKIT) kit = (kit + dir + F3DS_BODYKIT_COUNT) % F3DS_BODYKIT_COUNT;
+			else if (item == L_VINYL) vinyl = (vinyl + dir + F3DS_VINYL_COUNT) % F3DS_VINYL_COUNT;
+			else vc = (vc + dir + F3DS_VINYL_COLORS) % F3DS_VINYL_COLORS;
+			g->paint[car] = paint_pack(base, finish, kit, vinyl, vc);
+		} else g->rim[car] = (g->rim[car] + dir + F3DS_RIM_COUNT) % F3DS_RIM_COUNT;
 		break;
 	default:
 		break;

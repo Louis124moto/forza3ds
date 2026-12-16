@@ -396,6 +396,78 @@ static void car_exterior(F3DSBuilder *b, F3DSCarMesh *m, int car)
 	m->tails = mb_since(b, start);
 }
 
+/* Decals that follow the bodywork: stripes along the top, a side stripe, race numbers, a painted
+ * bonnet and roof. Flat quads a hair above the surface, white (the colour is the tint). */
+static void car_vinyl(F3DSBuilder *b, F3DSCarMesh *m, int car)
+{
+	const F3DSCarVisual *v = catalog_visual(car);
+	const float w = v->halfWidth, l = v->halfLength, belt = v->beltY, roof = v->roofY;
+	const bool open = catalog_open_top(v);
+	Slice s[SLICES];
+	body_slices(v, s);
+	const float lift = 0.012f;
+	/* Stripes of a given width across the deck, centred at x0. The deck is followed station by station;
+	 * the cabin is crossed on the roof. */
+	for (int kind = 1; kind < F3DS_VINYL_COUNT; ++kind) {
+		const uint32_t start = b->count;
+		if (kind == 1 || kind == 2) {
+			const int stripes = kind == 1 ? 2 : 2;
+			for (int k = 0; k < stripes; ++k) {
+				const float centre = kind == 1 ? (k ? 0.10f : -0.10f) * w : (k ? 0.58f : -0.58f) * w;
+				const float half = kind == 1 ? 0.085f * w : 0.028f * w;
+				for (int i = 0; i + 1 < SLICES; ++i) {
+					if (s[i + 1].z - s[i].z < 0.01f)
+						continue;
+					/* The cabin is covered by the roof panel: skip decks under it. */
+					if (!open && s[i].z >= v->cabinRear - 0.01f && s[i + 1].z <= v->cabinFront + 0.01f)
+						continue;
+					mb_quad(b, V3(centre - half, s[i].yTop + lift, s[i].z), V3(centre + half, s[i].yTop + lift, s[i].z),
+						V3(centre + half, s[i + 1].yTop + lift, s[i + 1].z), V3(centre - half, s[i + 1].yTop + lift, s[i + 1].z),
+						F3DS_UP, WHITE);
+				}
+				if (!open)
+					mb_quad(b, V3(centre - half, roof + lift, v->roofRear), V3(centre + half, roof + lift, v->roofRear),
+						V3(centre + half, roof + lift, v->roofFront), V3(centre - half, roof + lift, v->roofFront), F3DS_UP, WHITE);
+			}
+		} else if (kind == 3) {
+			for (int side = -1; side <= 1; side += 2) {
+				const float x = (float)side * (w + 0.014f);
+				mb_quad(b, V3(x, belt - 0.20f, -l * 0.82f), V3(x, belt - 0.20f, l * 0.82f), V3(x, belt - 0.08f, l * 0.82f),
+					V3(x, belt - 0.08f, -l * 0.82f), V3((float)side, 0, 0), WHITE);
+				mb_quad(b, V3(x, belt - 0.045f, -l * 0.82f), V3(x, belt - 0.045f, l * 0.82f), V3(x, belt - 0.025f, l * 0.82f),
+					V3(x, belt - 0.025f, -l * 0.82f), V3((float)side, 0, 0), WHITE);
+			}
+		} else if (kind == 4) {
+			/* A disc on each door and one on the bonnet. */
+			const float zc = lerpf(v->cabinRear, v->cabinFront, 0.55f), yc = lerpf(s[3].yBottom, belt, 0.55f), r = 0.20f;
+			for (int side = -1; side <= 1; side += 2) {
+				const float x = (float)side * (w + 0.016f);
+				for (int i = 0; i < 8; ++i) {
+					const float a0 = 2.0f * F3DS_PI * (float)i / 8.0f, a1 = 2.0f * F3DS_PI * (float)(i + 1) / 8.0f;
+					const FVec3 tri[3] = { V3(x, yc, zc), V3(x, yc + sinf(a0) * r, zc + cosf(a0) * r),
+						V3(x, yc + sinf(a1) * r, zc + cosf(a1) * r) };
+					FVec3 t2[3] = { tri[0], side > 0 ? tri[1] : tri[2], side > 0 ? tri[2] : tri[1] };
+					mb_tri(b, t2, NULL, V3((float)side, 0, 0), WHITE);
+				}
+			}
+		} else {
+			/* Bonnet and roof in one colour, with a thin border left in body paint. */
+			const float edge = 0.10f * w;
+			for (int i = 3; i + 1 < SLICES; ++i) {
+				if (s[i + 1].z - s[i].z < 0.01f || s[i].z < v->cabinFront - 0.01f)
+					continue;
+				mb_quad(b, V3(-s[i].wTop * 0.8f + edge, s[i].yTop + lift, s[i].z), V3(s[i].wTop * 0.8f - edge, s[i].yTop + lift, s[i].z),
+					V3(s[i + 1].wTop * 0.8f - edge, s[i + 1].yTop + lift, s[i + 1].z),
+					V3(-s[i + 1].wTop * 0.8f + edge, s[i + 1].yTop + lift, s[i + 1].z), F3DS_UP, WHITE);
+			}
+			if (!open)
+				mb_quad(b, V3(-w * 0.62f, roof + lift, v->roofRear), V3(w * 0.62f, roof + lift, v->roofRear),
+					V3(w * 0.62f, roof + lift, v->roofFront), V3(-w * 0.62f, roof + lift, v->roofFront), F3DS_UP, WHITE);
+		}
+		m->vinyl[kind] = mb_since(b, start);
+	}
+}
+
 /* Right-hand drive cockpit built around the fixed eye position. */
 static void car_cockpit(F3DSBuilder *b, F3DSCarMesh *m, int car)
 {
@@ -602,6 +674,10 @@ static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
 	start = b->count;
 	mb_quad_uv(b, V3(1, -1, 0), V3(-1, -1, 0), V3(-1, 1, 0), V3(1, 1, 0), 0.0f, 0.0f, 0.5f, 1.0f, V3(0, 0, -1), WHITE);
 	m->glow = mb_since(b, start);
+
+	start = b->count;
+	mb_box(b, -1.0f, -1.0f, -1.0f, 1.0f, 1.0f, 1.0f, WHITE, MB_ALL);
+	m->box = mb_since(b, start);
 }
 
 static void parked_wheels(F3DSBuilder *b, F3DSCarMesh *m, int car)
@@ -802,6 +878,7 @@ bool meshes_build(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity)
 	for (int car = 0; car < F3DS_CAR_COUNT; ++car) {
 		car_exterior(&b, &m->cars[car], car);
 		car_cockpit(&b, &m->cars[car], car);
+		car_vinyl(&b, &m->cars[car], car);
 		parked_wheels(&b, &m->cars[car], car);
 		if (!b.overflow)
 			body_bounds(&m->cars[car], buffer);
@@ -832,6 +909,7 @@ bool meshes_apply_customs(F3DSMeshes *m, F3DSVertex *buffer, uint32_t capacity,
 			continue;
 		}
 		F3DSCarMesh *cm = &m->cars[car];
+		memset(cm->vinyl, 0, sizeof(cm->vinyl)); /* decals of the stock body do not fit this one */
 		memcpy(&buffer[at], model->verts, sizeof(F3DSVertex) * model->count);
 		F3DSRange *dst[F3DS_OBJ_PARTS] = { &cm->paint, &cm->glass, &cm->trim, &cm->heads, &cm->tails };
 		for (int p = 0; p < F3DS_OBJ_PARTS; ++p) {
