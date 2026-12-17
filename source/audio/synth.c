@@ -468,9 +468,9 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				}
 				if (p->cockpit) {
 					/* Inside: the block and the intake, the exhaust through the floor. */
-					engine = 1.9f * radiated + 1.8f * roar * (0.4f + intakeK) + 0.6f * by + 0.3f * mech;
+					engine = 1.9f * radiated + 2.6f * roar * (0.4f + intakeK) + 1.2f * by + 0.45f * mech;
 				} else {
-					engine = 2.3f * radiated * (1.0f + 0.25f * clampf(revN, 0.0f, 1.0f)) + 0.85f * roar * (0.3f + intakeK) + 0.16f * by + 0.3f * mech +
+					engine = 2.3f * radiated * (1.0f + 0.25f * clampf(revN, 0.0f, 1.0f)) + 0.85f * roar * (0.3f + intakeK) + 0.30f * by + 0.5f * mech +
 						0.12f * (header[0] + header[1]) * (0.3f + exhaustK);
 				}
 				/* Pulses only push one way: take the steady pressure out before clipping. */
