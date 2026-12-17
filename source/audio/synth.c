@@ -459,18 +459,18 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 
 				float mech = 0.0f;
 				if (s->tick > 0.001f) {
-					mech += noise(s) * s->tick * (0.010f + 0.060f * injectors) * (0.6f + revN);
+					mech += noise(s) * s->tick * (0.004f + 0.020f * injectors) * (0.6f + revN);
 					s->tick *= 1.0f - 1.0f / (ri * 0.0005f);
 				}
 				if (s->knock > 0.001f) {
-					mech += noise(s) * s->knock * 0.060f * voice->knock * (0.4f + 0.6f * load);
+					mech += noise(s) * s->knock * 0.032f * voice->knock * (0.4f + 0.6f * load);
 					s->knock *= 1.0f - 1.0f / (ri * 0.0014f);
 				}
 				if (p->cockpit) {
 					/* Inside: the block and the intake, the exhaust through the floor. */
-					engine = 1.35f * radiated + 2.6f * roar * (0.4f + intakeK) + 1.9f * by + 0.9f * mech;
+					engine = 1.35f * radiated + 2.6f * roar * (0.4f + intakeK) + 1.2f * by + 0.45f * mech;
 				} else {
-					engine = 1.65f * radiated + 0.85f * roar * (0.3f + intakeK) + 0.42f * by + 1.0f * mech +
+					engine = 1.65f * radiated + 0.85f * roar * (0.3f + intakeK) + 0.30f * by + 0.5f * mech +
 						0.35f * (header[0] + header[1]) * (0.3f + exhaustK);
 				}
 				/* Pulses only push one way: take the steady pressure out before clipping. */
@@ -483,7 +483,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				/* Parts after the levelling: open pipes and big intakes add the highs, cams and pistons the bark. */
 				s->lpDc += pole(1100.0f, ri) * (engine - s->lpDc);
 				engine = s->lpDc + (engine - s->lpDc) * (0.45f + 2.4f * exhaustK + 1.1f * intakeK +
-					(2.4f * cam * (0.3f + idleness) + 1.9f * pistons) * (0.5f + revN));
+					(2.0f * cam * (0.3f + idleness) + 1.6f * pistons) * (0.5f + revN));
 #ifdef SYNTH_DEBUG
 				{ extern double dbg_sum, dbg_peak; extern int dbg_n; dbg_sum += engine*engine; if (fabsf(engine) > dbg_peak) dbg_peak = fabsf(engine); ++dbg_n; }
 #endif
@@ -520,7 +520,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 
 		/* Mechanical whirr growing with the revs, the gearbox whine and the driveline clunk. */
 		if (!electric && fine) {
-			engine += n0 * revN * revN * (0.004f + 0.008f * cam + 0.006f * injectors) * (p->cockpit ? 1.4f : 1.0f);
+			engine += n0 * revN * revN * (0.0015f + 0.003f * cam + 0.002f * injectors) * (p->cockpit ? 1.4f : 1.0f);
 		}
 		if (s->whine > 0.002f)
 			engine += (osc(s->whinePhase) + 0.35f * osc(s->whinePhase * 2.0f)) * s->whine * (p->cockpit ? 0.060f : 0.030f);
@@ -547,9 +547,9 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			if (p->induction == F3DS_INDUCTION_SEQUENTIAL && revN > 0.45f)
 				whistle *= 1.25f;
 			/* Blades chop the air: the whistle wobbles a little with the pulses. */
-			const float level = spd * spd * (p->cockpit ? 0.060f : 0.150f);
+			const float level = spd * spd * (p->cockpit ? 0.150f : 0.320f);
 			s->rush += 0.30f * (n0 - s->rush);
-			engine += tone * level + (n0 - s->rush) * spd * spd * load * (p->cockpit ? 0.02f : 0.06f);
+			engine += tone * level + (n0 - s->rush) * spd * spd * load * (p->cockpit ? 0.06f : 0.14f);
 			s->turboPhase += fminf(whistle, rate * 0.45f) / rate;
 			if (s->turboPhase >= 64.0f) s->turboPhase -= 64.0f;
 		} else if (p->induction == F3DS_INDUCTION_SUPERCHARGER) {
@@ -564,11 +564,11 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			/* The valve flutters as the pressure leaves. */
 			const float flutter = 0.45f + 0.55f * osc(s->blowFlutter * 14.0f);
 			s->lpBang += 0.18f * (n0 - s->lpBang);
-			engine += (n0 - s->lpBang) * s->blow * flutter * (p->cockpit ? 0.12f : 0.26f);
+			engine += (n0 - s->lpBang) * s->blow * flutter * (p->cockpit ? 0.22f : 0.45f);
 			s->blow *= 1.0f - 6.5f / rate;
 		}
 		if (s->chirp > 0.001f) {
-			engine += osc(s->turboPhase2 + 0.25f) * s->chirp * (p->cockpit ? 0.02f : 0.06f);
+			engine += osc(s->turboPhase2 + 0.25f) * s->chirp * (p->cockpit ? 0.04f : 0.10f);
 			s->turboPhase2 += (900.0f + 3200.0f * s->chirp) / rate;
 			if (s->turboPhase2 >= 64.0f) s->turboPhase2 -= 64.0f;
 			s->chirp *= 1.0f - 5.0f / rate;
