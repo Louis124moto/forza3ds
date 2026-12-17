@@ -453,7 +453,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				s->lpMech += 0.08f * (roar - s->lpMech);
 				roar -= s->lpMech * 0.6f;
 				/* The block: a ringing that the combustion force starts. */
-				const float by = blockA1 * s->block[0] + blockA2 * s->block[1] + 0.045f * force;
+				const float by = blockA1 * s->block[0] + blockA2 * s->block[1] + 0.045f * force * (1.0f - 0.75f * clampf(revN, 0.0f, 1.0f));
 				s->block[1] = s->block[0];
 				s->block[0] = by;
 
@@ -468,10 +468,10 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				}
 				if (p->cockpit) {
 					/* Inside: the block and the intake, the exhaust through the floor. */
-					engine = 1.35f * radiated + 2.6f * roar * (0.4f + intakeK) + 1.2f * by + 0.45f * mech;
+					engine = 1.9f * radiated + 1.8f * roar * (0.4f + intakeK) + 0.6f * by + 0.3f * mech;
 				} else {
-					engine = 1.65f * radiated + 0.85f * roar * (0.3f + intakeK) + 0.30f * by + 0.5f * mech +
-						0.35f * (header[0] + header[1]) * (0.3f + exhaustK);
+					engine = 2.3f * radiated * (1.0f + 0.25f * clampf(revN, 0.0f, 1.0f)) + 0.85f * roar * (0.3f + intakeK) + 0.16f * by + 0.3f * mech +
+						0.12f * (header[0] + header[1]) * (0.3f + exhaustK);
 				}
 				/* Pulses only push one way: take the steady pressure out before clipping. */
 				s->dcIn += aDc * (engine - s->dcIn);
@@ -483,15 +483,15 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 				/* Parts after the levelling: open pipes and big intakes add the highs, cams and pistons the bark. */
 				s->lpDc += pole(1100.0f, ri) * (engine - s->lpDc);
 				engine = s->lpDc + (engine - s->lpDc) * (0.45f + 2.4f * exhaustK + 1.1f * intakeK +
-					(2.0f * cam * (0.3f + idleness) + 1.6f * pistons) * (0.5f + revN));
+					(2.0f * cam * (0.3f + idleness) + 1.6f * pistons) * (1.0f - 0.45f * clampf(revN, 0.0f, 1.0f)));
 #ifdef SYNTH_DEBUG
 				{ extern double dbg_sum, dbg_peak; extern int dbg_n; dbg_sum += engine*engine; if (fabsf(engine) > dbg_peak) dbg_peak = fabsf(engine); ++dbg_n; }
 #endif
 				/* Hard on the parts: odd harmonics that grow with the load. */
-				const float drive = (0.55f + 1.5f * load * voice->grit + 0.8f * voice->grit * revN) * (1.0f + 0.5f * pistons);
+				const float drive = (0.55f + 1.5f * load * voice->grit + 0.3f * voice->grit * revN) * (1.0f + 0.5f * pistons);
 				engine = engine * drive / (1.0f + fabsf(engine * drive) * 0.9f) * (1.0f / (0.5f + 0.5f * drive)) * (0.30f + 0.85f * load);
 				/* The rasp of a high-revving engine. */
-				engine += noise(s) * 0.03f * revN * revN * voice->grit * (0.4f + load);
+				engine += noise(s) * 0.006f * revN * voice->grit * (0.4f + load);
 			} else {
 				/* Electric: tones of the motor orders, whining up with the speed. */
 				const float drive = 0.05f + 0.55f * revN + 0.28f * load * revN;
@@ -520,7 +520,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 
 		/* Mechanical whirr growing with the revs, the gearbox whine and the driveline clunk. */
 		if (!electric && fine) {
-			engine += n0 * revN * revN * (0.0015f + 0.003f * cam + 0.002f * injectors) * (p->cockpit ? 1.4f : 1.0f);
+			engine += n0 * revN * revN * (0.0004f + 0.0008f * cam + 0.0006f * injectors) * (p->cockpit ? 1.4f : 1.0f);
 		}
 		if (s->whine > 0.002f)
 			engine += (osc(s->whinePhase) + 0.35f * osc(s->whinePhase * 2.0f)) * s->whine * (p->cockpit ? 0.060f : 0.030f);
