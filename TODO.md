@@ -661,3 +661,11 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Mesure en cercle à vitesse constante (14 voitures, 10–50 m/s) : l'avant roulait à ~1,7× l'angle de dérive de l'arrière à la limite (sous-virage systématique)
 - [x] Équilibre des essieux resserré (pic de dérive avant 1,08→1,05, arrière 0,90→0,93) ; grip global, braquage et traction inchangés ; test `front_grip` (g latéral lent/rapide, rapport de dérive)
 - [ ] Ressenti à valider sur console (sous-virage restant à l'entrée de virage, voitures lourdes)
+
+## Caméra façon Forza (17/12)
+- [x] Un bouton (X par défaut) cycle : poursuite → habitacle → capot → pare-chocs ; champ de vision propre à chaque vue ; réglage « Vue » à 4 valeurs
+- [x] Poursuite : suit entre le cap et la direction de déplacement (dérive vue de côté), avec un léger retard ; pas de suivi en marche arrière
+- [x] Regard arrière : stick C vers le bas (toit, ou arrière pour le pare-chocs), retour fluide
+- [x] Lignes de vitesse sur les bords au-delà de ~100 km/h (suivent « Effets de caméra »)
+- [x] Caméras de course : balayage autour de la voiture pendant le compte à rebours, plan fixe sur le bas-côté à l'arrivée (désactivées si effets de caméra = 0)
+- [ ] Ressenti à valider sur console (position capot/pare-chocs, intensité des lignes)

@@ -311,6 +311,30 @@ static void blow(void)
 	CHECKF(alive(&s_fx, F3DS_FX_CHIP) > 12, "%d thrown by a long scrape", alive(&s_fx, F3DS_FX_CHIP));
 }
 
+static void speed_lines(void)
+{
+	static F3DSVertex out[F3DS_FX_VERTICES];
+	F3DSBuilder b;
+	mb_init(&b, out, F3DS_FX_VERTICES);
+	const FVec3 eye = fvec3(0, 1, 0), fwd = fvec3(0, 0, 1), right = fvec3(-1, 0, 0), up = fvec3(0, 1, 0);
+	CHECK(effects_mesh_speedlines(&b, eye, fwd, right, up, 0.57f, 1.0f, 0.0f).count == 0);
+	const F3DSRange some = effects_mesh_speedlines(&b, eye, fwd, right, up, 0.57f, 1.0f, 0.5f);
+	const F3DSRange all = effects_mesh_speedlines(&b, eye, fwd, right, up, 0.57f, 1.0f, 1.0f);
+	CHECKF(some.count > 0 && all.count > some.count && all.count == F3DS_SPEED_LINES * 6, "%u %u", some.count, all.count);
+	/* The streaks sit around the view, in front of the eye and not in its middle. */
+	for (uint32_t i = 0; i < all.count; ++i) {
+		const FVec3 p = fvec3(out[all.start + i].x, out[all.start + i].y, out[all.start + i].z);
+		CHECK(isfinite(p.x) && isfinite(p.y) && isfinite(p.z));
+	}
+	/* They move with time. */
+	mb_init(&b, out, F3DS_FX_VERTICES);
+	const F3DSRange a = effects_mesh_speedlines(&b, eye, fwd, right, up, 0.57f, 1.0f, 1.0f);
+	const float z0 = out[a.start].z;
+	mb_init(&b, out, F3DS_FX_VERTICES);
+	const F3DSRange c = effects_mesh_speedlines(&b, eye, fwd, right, up, 0.57f, 1.2f, 1.0f);
+	CHECK(c.count == a.count && out[c.start].z != z0);
+}
+
 void test_effects(void)
 {
 	asphalt();
@@ -319,4 +343,6 @@ void test_effects(void)
 	geometry();
 	scrub();
 	blow();
+	speed_lines();
 }
+

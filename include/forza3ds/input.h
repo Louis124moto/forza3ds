@@ -39,6 +39,7 @@ typedef struct {
 	int toggleView;
 	float orbit;                 /* C-stick horizontal, positive = right */
 	int camDistance, camHeight;  /* held D-pad: -1, 0, +1 */
+	int lookBack;                /* C-stick pushed down: look behind */
 	/* Menus. */
 	u32 keysDown;
 	int pausePressed, mapPressed;

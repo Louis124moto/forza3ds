@@ -12,12 +12,14 @@
 #define F3DS_FX_MARKS 256
 /* Vertices needed to draw everything at once. */
 #define F3DS_RAIN_DROPS 110
+/* Streaks of the speed lines at the edges of the view. */
+#define F3DS_SPEED_LINES 36
 /* Room for the crumpled copy of the player's bodywork. */
 #define F3DS_BODY_VERTICES 6000
 /* Light cast on the ground: headlights and tail lights. */
 #define F3DS_LIGHT_VERTICES 400
 #define F3DS_GATE_VERTICES 160
-#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES + F3DS_GATE_VERTICES)
+#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS + F3DS_SPEED_LINES) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES + F3DS_GATE_VERTICES)
 #define F3DS_FX_PARTICLE_RANGE 90.0f
 #define F3DS_FX_MARK_RANGE 130.0f
 
@@ -72,6 +74,11 @@ void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicl
 /* Falling streaks around the eye, fixed in the world; "intensity" 0..1 sets
  * how many. Drawn with the particle material. */
 F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity);
+/* Speed lines: bright streaks along the view at its edges, rushing past the
+ * eye; "intensity" 0..1 sets how many and how long. "forward" is the view
+ * direction, "tanHalf" the tangent of half its vertical field. */
+F3DSRange effects_mesh_speedlines(F3DSBuilder *b, FVec3 eye, FVec3 forward, FVec3 right, FVec3 up,
+	float tanHalf, float time, float intensity);
 /* Snowflakes: the same box of air, bigger and white, falling slowly and drifting. */
 F3DSRange effects_mesh_snow(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity);
 int effects_particle_count(const F3DSEffects *fx);

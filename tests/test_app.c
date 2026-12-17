@@ -344,7 +344,15 @@ static void flow(const char *dir)
 	CHECK(a.camera.mode == F3DS_CAM_COCKPIT);
 	app_audio_params(&a, &audio);
 	CHECK(audio.cockpit);
+	/* Bonnet, bumper, then back to the chase view; only the driver's seat sounds muffled. */
 	press(&a, KEY_X);
+	CHECK(a.camera.mode == F3DS_CAM_HOOD);
+	app_audio_params(&a, &audio);
+	CHECK(!audio.cockpit);
+	press(&a, KEY_X);
+	CHECK(a.camera.mode == F3DS_CAM_BUMPER);
+	press(&a, KEY_X);
+	CHECK(a.camera.mode == F3DS_CAM_CHASE);
 
 	/* A long stall does not teleport the car; bad time steps are ignored. */
 	const FVec3 before = a.car.pos;

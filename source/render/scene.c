@@ -1109,6 +1109,13 @@ static void add_effects(Ctx *c, F3DSMaterial material)
 			effects_mesh_rain(&b, c->v->eye, c->right, c->v->time, c->v->rain);
 		r.count += rain.count;
 	}
+	/* Speed lines at the edges of the view, in the open. */
+	if (material == F3DS_MAT_PARTICLE && c->v->speedLines > 0.02f && !c->v->garageScene) {
+		const FVec3 forward = fvec3_normalize(fvec3_sub(c->v->target, c->v->eye));
+		const F3DSRange lines = effects_mesh_speedlines(&b, c->v->eye, forward, c->right, c->up,
+			tanf(0.5f * c->v->fov), c->v->time, c->v->speedLines);
+		r.count += lines.count;
+	}
 	s->fxCount = b.count;
 	/* Both take the colour of the light of the hour. */
 	float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -1219,7 +1226,7 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 
 	C3D_Mtx projection, view;
 	Mtx_PerspTilt(&projection, fov, 400.0f / 240.0f,
-		v->cockpit ? F3DS_NEAR_COCKPIT : F3DS_NEAR_CHASE, c.skyRadius + 300.0f, false);
+		(v->cockpit || v->closeView) ? F3DS_NEAR_COCKPIT : F3DS_NEAR_CHASE, c.skyRadius + 300.0f, false);
 	const FVec3 look = fvec3_sub(v->target, v->eye);
 	Mtx_LookAt(&view, FVec3_New(0.0f, 0.0f, 0.0f), FVec3_New(look.x, look.y, look.z),
 		FVec3_New(v->up.x, v->up.y, v->up.z), false);

@@ -467,6 +467,36 @@ F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, 
 	return mb_since(b, start);
 }
 
+F3DSRange effects_mesh_speedlines(F3DSBuilder *b, FVec3 eye, FVec3 forward, FVec3 right, FVec3 up,
+	float tanHalf, float time, float intensity)
+{
+	(void)eye;
+	const uint32_t start = b->count;
+	const float k = clampf(intensity, 0.0f, 1.0f);
+	const int shown = (int)(k * F3DS_SPEED_LINES);
+	const F3DSColor colour = { 1.0f, 1.0f, 1.0f };
+	for (int i = 0; i < shown && b->count + 6 <= b->capacity; ++i) {
+		const float ua = (float)(drop_hash(i, 11u) & 0xffffu) / 65535.0f;
+		const float ur = (float)(drop_hash(i, 12u) & 0xffffu) / 65535.0f;
+		const float uz = (float)(drop_hash(i, 13u) & 0xffffu) / 65535.0f;
+		const float angle = ua * 6.2831853f;
+		/* The streak rushes towards the eye and starts again far ahead. */
+		const float depth = 12.0f - 10.0f * fmodf(uz + time * (1.6f + 1.4f * ur), 1.0f);
+		const float ring = tanHalf * depth * (0.78f + 0.40f * ur);
+		const FVec3 radial = fvec3_add(fvec3_scale(right, cosf(angle) * 1.5f), fvec3_scale(up, sinf(angle)));
+		const FVec3 centre = fvec3_add(fvec3_scale(forward, depth), fvec3_scale(radial, ring));
+		const FVec3 tangent = fvec3_normalize(fvec3_add(fvec3_scale(right, -sinf(angle)), fvec3_scale(up, cosf(angle) * 0.67f)));
+		const FVec3 side = fvec3_scale(tangent, 0.012f * depth + 0.01f);
+		const FVec3 along = fvec3_scale(forward, 0.7f + 2.2f * k);
+		b->factor = clampf(0.55f * k * (1.0f - depth / 14.0f), 0.05f, 0.5f);
+		mb_quad_uv(b, fvec3_sub(fvec3_sub(centre, side), along), fvec3_sub(fvec3_add(centre, side), along),
+			fvec3_add(fvec3_add(centre, side), along), fvec3_add(fvec3_sub(centre, side), along),
+			0.25f, 0.5f, 0.25f, 0.5f, fvec3_scale(centre, -1.0f), colour);
+	}
+	b->factor = 1.0f;
+	return mb_since(b, start);
+}
+
 F3DSRange effects_mesh_snow(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity)
 {
 	const uint32_t start = b->count;

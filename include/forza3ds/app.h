@@ -198,6 +198,8 @@ typedef struct {
 typedef struct {
 	bool garageScene;
 	bool cockpit;
+	bool closeView;            /* eyes on the car: near clip plane close */
+	float speedLines;          /* 0..1 streaks at the edges at speed */
 	FVec3 pos;                 /* interpolated car pose */
 	float yaw;
 	FQuat orient;              /* interpolated body orientation */

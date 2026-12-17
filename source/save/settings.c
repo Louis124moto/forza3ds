@@ -88,7 +88,7 @@ bool settings_valid(const F3DSSettings *s)
 	return input_config_valid(&s->input) &&
 		in_range(s->chaseDistance, 3.0f, 20.0f) && in_range(s->chaseHeight, 1.0f, 12.0f) &&
 		in_range(s->recenterSpeed, 0.2f, 8.0f) &&
-		(s->cameraMode == F3DS_CAM_CHASE || s->cameraMode == F3DS_CAM_COCKPIT) &&
+		(s->cameraMode >= 0 && s->cameraMode < F3DS_CAM_MODES) &&
 		(s->fpsLimit == 30 || s->fpsLimit == 60) && flag(s->showHud) && flag(s->showFps) &&
 		(s->simProfile == F3DS_SIM_PERFORMANCE || s->simProfile == F3DS_SIM_PRECISE) &&
 		flag(s->abs) && flag(s->tcs) && flag(s->shadows) &&
@@ -520,7 +520,11 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 		return;
 	}
 	switch (item) {
-	case ITEM_VIEW: snprintf(out, size, "Vue : %s", s->cameraMode == F3DS_CAM_CHASE ? "extérieure" : "cockpit"); break;
+	case ITEM_VIEW: {
+		static const char *const names[F3DS_CAM_MODES] = { "extérieure", "cockpit", "capot", "pare-chocs" };
+		snprintf(out, size, "Vue : %s", names[(unsigned)s->cameraMode < F3DS_CAM_MODES ? s->cameraMode : 0]);
+		break;
+	}
 	case ITEM_DISTANCE: snprintf(out, size, "Distance caméra : %.1f m", s->chaseDistance); break;
 	case ITEM_HEIGHT: snprintf(out, size, "Hauteur caméra : %.2f m", s->chaseHeight); break;
 	case ITEM_RECENTER: snprintf(out, size, "Vitesse de recentrage : %.1f", s->recenterSpeed); break;
@@ -641,7 +645,7 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 		return false;
 	dir = dir > 0 ? 1 : -1;
 	switch (item) {
-	case ITEM_VIEW: s->cameraMode = s->cameraMode == F3DS_CAM_CHASE ? F3DS_CAM_COCKPIT : F3DS_CAM_CHASE; break;
+	case ITEM_VIEW: s->cameraMode = (s->cameraMode + F3DS_CAM_MODES + dir) % F3DS_CAM_MODES; break;
 	case ITEM_DISTANCE: s->chaseDistance = step(s->chaseDistance, dir, 0.5f, 3.0f, 20.0f); break;
 	case ITEM_HEIGHT: s->chaseHeight = step(s->chaseHeight, dir, 0.25f, 1.0f, 12.0f); break;
 	case ITEM_RECENTER: s->recenterSpeed = step(s->recenterSpeed, dir, 0.2f, 0.2f, 8.0f); break;

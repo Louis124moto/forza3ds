@@ -2207,11 +2207,25 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 	if (app->screen == F3DS_SCREEN_DRIVE) {
 		F3DSView v;
 		app_view(app, &v);
+		camera_motion(&app->camera, app->car.vx, app->car.vz);
 		camera_update(&app->camera, catalog_visual(v.carId), v.pos, v.orient, app->car.speed,
 			&app->input, dt);
 		camera_feel(&app->camera, &app->car, settings_camera_strength(&app->settings), dt);
-		/* The chase view stays above the ground behind the car. */
-		if (app->camera.mode == F3DS_CAM_CHASE && app->worldReady) {
+		/* The race cameras: the start line during the countdown, the finish line after it. */
+		F3DSCineKind cine = F3DS_CINE_NONE;
+		float cineTime = 0.0f;
+		if (app->race.active && settings_camera_strength(&app->settings) > 0.0f) {
+			if (app->race.state == RACE_COUNTDOWN) {
+				cine = F3DS_CINE_START;
+				cineTime = fmaxf(COUNTDOWN_SECONDS - app->race.countdown, 0.0f);
+			} else if (app->race.state == RACE_FINISHED && app->race.finishedFor < 3.2f) {
+				cine = F3DS_CINE_FINISH;
+				cineTime = app->race.finishedFor;
+			}
+		}
+		camera_cinematic(&app->camera, cine, v.pos, v.yaw, cineTime, COUNTDOWN_SECONDS - 0.3f, dt);
+		/* The chase view and the race cameras stay above the ground. */
+		if ((app->camera.mode == F3DS_CAM_CHASE || app->camera.cineBlend > 0.0f) && app->worldReady) {
 			const float x = app->camera.eye.x, z = app->camera.eye.z;
 			const float level = app->car.pos.y + BODY_HEIGHT;
 			app->camera.eye.y = fmaxf(app->camera.eye.y, fmaxf(world_height_at(&app->world, x, z,
@@ -2320,8 +2334,14 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	const float a = app->screen == F3DS_SCREEN_DRIVE ? core_loop_alpha(&app->loop) : 1.0f;
 	v->pos = fvec3_add(app->prevPos, fvec3_scale(fvec3_sub(app->car.pos, app->prevPos), a));
 	v->yaw = wrap_angle(app->prevYaw + wrap_angle(app->car.yaw - app->prevYaw) * a);
-	v->cockpit = app->camera.mode == F3DS_CAM_COCKPIT;
-	v->fov = app->camera.fov;
+	v->cockpit = app->camera.mode == F3DS_CAM_COCKPIT && camera_close_view(&app->camera);
+	v->closeView = camera_close_view(&app->camera);
+	v->fov = camera_view_fov(&app->camera);
+	{
+		const float fast = clampf((fabsf(app->car.speed) - 28.0f) / 30.0f, 0.0f, 1.0f);
+		v->speedLines = app->screen == F3DS_SCREEN_DRIVE ? fast * settings_camera_strength(&app->settings) *
+			(1.0f - app->camera.cineBlend) : 0.0f;
+	}
 	v->eye = app->camera.eye;
 	v->target = app->camera.target;
 	v->up = app->camera.up;

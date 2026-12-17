@@ -42,6 +42,7 @@ void input_map(F3DSInputState *in, const F3DSInputConfig *cfg, const F3DSRawInpu
 	in->steer = clampf((stick < 0.0f ? -curve : curve) * cfg->steerSensitivity, -1.0f, 1.0f);
 
 	in->orbit = apply_deadzone(pad_axis(raw->cstickX, 140.0f), 0.12f);
+	in->lookBack = pad_axis(raw->cstickY, 140.0f) < -0.6f ? 1 : 0;
 	in->camDistance = ((raw->held & KEY_DDOWN) ? 1 : 0) - ((raw->held & KEY_DUP) ? 1 : 0);
 	in->camHeight = ((raw->held & KEY_DRIGHT) ? 1 : 0) - ((raw->held & KEY_DLEFT) ? 1 : 0);
 
