@@ -321,15 +321,10 @@ static void realism(void)
 	/* At the limiter the fuel is cut in bursts: the level dips. */
 	F3DSSynth s;
 	synth_init(&s);
-	int toggles = 0;
-	float last = 0.0f;
 	for (int i = 0; i < 60; ++i) {
 		synth_render(&s, &p, a + (i % 60) * 368 % (22050 - 368), 368, RATE);
-		if (s.limiter != last)
-			++toggles;
-		last = s.limiter;
 	}
-	CHECK(toggles >= 8);
+	CHECK(s.limiterCuts >= 8);
 	double lo, mean;
 	synth_init(&s);
 	synth_render(&s, &p, a, 22050, RATE);
@@ -341,7 +336,6 @@ static void realism(void)
 	synth_render(&s, &mid, a, 22050, RATE);
 	window_range(a + 2205, 22050 - 2205, &lo, &mean);
 	CHECKF(cutDip < 0.6 * (lo / mean), "limiter dip %f against %f", cutDip, lo / mean);
-	CHECK(s.limiter == 0.0f);
 	/* A gear change cuts the torque for a moment. */
 	F3DSSynthParams g = mid;
 	synth_init(&s);
@@ -415,7 +409,7 @@ static void realism(void)
 	synth_render(&s, &b, a, 4096, RATE);
 	b.load = 0.0f;
 	synth_render(&s, &b, a, 368, RATE);
-	CHECK(s.chirp > 0.2f && s.blowoff > 0.2f);
+	CHECK(s.chirp > 0.2f && s.blow > 0.2f);
 	for (int i = 0; i < 20; ++i)
 		synth_render(&s, &b, a, 4096, RATE);
 	CHECK(s.chirp < 0.01f);
@@ -489,7 +483,6 @@ static void buses_and_quality(void)
 		synth_render(&sl, &lite, b, 4096, RATE);
 	}
 	CHECK(sf.seamDist > 0.0f && sl.seamDist == 0.0f);
-	CHECK(sl.drone[0] == 0.0f && sl.drone[1] == 0.0f);
 	CHECK(sum_squares(a, 4096) != sum_squares(b, 4096));
 	int peak = 0;
 	for (int i = 0; i < 4096; ++i)

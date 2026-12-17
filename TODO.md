@@ -651,3 +651,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Saisons : neige sur les routes (teinte plus sombre que les champs) et cimes des arbres lointains qui suivent la saison (maillage lointain reconstruit au changement d'étape) — testé PC, non vu sur console.
 - [x] Épaves : elles restent dans le monde après découverte (le maillage ne dépend pas de la carrière) ; rien à changer.
 - [x] Falaises : murs de collision au pied des cellules raides (mêmes cellules que le visuel) — testé PC (12 cellules, 12 murs), ressenti à juger sur console.
+
+## Son v4 (17/12)
+- [x] Synthèse moteur refaite en modèle physique (cylindres, tubulures, pot, admission, bloc), toutes familles de moteurs
+- [x] Turbo à inertie, compresseur, électrique, pétarades, limiteur, pneus/vent/crissements/pluie/chocs refaits ; tests réécrits
+- [ ] Écoute sur console (réglages de niveaux à affiner à l'oreille)

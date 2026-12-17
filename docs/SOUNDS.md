@@ -64,3 +64,16 @@ format is documented in `include/forza3ds/enginebank.h`.
        source/audio/synth.c source/audio/enginebank.c source/vehicle/engines.c \
        -lm -o gen_engine_banks
     ./gen_engine_banks /tmp/eng_banks.bin
+
+## Synthèse v4 (17/12)
+
+`synth.c` a été réécrit en modèle physique : le vilebrequin déclenche chaque
+cylindre (ordre d'allumage de `engine_firing`), chaque explosion envoie une
+impulsion dans des tubulures (lignes à retard par banc), puis collecteur, tube
+principal, silencieux (passe-bas) ; l'admission est une ligne à retard
+alimentée par la charge ; le bloc résonne ; turbo à inertie (sifflement,
+blow-off), compresseur, moteur électrique (ordres moteur + onduleur) ; pneus par
+surface, bruit de joints, gravillons, éclaboussures, crissement en
+stick-slip, vent à rafales, pluie sur la carrosserie, chocs. Suréchantillonnage
+interne ×2 (×1 en mode `lite`), sortie 22 050 Hz. Pétarades uniquement en
+lâcher de gaz ; le limiteur coupe l'allumage sans pétarade.
