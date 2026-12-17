@@ -656,3 +656,8 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Synthèse moteur refaite en modèle physique (cylindres, tubulures, pot, admission, bloc), toutes familles de moteurs
 - [x] Turbo à inertie, compresseur, électrique, pétarades, limiteur, pneus/vent/crissements/pluie/chocs refaits ; tests réécrits
 - [ ] Écoute sur console (réglages de niveaux à affiner à l'oreille)
+
+## Adhérence avant (issue #3, 17/12)
+- [x] Mesure en cercle à vitesse constante (14 voitures, 10–50 m/s) : l'avant roulait à ~1,7× l'angle de dérive de l'arrière à la limite (sous-virage systématique)
+- [x] Équilibre des essieux resserré (pic de dérive avant 1,08→1,05, arrière 0,90→0,93) ; grip global, braquage et traction inchangés ; test `front_grip` (g latéral lent/rapide, rapport de dérive)
+- [ ] Ressenti à valider sur console (sous-virage restant à l'entrée de virage, voitures lourdes)

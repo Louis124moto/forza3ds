@@ -1432,8 +1432,40 @@ static void forced_induction(void)
 	CHECKF(held[1] > held[0] * 1.5f, "anti-lag held %.2f, plain %.2f", held[1], held[0]);
 }
 
+/* Issue #3: the front must reach its grip. A slow bend at full lock asks as much
+ * of the tires as a fast one, and the front never runs far more slip than the rear. */
+static void front_grip(void)
+{
+	for (int id = 0; id < F3DS_CAR_COUNT; ++id) {
+		float lat[2], ratio[2];
+		const float speeds[2] = { 14.0f, 30.0f };
+		for (int k = 0; k < 2; ++k) {
+			Rig r = rig(id);
+			launch(&r, speeds[k], 3);
+			float best = 0.0f, bf = 0.0f, br = 1.0f;
+			for (int i = 0; i < 60 * 14; ++i) {
+				r.in.steer = -fminf(i * DT / 12.0f, 1.0f);
+				const float err = speeds[k] - r.car.speed;
+				r.in.throttle = clampf(0.3f + 0.3f * err, 0.0f, 1.0f);
+				run(&r, DT);
+				const float g = fabsf(r.car.accelLat) / F3DS_GRAVITY;
+				if (g > best && r.car.speed > 0.8f * speeds[k]) {
+					best = g;
+					bf = fabsf(r.car.slipLat[0] + r.car.slipLat[1]);
+					br = fabsf(r.car.slipLat[2] + r.car.slipLat[3]);
+				}
+			}
+			lat[k] = best;
+			ratio[k] = bf / fmaxf(br, 0.01f);
+		}
+		CHECKF(lat[0] > 0.78f * lat[1], "car %d: slow bend %.2f g against fast %.2f g", id, lat[0], lat[1]);
+		CHECKF(ratio[1] < 2.4f, "car %d: front runs %.2f times the rear slip", id, ratio[1]);
+	}
+}
+
 void test_physics(void)
 {
+	front_grip();
 	full_lock();
 	definitions();
 	rest();

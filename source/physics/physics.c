@@ -224,7 +224,7 @@ static void push(Accum *a, FVec3 centre, FVec3 point, FVec3 force)
  * car stable without any artificial correction. */
 static float axle_peak(int axle)
 {
-	return axle == F3DS_FRONT ? 1.08f : 0.90f;
+	return axle == F3DS_FRONT ? 1.05f : 0.93f;
 }
 
 /* Normalised tire force: rises to 1 at the peak slip, then falls towards the
