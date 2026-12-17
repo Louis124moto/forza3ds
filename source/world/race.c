@@ -649,7 +649,12 @@ bool race_start(F3DSRace *r, const F3DSWorld *w, const F3DSRoadNet *net, const F
 		F3DSRacer *a = &r->racer[i];
 		memset(a, 0, sizeof(*a));
 		a->carId = chosen[i];
-		a->paint = rng_int(&rng, F3DS_PAINT_COUNT);
+		{
+			/* Rivals dress their cars too: some finish, kit and vinyl, never above the bought tiers. */
+			const int base = rng_int(&rng, F3DS_PAINT_COUNT), finish = rng_int(&rng, 3), kit = rng_int(&rng, 3);
+			const int vinyl = rng_int(&rng, 2) ? rng_int(&rng, F3DS_VINYL_COUNT) : 0, vcol = rng_int(&rng, F3DS_VINYL_COLORS);
+			a->paint = paint_pack(base, finish, kit, vinyl, vcol);
+		}
 		catalog_def(a->carId, &a->def);
 		/* On a route that is mostly dirt the driver fits rally tyres, as a player could. */
 		if (dirt_share(&r->route) >= 0.5f)

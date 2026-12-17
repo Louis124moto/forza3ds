@@ -21,6 +21,7 @@ enum {
 	SPART_SHADOW,     /* cast onto the ground by the sun */
 	SPART_WATER,      /* lakes and rivers */
 	SPART_GLOW,       /* lamp light at night */
+	SPART_INK,        /* hulls around the solid trees, drawn black from inside, after the foliage */
 	SPART_COUNT
 };
 
@@ -94,5 +95,7 @@ typedef struct {
 
 /* Indices are stored sector after sector, in row order. */
 void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m);
+/* The same with the tree tops of a season stage (-1 none). */
+void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m);
 
 #endif

@@ -900,12 +900,72 @@ bool scenery_find_wreck(F3DSScenery *s, float x, float z, float radius, F3DSProp
 	return false;
 }
 
+bool props_cliff_cell(const F3DSWorld *w, float xa, float za, F3DSCliffCell *out)
+{
+	const uint32_t h = hash_2d(41u, (int)xa, (int)za);
+	if (h % 5u > 2u)
+		return false;
+	const F3DSBiome bio = world_biome(w, xa + CLIFF_STEP * 0.5f, za + CLIFF_STEP * 0.5f);
+	if (bio != F3DS_BIOME_ROCK && bio != F3DS_BIOME_HIGHLAND && bio != F3DS_BIOME_SNOW && bio != F3DS_BIOME_COAST)
+		return false;
+	const float xb = xa + CLIFF_STEP, zb = za + CLIFF_STEP;
+	const float y00 = world_height(w, xa, za), y10 = world_height(w, xb, za),
+		y01 = world_height(w, xa, zb), y11 = world_height(w, xb, zb);
+	const float gx = (y10 + y11 - y00 - y01) / (2.0f * CLIFF_STEP), gz = (y01 + y11 - y00 - y10) / (2.0f * CLIFF_STEP);
+	if (hypotf(gx, gz) < 0.95f || fminf(fminf(y00, y10), fminf(y01, y11)) < 1.0f)
+		return false;
+	out->xa = xa; out->za = za;
+	out->y[0] = y00; out->y[1] = y10; out->y[2] = y01; out->y[3] = y11;
+	out->gx = gx; out->gz = gz; out->hash = h; out->biome = bio;
+	return true;
+}
+
+/* A wall along the foot of each steep rock cell near (x, z): a car meets it before it climbs. */
+static int cliff_walls(const F3DSWorld *w, float x, float z, float radius, F3DSCollider *out, int n, int max)
+{
+	const float half = WORLD_SECTOR * 0.5f, reach = radius + CLIFF_STEP;
+	float seen[24][2];
+	int seenCount = 0;
+	for (float sz = z - reach; sz <= z + reach + 3.0f; sz += 6.0f)
+		for (float sx = x - reach; sx <= x + reach + 3.0f; sx += 6.0f) {
+			const int bi = (int)floorf((sx + w->half) / half), bj = (int)floorf((sz + w->half) / half);
+			if (bi < 0 || bj < 0 || bi >= w->sectors * 2 || bj >= w->sectors * 2)
+				continue;
+			const float ox = (float)bi * half - w->half, oz = (float)bj * half - w->half;
+			const int ci = (int)floorf((sx - ox) / CLIFF_STEP), cj = (int)floorf((sz - oz) / CLIFF_STEP);
+			if (ci >= (int)(half / CLIFF_STEP) || cj >= (int)(half / CLIFF_STEP))
+				continue;
+			const float xa = ox + (float)ci * CLIFF_STEP, za = oz + (float)cj * CLIFF_STEP;
+			bool dup = false;
+			for (int k = 0; k < seenCount && !dup; ++k)
+				dup = seen[k][0] == xa && seen[k][1] == za;
+			if (dup || seenCount >= 24)
+				continue;
+			seen[seenCount][0] = xa;
+			seen[seenCount][1] = za;
+			++seenCount;
+			F3DSCliffCell c;
+			if (!props_cliff_cell(w, xa, za, &c))
+				continue;
+			const float len = hypotf(c.gx, c.gz);
+			const float dx = -c.gx / len, dz = -c.gz / len; /* downhill */
+			const float lo = fminf(fminf(c.y[0], c.y[1]), fminf(c.y[2], c.y[3])),
+				hi = fmaxf(fmaxf(c.y[0], c.y[1]), fmaxf(c.y[2], c.y[3]));
+			const F3DSCollider o = { xa + CLIFF_STEP * 0.5f + dx * CLIFF_STEP * 0.38f,
+				za + CLIFF_STEP * 0.5f + dz * CLIFF_STEP * 0.38f, CLIFF_STEP * 0.5f + 0.5f, 0.9f,
+				atan2f(dx, dz), lo - 2.0f, hi + 2.0f, F3DS_COLLIDER_BOX, F3DS_MATTER_WALL };
+			n = keep(&o, x, z, radius, out, n, max);
+		}
+	return n;
+}
+
 int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollider *out, int max)
 {
 	const F3DSWorld *w = s->world;
 	if (!w || !w->height)
 		return 0;
 	int n = tunnel_walls(w, x, z, radius, out, max);
+	n = cliff_walls(w, x, z, radius, out, n, max);
 	const int cx = (int)floorf((x + w->half) / WORLD_SECTOR);
 	const int cz = (int)floorf((z + w->half) / WORLD_SECTOR);
 	/* Buildings are few: look at every neighbouring sector. */

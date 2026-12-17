@@ -163,6 +163,8 @@ static void tyres_by_surface(void)
 				CHECK(s_race.racer[i].def.tireType == F3DS_TIRE_RALLY);
 			else
 				CHECK(s_race.racer[i].def.tireType == stock.tireType);
+			/* Rivals are dressed: a valid packed look, never above kit level 2. */
+			CHECK(paint_valid(s_race.racer[i].paint) && paint_bodykit(s_race.racer[i].paint) <= 2);
 		}
 	}
 }

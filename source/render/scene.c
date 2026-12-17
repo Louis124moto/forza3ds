@@ -843,7 +843,7 @@ static void add_part(Ctx *c, const Shown *shown, int count, int part, F3DSMateri
 	for (int i = 0; i < count; ++i) {
 		const F3DSSectorMesh *m = &shown[i].slot->mesh;
 		const uint8_t mask = part == SPART_SHADOW ? shown[i].shadows :
-			part == SPART_OUTLINE ? shown[i].outlines : shown[i].quads;
+			(part == SPART_OUTLINE || part == SPART_INK) ? shown[i].outlines : shown[i].quads;
 		if (!mask)
 			continue;
 		C3D_Mtx model;
@@ -1034,6 +1034,7 @@ static void add_others(Ctx *c)
 		catalog_def(id, &def);
 		float rgb[3], paint[4], rim[4];
 		catalog_paint_color(o->paint, rgb);
+		const F3DSMaterial bodyMaterial = o->ghost ? F3DS_MAT_PAINT : finish_paint(o->paint, rgb);
 		if (o->ghost) {
 			rgb[0] = 0.75f; rgb[1] = 0.92f; rgb[2] = 1.0f;
 		}
@@ -1047,7 +1048,16 @@ static void add_others(Ctx *c)
 		const float tails[4] = { rear, rear, rear, 1.0f };
 		C3D_Mtx base;
 		pose(&base, c, at, quat_basis(o->orient));
-		add_static(c, F3DS_MAT_PAINT, cm->paint, &base, paint, 0);
+		add_static(c, bodyMaterial, cm->paint, &base, paint, 0);
+		if (!o->ghost && dist < OTHERS_DETAIL) {
+			if (paint_vinyl(o->paint) > 0 && paint_vinyl(o->paint) < F3DS_VINYL_COUNT) {
+				float vrgb[3], vtint[4];
+				look_vinyl_color(paint_vinyl_color(o->paint), vrgb);
+				tint3(vtint, vrgb);
+				add_static(c, F3DS_MAT_TRIM, cm->vinyl[paint_vinyl(o->paint)], &base, vtint, 0);
+			}
+			add_bodykit(c, vis, &def, paint_bodykit(o->paint), &base, paint, 0);
+		}
 		add_static(c, F3DS_MAT_TRIM, cm->trim, &base, WHITE, 0);
 		add_static(c, F3DS_MAT_GLASS, cm->glass, &base, WHITE, 0);
 		add_static(c, F3DS_MAT_EMISSIVE, cm->heads, &base, heads, 0);
@@ -1124,12 +1134,19 @@ static void add_island(Ctx *c)
 		add_part(c, shown, count, -1, F3DS_MAT_TERRAIN, ground);
 		add_part(c, shown, count, SPART_GROUND, F3DS_MAT_TERRAIN, ground);
 		add_part(c, shown, count, SPART_TUNNEL, F3DS_MAT_TUNNEL, WHITE);
-		add_part(c, shown, count, SPART_ROAD, F3DS_MAT_ROAD, WHITE);
+		/* Snow settles on the roads too, but the ploughs keep them darker than the fields. */
+		float roadTint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		if (season_active(&c->v->season))
+			for (int k = 0; k < 3; ++k)
+				roadTint[k] = 1.0f + 0.6f * c->v->season.snow * fmaxf(c->v->season.ground[k] - 1.0f, 0.3f);
+		add_part(c, shown, count, SPART_ROAD, F3DS_MAT_ROAD, roadTint);
 		add_part(c, shown, count, SPART_BUILDING, F3DS_MAT_BUILDING, WHITE);
 		if (c->v->outlines)
 			add_part(c, shown, count, SPART_OUTLINE, F3DS_MAT_OUTLINE, INK_BLACK);
 		add_part(c, shown, count, SPART_SOLID, F3DS_MAT_SOLID, WHITE);
 		add_part(c, shown, count, SPART_FOLIAGE, F3DS_MAT_FOLIAGE, WHITE);
+		if (c->v->outlines)
+			add_part(c, shown, count, SPART_INK, F3DS_MAT_OUTLINE, INK_BLACK);
 		add_far(c, covered);
 	}
 

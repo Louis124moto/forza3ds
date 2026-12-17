@@ -538,6 +538,30 @@ static void check_props(F3DSWorld *w)
 		scenery_sector(&scenery, i, 16);
 	CHECK(scenery.builds >= builds + 20);
 	CHECK(scenery_colliders(&scenery, 1e6f, 1e6f, 10.0f, out, 64) == 0);
+
+	/* Steep rock faces are walls: a collider stands at the foot of a cliff cell. */
+	int cliffs = 0, walled = 0;
+	for (int qz = 0; qz < w->sectors * 2 && cliffs < 12; ++qz)
+		for (int qx = 0; qx < w->sectors * 2 && cliffs < 12; ++qx)
+			for (int cj = 0; cj < 10 && cliffs < 12; ++cj)
+				for (int ci = 0; ci < 10 && cliffs < 12; ++ci) {
+					const float xa = (float)qx * 128.0f - w->half + (float)ci * CLIFF_STEP;
+					const float za = (float)qz * 128.0f - w->half + (float)cj * CLIFF_STEP;
+					F3DSCliffCell cell;
+					if (!props_cliff_cell(w, xa, za, &cell))
+						continue;
+					++cliffs;
+					const float cx = xa + CLIFF_STEP * 0.5f, cz = za + CLIFF_STEP * 0.5f;
+					const int m = scenery_colliders(&scenery, cx, cz, 8.0f, out, 64);
+					for (int k = 0; k < m; ++k)
+						if (out[k].shape == F3DS_COLLIDER_BOX && out[k].hx > CLIFF_STEP * 0.5f &&
+						    hypotf(out[k].x - cx, out[k].z - cz) < CLIFF_STEP) {
+							++walled;
+							break;
+						}
+				}
+	CHECK(cliffs == 0 || walled == cliffs);
+	printf("  cliff cells found: %d, walled: %d\n", cliffs, walled);
 	/* The start is clear: no wall or trunk within reach of the car. The query
 	 * is generous, so measure to each footprint. */
 	const int around = scenery_colliders(&scenery, w->spawnX, w->spawnZ, 2.5f, out, 64);

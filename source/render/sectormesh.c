@@ -1154,6 +1154,57 @@ static void building_outline(Build *c, const F3DSBuilding *bd)
 	}
 }
 
+/* A black shell a little larger than the crown: a cone for the conifers, rings for the broadleaves. */
+static void ink_cone(Build *c, float x, float y, float z, float r, float h)
+{
+	const F3DSColor ink = RGBF(0.0f, 0.0f, 0.0f);
+	const int sides = 7;
+	const FVec3 tip = local(c, x, y + h, z);
+	for (int i = 0; i < sides; ++i) {
+		const float a0 = 6.2831853f * (float)i / sides, a1 = 6.2831853f * (float)(i + 1) / sides;
+		const FVec3 p[3] = { local(c, x + cosf(a0) * r, y, z + sinf(a0) * r), local(c, x + cosf(a1) * r, y, z + sinf(a1) * r), tip };
+		mb_tri(c->b, p, NULL, fvec3(cosf(a0) + cosf(a1), r / h, sinf(a0) + sinf(a1)), ink);
+	}
+}
+
+static void ink_blob(Build *c, float x, float y, float z, float rx, float ry, float rz)
+{
+	const F3DSColor ink = RGBF(0.0f, 0.0f, 0.0f);
+	const int seg = 6;
+	rx += 0.18f; ry += 0.18f; rz += 0.18f;
+	const float cr[2] = { 0.89f, 0.89f }, sy[2] = { -0.45f, 0.45f };
+	for (int i = 0; i < seg; ++i) {
+		const float a0 = 6.2831853f * (float)i / seg, a1 = 6.2831853f * (float)(i + 1) / seg;
+		FVec3 lo0 = local(c, x + cosf(a0) * cr[0] * rx, y + sy[0] * ry, z + sinf(a0) * cr[0] * rz),
+			lo1 = local(c, x + cosf(a1) * cr[0] * rx, y + sy[0] * ry, z + sinf(a1) * cr[0] * rz),
+			hi1 = local(c, x + cosf(a1) * cr[1] * rx, y + sy[1] * ry, z + sinf(a1) * cr[1] * rz),
+			hi0 = local(c, x + cosf(a0) * cr[1] * rx, y + sy[1] * ry, z + sinf(a0) * cr[1] * rz);
+		const FVec3 nrm = fvec3(cosf(a0) + cosf(a1), 0.0f, sinf(a0) + sinf(a1));
+		mb_quad(c->b, lo0, lo1, hi1, hi0, nrm, ink);
+		const FVec3 cap[3] = { hi0, hi1, local(c, x, y + ry, z) };
+		mb_tri(c->b, cap, NULL, fvec3(0.0f, 1.0f, 0.0f), ink);
+		const FVec3 base[3] = { lo0, lo1, local(c, x, y - ry, z) };
+		mb_tri(c->b, base, NULL, fvec3(0.0f, -1.0f, 0.0f), ink);
+	}
+}
+
+static void part_ink(Build *c)
+{
+	for (int k = 0; k < c->inkCount; ++k) {
+		if (c->ink[k].quad != c->quad || c->b->count + 260u >= c->b->capacity)
+			continue;
+		const float x = c->ink[k].x, y = c->ink[k].y, z = c->ink[k].z, w = c->ink[k].w, h = c->ink[k].h;
+		switch (c->ink[k].cell) {
+		case F3DS_LEAF_PINE: ink_cone(c, x, y + 0.1f * h, z, w * 1.02f + INK, h * 1.0f + INK); break;
+		case F3DS_LEAF_CEDAR: ink_cone(c, x, y + 0.1f * h, z, w * 0.98f + INK, h * 0.88f + INK); break;
+		case F3DS_LEAF_BUSH: ink_blob(c, x, y + h * 0.35f, z, w * 0.9f, h * 0.38f, w * 0.9f); break;
+		default:
+			ink_blob(c, x, y + h * 0.68f, z, w * 0.62f, h * 0.30f, w * 0.62f);
+			break;
+		}
+	}
+}
+
 static void part_outline(Build *c)
 {
 	if (c->lod == SECTOR_LOD0) {
@@ -1374,6 +1425,21 @@ static uint32_t solid_cost(const Tree *t)
 }
 
 /* Draws one tree as a solid model. Returns false (nothing drawn) when it does not fit. */
+/* The ink of the solid trees comes after the foliage: it knows which trees came out solid. */
+static void ink_note(Build *c, float x, float y, float z, float w, float h, int cell)
+{
+	if (c->inkCount >= 40)
+		return;
+	c->ink[c->inkCount].x = x;
+	c->ink[c->inkCount].y = y;
+	c->ink[c->inkCount].z = z;
+	c->ink[c->inkCount].w = w;
+	c->ink[c->inkCount].h = h;
+	c->ink[c->inkCount].cell = cell;
+	c->ink[c->inkCount].quad = (uint8_t)c->quad;
+	++c->inkCount;
+}
+
 static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 {
 	const uint32_t cost = solid_cost(t);
@@ -1390,6 +1456,7 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 	switch (t->cell) {
 	case F3DS_LEAF_PINE:
 	case F3DS_LEAF_SNOWPINE: {
+		ink_note(c, x, y, z, w, h, F3DS_LEAF_PINE);
 		const int cell = t->cell == F3DS_LEAF_SNOWPINE ? F3DS_LEAF_WOOD_SNOW : F3DS_LEAF_WOOD_PINE;
 		solid_prism(c, x, y, z, 0.13f * w, 0.09f * w, h * 0.3f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
 		for (int k = 0; k < 4; ++k) {
@@ -1401,6 +1468,7 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 		break;
 	}
 	case F3DS_LEAF_CEDAR: {
+		ink_note(c, x, y, z, w, h, F3DS_LEAF_CEDAR);
 		solid_prism(c, x, y, z, 0.15f * w, 0.10f * w, h * 0.28f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
 		for (int k = 0; k < 5; ++k) {
 			const float f = (float)k / 5.0f;
@@ -1420,6 +1488,7 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 			break;
 		}
 		solid_prism(c, x, y, z, 0.16f * w, 0.10f * w, h * 0.5f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
+		ink_note(c, x, y, z, w, h, t->cell);
 		const float ox = cosf(yaw) * w * 0.42f, oz = sinf(yaw) * w * 0.42f;
 		/* Cherry trees in flower: the pink of the leaf cell, not the green of the region. */
 		F3DSColor crown = leaf, crownTop = lit;
@@ -1451,6 +1520,7 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 		break;
 	}
 	default:   /* bush */
+		ink_note(c, x, y, z, w, h, F3DS_LEAF_BUSH);
 		solid_blob(c, x, y + h * 0.35f, z, w * 0.9f, h * 0.38f, w * 0.9f, 6, F3DS_LEAF_WOOD_BROAD, leaf, lit);
 		break;
 	}
@@ -1494,6 +1564,7 @@ static void foliage_prepare(Build *c)
 		const int cell = c->sz * w->sectors + c->sx;
 		after += 30u * (uint32_t)(w->sectorBuildings[cell + 1] - w->sectorBuildings[cell]);
 	}
+	after += 200u * (uint32_t)(near < 40 ? near : 40);
 	c->foliageEnd = c->b->capacity > c->b->count + after ? c->b->capacity - after : c->b->count;
 	const float room = (float)(c->foliageEnd - c->b->count) - 12.0f * near;
 	/* A share of the room goes to solid trees, the rest stays for the forest. */
@@ -1840,23 +1911,18 @@ static void vending_model(Build *c, const F3DSProp *p)
 /* Bare rock faces over the steepest slopes: strata bands and a jagged outcrop on each patch. */
 static void cliffs(Build *c)
 {
-	const float step = 12.0f, x0 = c->ox + (float)(c->quad & 1) * HALF_SECTOR, z0 = c->oz + (float)(c->quad >> 1) * HALF_SECTOR;
+	const float step = CLIFF_STEP, x0 = c->ox + (float)(c->quad & 1) * HALF_SECTOR, z0 = c->oz + (float)(c->quad >> 1) * HALF_SECTOR;
 	const int n = (int)(HALF_SECTOR / step);
 	int placed = 0;
 	for (int j = 0; j < n && placed < 40; ++j)
 		for (int i = 0; i < n && placed < 40; ++i) {
 			const float xa = x0 + i * step, za = z0 + j * step, xb = xa + step, zb = za + step;
-			const uint32_t h = hash_2d(41u, (int)xa, (int)za);
-			if (h % 5u > 2u)
+			F3DSCliffCell cell;
+			if (!props_cliff_cell(c->w, xa, za, &cell))
 				continue;
-			const F3DSBiome bio = world_biome(c->w, xa + 6.0f, za + 6.0f);
-			if (bio != F3DS_BIOME_ROCK && bio != F3DS_BIOME_HIGHLAND && bio != F3DS_BIOME_SNOW && bio != F3DS_BIOME_COAST)
-				continue;
-			const float y00 = world_height(c->w, xa, za), y10 = world_height(c->w, xb, za),
-				y01 = world_height(c->w, xa, zb), y11 = world_height(c->w, xb, zb);
-			const float gx = (y10 + y11 - y00 - y01) / (2.0f * step), gz = (y01 + y11 - y00 - y10) / (2.0f * step);
-			if (hypotf(gx, gz) < 0.95f || fminf(fminf(y00, y10), fminf(y01, y11)) < 1.0f)
-				continue;
+			const uint32_t h = cell.hash;
+			const F3DSBiome bio = cell.biome;
+			const float y00 = cell.y[0], y10 = cell.y[1], y01 = cell.y[2], y11 = cell.y[3], gx = cell.gx, gz = cell.gz;
 			if (c->rockLeft < 60u || c->b->count + 9000u >= c->b->capacity)
 				break;
 			const uint32_t start = c->b->count;
@@ -2186,7 +2252,7 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 	static void (*const emit[SPART_COUNT])(Build *) = {
 		[SPART_ROAD] = part_road, [SPART_BUILDING] = part_building, [SPART_SOLID] = part_solid,
 		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
-		[SPART_GLOW] = part_glow, [SPART_OUTLINE] = part_outline,
+		[SPART_GLOW] = part_glow, [SPART_OUTLINE] = part_outline, [SPART_INK] = part_ink,
 		[SPART_GROUND] = tunnel_ground_part, [SPART_TUNNEL] = tunnel_inside_part
 	};
 	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,
@@ -2257,6 +2323,16 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 
 void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m)
 {
+	far_mesh_build_season(w, sun, -1, vertices, indices, m);
+}
+
+void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSVertex *vertices, uint16_t *indices, F3DSFarMesh *m)
+{
+	/* The whole mesh is drawn with the tint of the season's ground: the tops are divided by it,
+	 * so that they come out in the colour of the season's trees. */
+	F3DSSeasonLook look;
+	season_look_stage(seasonStage, &look);
+	const bool seasonal = season_active(&look);
 	F3DSBuilder b;
 	mb_init(&b, vertices, FAR_VERTICES_MAX);
 	const int cells = w->sectors * FAR_PER_SECTOR, row = cells + 1;
@@ -2276,8 +2352,19 @@ void far_mesh_build(const F3DSWorld *w, FVec3 sun, F3DSVertex *vertices, uint16_
 			if (wood > 0.0f) {
 				/* Tree tops, seen from above. */
 				const F3DSBiome biome = world_biome(w, x, z);
-				const F3DSColor tops = biome == F3DS_BIOME_SNOW ? RGBF(0.34f, 0.46f, 0.46f) :
+				F3DSColor tops = biome == F3DS_BIOME_SNOW ? RGBF(0.34f, 0.46f, 0.46f) :
 					biome == F3DS_BIOME_BAMBOO ? RGBF(0.34f, 0.48f, 0.14f) : RGBF(0.13f, 0.28f, 0.09f);
+				if (seasonal) {
+					const F3DSColor bare = RGBF(0.30f, 0.26f, 0.22f), white = RGBF(0.88f, 0.90f, 0.94f);
+					const bool conifer = biome == F3DS_BIOME_SNOW || biome == F3DS_BIOME_HIGHLAND;
+					F3DSColor leafy = RGBF(tops.r * look.foliage[0], tops.g * look.foliage[1], tops.b * look.foliage[2]);
+					if (!conifer)
+						leafy = mix(leafy, bare, look.leafless);
+					leafy = mix(leafy, white, look.snow * (conifer ? 0.55f : 0.75f));
+					tops = RGBF(clampf(leafy.r / fmaxf(look.ground[0], 0.2f), 0.0f, 1.2f),
+						clampf(leafy.g / fmaxf(look.ground[1], 0.2f), 0.0f, 1.2f),
+						clampf(leafy.b / fmaxf(look.ground[2], 0.2f), 0.0f, 1.2f));
+				}
 				c = mix(c, tops, 0.8f * wood);
 				c = shade(c, 1.0f + 0.16f * noise2(w->seed ^ 0xC03u, x / 29.0f, z / 29.0f));
 				/* Woods stand above the ground. Sector edges stay down so

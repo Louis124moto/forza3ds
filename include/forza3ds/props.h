@@ -132,6 +132,12 @@ const F3DSSector *scenery_sector(F3DSScenery *s, int sx, int sz);
 /* An abandoned car (flag F3DS_PROP_WRECK) within "radius" of (x, z), if the world has any. */
 bool scenery_find_wreck(F3DSScenery *s, float x, float z, float radius, F3DSProp *out);
 /* Obstacles whose footprint may come within "radius" of (x, z). */
+/* Bare rock faces: cells of CLIFF_STEP metres, laid out from the corner of each half sector,
+ * where the slope is steep and the ground is rock. Shared by the mesh and the collisions. */
+#define CLIFF_STEP 12.0f
+typedef struct { float xa, za, y[4], gx, gz; uint32_t hash; F3DSBiome biome; } F3DSCliffCell;
+bool props_cliff_cell(const F3DSWorld *w, float xa, float za, F3DSCliffCell *out);
+
 int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollider *out, int max);
 
 #endif

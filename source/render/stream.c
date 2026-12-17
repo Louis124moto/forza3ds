@@ -41,6 +41,7 @@ void stream_init(F3DSStream *s, F3DSVertex *vertices, int slots0, int slots1, F3
 {
 	memset(s, 0, sizeof(*s));
 	s->season = -1;
+	s->farSeason = -1;
 	s->slots0 = slots0 < 1 ? 1 : slots0 > STREAM_SLOTS0_MAX ? STREAM_SLOTS0_MAX : slots0;
 	s->slots1 = slots1 < 1 ? 1 : slots1 > STREAM_SLOTS1_MAX ? STREAM_SLOTS1_MAX : slots1;
 	for (int i = 0; i < s->slots0 + s->slots1; ++i) {
@@ -171,6 +172,7 @@ static void far_job(F3DSStream *s, FVec3 sun, F3DSJob *job)
 	memset(job, 0, sizeof(*job));
 	job->kind = STREAM_JOB_FAR;
 	job->sun = sun;
+	job->season = s->season;
 	job->slot = s->farReady ? 1 - s->farFront : 0;
 	job->data = s->farData[job->slot];
 	/* The indices only depend on the relief: keep the ones in use. */
@@ -192,7 +194,7 @@ bool stream_plan(F3DSStream *s, float x, float z, float near, float mid, FVec3 s
 	if (plan_stale(s, x, z, SECTOR_LOD0, near, sun, job) ||
 	    plan_stale(s, x, z, SECTOR_LOD1, mid, sun, job))
 		return true;
-	if (fvec3_dot(s->farSun, sun) < FAR_SUN_COS) {
+	if (fvec3_dot(s->farSun, sun) < FAR_SUN_COS || s->farSeason != s->season) {
 		far_job(s, sun, job);
 		return true;
 	}
@@ -202,7 +204,7 @@ bool stream_plan(F3DSStream *s, float x, float z, float near, float mid, FVec3 s
 void stream_build(F3DSStream *s, F3DSJob *job)
 {
 	if (job->kind == STREAM_JOB_FAR) {
-		far_mesh_build(s->world, job->sun, job->data, job->indices, &s->farMesh[job->slot]);
+		far_mesh_build_season(s->world, job->sun, job->season, job->data, job->indices, &s->farMesh[job->slot]);
 		job->complete = true;
 		return;
 	}
@@ -221,6 +223,7 @@ void stream_commit(F3DSStream *s, const F3DSJob *job)
 		s->farFront = job->slot;
 		s->farReady = true;
 		s->farSun = job->sun;
+		s->farSeason = job->season;
 		return;
 	}
 	F3DSSlot *slot = &s->slot[job->slot];

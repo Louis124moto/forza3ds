@@ -644,3 +644,10 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Déjà présents : limiteur 30/60 FPS, compteur FPS, ombres, distances (détail proche/moyen, vue), végétation, pause au clapet fermé (app_suspend) avec son coupé (engine_audio_pause).
 - [x] Nouveau : « Netteté des textures » (douce/normale/nette) = biais de mipmap sur toutes les textures (la route garde son -1) ; réglages version 15 avec migration depuis la 14 — testé sur PC, effet visuel non vu sur console.
 - [ ] Reprise explicite après clapet (pas d'écran « appuie pour reprendre » en plus de l'écran Pause) : l'écran Pause déjà affiché fait office de reprise.
+
+## Finitions suite (16/12)
+- [x] Contours d'encre des arbres solides proches (passe SPART_INK après le feuillage ; cônes pour conifères, coques pour feuillus/buissons) — testé PC (budget, ordre), non vu sur console.
+- [x] Rivaux de course habillés (finition, kit niveau ≤2, vinyle) — testé PC. Kits sur carrosseries OBJ : dessinés d'après leurs dimensions (non vérifié à l'œil). Vinyles sur OBJ : NON faits (décalques conçus pour les carrosseries d'origine).
+- [x] Saisons : neige sur les routes (teinte plus sombre que les champs) et cimes des arbres lointains qui suivent la saison (maillage lointain reconstruit au changement d'étape) — testé PC, non vu sur console.
+- [x] Épaves : elles restent dans le monde après découverte (le maillage ne dépend pas de la carrière) ; rien à changer.
+- [x] Falaises : murs de collision au pied des cellules raides (mêmes cellules que le visuel) — testé PC (12 cellules, 12 murs), ressenti à juger sur console.

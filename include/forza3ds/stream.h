@@ -56,6 +56,7 @@ typedef struct {
 	int farFront;
 	bool farReady;
 	FVec3 farSun;
+	int farSeason;         /* season stage baked into the far mesh */
 	uint32_t builds, overflows;
 	int season;            /* season stage wanted for new and stale meshes */
 } F3DSStream;

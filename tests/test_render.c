@@ -456,7 +456,7 @@ static void sectors(const F3DSWorld *w)
 	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
 	uint32_t most[SECTOR_LODS] = { 0 };
 	int failed = 0, invalid = 0;
-	int outlined = 0, unwanted = 0;
+	int outlined = 0, unwanted = 0, inked = 0, inkLod1 = 0;
 	for (int sz = 0; sz < w->sectors; ++sz)
 		for (int sx = 0; sx < w->sectors; ++sx) {
 			props_build(w, sx, sz, &props);
@@ -470,6 +470,10 @@ static void sectors(const F3DSWorld *w)
 					for (int p = 0; p < SPART_COUNT; ++p) {
 						const F3DSRange r = m.quad[q].part[p];
 						invalid += r.count % 3 || r.start + r.count > m.vertices;
+						if (p == SPART_INK) {
+							if (lod == SECTOR_LOD0) inked += r.count > 0; else inkLod1 += r.count > 0;
+							if (r.count) invalid += r.start < m.quad[q].part[SPART_FOLIAGE].start + m.quad[q].part[SPART_FOLIAGE].count;
+						}
 						/* Hulls only around the buildings of the detailed level. */
 						if (p == SPART_OUTLINE && r.count) {
 							outlined++;
@@ -482,6 +486,8 @@ static void sectors(const F3DSWorld *w)
 						out[i].z < -40.0f || out[i].z > WORLD_SECTOR + 40.0f;
 			}
 		}
+	/* Solid trees get a black shell, after the foliage, only in the detailed level. */
+	CHECK(inked > 0 && inkLod1 == 0);
 	printf("  seed %u sectors: at most %u / %u vertices\n", w->seed, most[0], most[1]);
 	CHECKF(failed == 0, "%d sectors do not fit", failed);
 	CHECKF(invalid == 0, "%d invalid values", invalid);
@@ -508,6 +514,19 @@ static void sectors(const F3DSWorld *w)
 		used += r.count;
 	}
 	CHECK(invalid == 0 && used > 1000);
+	/* In winter the tree tops of the far mesh are not the summer green. */
+	static F3DSVertex winter[FAR_VERTICES_MAX];
+	static F3DSFarMesh fw;
+	static uint16_t winterIndices[FAR_INDICES_MAX];
+	far_mesh_build_season(w, sun, season_stage(3, 0.5f), winter, winterIndices, &fw);
+	uint32_t differ = 0, count = 0;
+	for (int s = 0; s < w->sectors * w->sectors; ++s)
+		for (uint32_t i = 0; i < fm.sector[s].count; ++i) {
+			const uint16_t k = s_farIndices[fm.sector[s].start + i];
+			differ += far[k].r != winter[k].r || far[k].g != winter[k].g || far[k].b != winter[k].b;
+			++count;
+		}
+	CHECK(differ > 100 && count == used);
 }
 
 /* Builds until nothing is left to do. */
