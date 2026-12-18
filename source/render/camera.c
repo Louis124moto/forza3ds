@@ -175,7 +175,8 @@ void camera_feel(F3DSCamera *cam, const F3DSVehicleState *s, float strength, flo
 
 	/* The world rushes: the field of view opens with speed. */
 	const float wide = fast * fast * (3.0f - 2.0f * fminf(fast, 1.0f));
-	cam->fov = approachf(cam->fov, baseFov + fx * 0.22f * fminf(wide, 1.0f), 1.5f * dt);
+	/* A real lens does not zoom: the sense of speed is a few degrees of peripheral stretch. */
+	cam->fov = approachf(cam->fov, baseFov + fx * 0.07f * fminf(wide, 1.0f), 0.8f * dt);
 
 	/* Ground roughness under the wheels, felt more the faster the car goes. */
 	float bumps = 0.0f;
@@ -186,15 +187,15 @@ void camera_feel(F3DSCamera *cam, const F3DSVehicleState *s, float strength, flo
 			++touching;
 		}
 	bumps = touching ? bumps / (float)touching : 0.0f;
-	const float rough = (bumps * 0.9f * clampf(speed / 20.0f, 0.0f, 1.5f) + 0.0035f * fast * fast) * fx;
+	const float rough = (bumps * 0.55f * clampf(speed / 20.0f, 0.0f, 1.5f) + 0.0016f * fast * fast) * fx;
 	cam->rough = approachf(cam->rough, rough, 6.0f * dt);
 
 	/* Landings and collisions leave a kick that dies away. */
 	if (cam->wasAirborne && !s->airborne)
-		cam->kick = fmaxf(cam->kick, clampf(0.08f + 0.18f * s->airTime, 0.0f, 0.45f) * fx);
+		cam->kick = fmaxf(cam->kick, clampf(0.05f + 0.12f * s->airTime, 0.0f, 0.30f) * fx);
 	cam->wasAirborne = s->airborne;
 	if (s->impact > 1.0f && s->impact != cam->lastImpact)
-		cam->kick = fmaxf(cam->kick, clampf(s->impact * 0.035f, 0.0f, 0.5f) * fx);
+		cam->kick = fmaxf(cam->kick, clampf(s->impact * 0.025f, 0.0f, 0.35f) * fx);
 	cam->lastImpact = s->impact;
 	cam->kick *= expf(-5.5f * dt);
 
@@ -222,13 +223,13 @@ void camera_feel(F3DSCamera *cam, const F3DSVehicleState *s, float strength, flo
 		const F3DSBasis body = quat_basis(s->orient);
 		cam->eye = fvec3_add(cam->eye, fvec3_add(fvec3_scale(body.z, -back), fvec3_scale(body.x, -side)));
 		/* The eyes look into the bend. */
-		const float into = clampf(s->yawRate * 1.1f, -2.5f, 2.5f) * fx;
+		const float into = clampf(s->yawRate * 0.6f, -1.2f, 1.2f) * fx;
 		cam->target = fvec3_add(cam->target, fvec3_scale(body.x, into));
 	} else {
 		/* Chase view: the camera drops back with speed and looks into bends. */
 		const FVec3 behind = fvec3_normalize(fvec3(look.x, 0.0f, look.z));
-		cam->eye = fvec3_sub(cam->eye, fvec3_scale(behind, fx * 1.6f * wide));
-		const float into = clampf(s->yawRate * 1.4f, -3.0f, 3.0f) * fx;
+		cam->eye = fvec3_sub(cam->eye, fvec3_scale(behind, fx * 0.5f * wide));
+		const float into = clampf(s->yawRate * 0.7f, -1.4f, 1.4f) * fx;
 		cam->target = fvec3_sub(cam->target, fvec3_scale(right, into));
 	}
 }

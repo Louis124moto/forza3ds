@@ -277,7 +277,7 @@ static void feel(void)
 			}
 		}
 	}
-	CHECKF(fovFast > fovStill + 0.1f && fovFast < 1.6f && fovStill < F3DS_FOV_BASE + 0.01f,
+	CHECKF(fovFast > fovStill + 0.04f && fovFast < 1.6f && fovStill < F3DS_FOV_BASE + 0.01f,
 		"fov %f -> %f", fovStill, fovFast);
 	CHECKF(shaken >= still, "rolling %f still %f", shaken, still);
 	CHECKF(landing > 0.1f, "landing kick %f", landing);

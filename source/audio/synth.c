@@ -95,6 +95,13 @@ static inline float band(F3DSBand *b, float x, float f, float damp)
 
 static bool electric_now(const F3DSSynthParams *p) { return engine_is_electric(p->engineType); }
 
+/* Tyres start to sing a little before they let go and get louder and rougher as they slide. */
+static float squeal_curve(float slip)
+{
+	const float x = clampf((slip - 0.06f) * 2.0f, 0.0f, 1.0f);
+	return x * x * (3.0f - 2.0f * x) * (0.35f + 0.65f * x);
+}
+
 void synth_params_from_car(F3DSSynthParams *p, const F3DSVehicleDef *d, const F3DSVehicleState *car)
 {
 	memset(p, 0, sizeof(*p));
@@ -241,7 +248,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	/* Tyres, wind, squeal: targets for this buffer. */
 	static const float rollHz[F3DS_SURFACE_COUNT] = { 560.0f, 2200.0f, 760.0f, 1400.0f, 600.0f, 1600.0f };
 	static const float rollQ[F3DS_SURFACE_COUNT] = { 0.9f, 0.6f, 1.2f, 0.8f, 1.0f, 0.5f };
-	static const float rollGain[F3DS_SURFACE_COUNT] = { 0.55f, 0.50f, 0.34f, 0.50f, 0.34f, 0.45f };
+	static const float rollGain[F3DS_SURFACE_COUNT] = { 0.30f, 0.30f, 0.22f, 0.30f, 0.22f, 0.28f };
 	const int surface = (unsigned)p->surface < F3DS_SURFACE_COUNT ? (int)p->surface : 0;
 	const float wet = clampf(p->wet, 0.0f, 1.0f) * (surface == F3DS_SURFACE_WATER ? 0.0f : 1.0f);
 	const float wetK = surface == F3DS_SURFACE_ASPHALT ? 1.0f : 0.4f;
@@ -255,7 +262,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 	const float windTarget = speedN * speedN * speedN * (p->cockpit ? 0.16f : 0.34f) * (p->speed > 1.0f ? 1.0f : 0.0f);
 	const float windF = band_f((p->cockpit ? 380.0f : 620.0f) + 36.0f * p->speed, rate);
 	const float squealTarget = (p->grounded && p->speed > 3.0f) ?
-		clampf((p->slip - 0.18f) * 1.9f, 0.0f, 1.0f) * (surface == F3DS_SURFACE_ASPHALT ? 0.34f : 0.04f) * (1.0f - 0.45f * wet) : 0.0f;
+		squeal_curve(p->slip) * (surface == F3DS_SURFACE_ASPHALT ? 0.24f : 0.03f) * (1.0f - 0.45f * wet) : 0.0f;
 	const float scrubTarget = (p->grounded && loose) ? clampf(p->slip, 0.0f, 1.0f) * clampf(p->speed / 6.0f, 0.3f, 1.0f) * 0.9f : 0.0f;
 	const float splashTarget = p->grounded ? wet * (powf(clampf(p->speed / 30.0f, 0.0f, 1.3f), 1.5f) * 0.30f +
 		clampf(p->slip, 0.0f, 1.0f) * (p->speed > 3.0f ? 0.40f : 0.0f) * wetK) : 0.0f;
@@ -610,18 +617,24 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		/* Squeal: stick-slip. The rubber grabs and lets go at a rate that climbs with the slip,
 		 * a sawtooth rings in resonances of the tyre and the rim. */
 		if (s->squeal > 0.001f) {
-			s->squealSlip += (noise(s) - s->squealSlip) * 0.003f;
-			const float f0 = 640.0f + 520.0f * clampf(s->squeal * 3.0f, 0.0f, 1.0f) + 4.0f * p->speed;
-			s->squealPhase += f0 * (1.0f + 3.0f * s->squealSlip) / rate;
+			/* Stick-slip: the rubber grips and lets go many times a second, irregularly, and the
+			 * pitch drifts with the load of the tyre. Mostly a narrow band of noise, with a
+			 * little of the tone, so that it does not sound like an oscillator. */
+			s->squealSlip += (noise(s) - s->squealSlip) * 0.0008f;
+			s->squealGrip += (noise(s) - s->squealGrip) * 0.004f;
+			const float f0 = (760.0f + 380.0f * clampf(s->squeal * 4.0f, 0.0f, 1.0f) + 3.0f * p->speed) *
+				(1.0f + 0.9f * s->squealSlip);
+			s->squealPhase += f0 / rate;
 			if (s->squealPhase >= 1.0f)
 				s->squealPhase -= 1.0f;
 			const float saw = s->squealPhase * 2.0f - 1.0f;
-			const float tone = band(&s->squealBand[0], saw, band_f(f0 * 1.0f, rate), 0.10f) +
-				0.6f * band(&s->squealBand[1], saw, band_f(f0 * 2.01f, rate), 0.14f) +
-				0.3f * band(&s->squealBand[2], saw + 0.5f * noise(s), band_f(f0 * 3.2f, rate), 0.2f);
-			amb += tone * s->squeal * 1.5f * (1.0f + 0.25f * s->squealSlip * 8.0f) * (p->cockpit ? 0.5f : 1.0f);
+			const float hiss = noise(s);
+			const float tone = band(&s->squealBand[0], saw * 0.5f + hiss * 0.9f, band_f(f0, rate), 0.16f) +
+				0.5f * band(&s->squealBand[1], saw * 0.3f + hiss, band_f(f0 * 1.52f, rate), 0.22f) +
+				0.25f * band(&s->squealBand[2], hiss, band_f(f0 * 2.3f, rate), 0.30f);
+			const float chatter = 0.55f + 0.45f * clampf(0.5f + 2.5f * s->squealGrip, 0.0f, 1.0f);
+			amb += tone * s->squeal * 0.85f * chatter * (p->cockpit ? 0.45f : 1.0f);
 		}
-		/* Tread hum and the seams of the road. */
 		if (fine && treadK > 0.0f && s->roll > 0.001f) {
 			amb += osc(s->treadPhase) * s->roll * 0.05f * (p->cockpit ? 1.4f : 1.0f);
 			s->treadPhase += (90.0f + 22.0f * p->speed) / rate;

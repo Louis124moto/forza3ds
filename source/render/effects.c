@@ -488,7 +488,7 @@ F3DSRange effects_mesh_speedlines(F3DSBuilder *b, FVec3 eye, FVec3 forward, FVec
 		const FVec3 tangent = fvec3_normalize(fvec3_add(fvec3_scale(right, -sinf(angle)), fvec3_scale(up, cosf(angle) * 0.67f)));
 		const FVec3 side = fvec3_scale(tangent, 0.012f * depth + 0.01f);
 		const FVec3 along = fvec3_scale(forward, 0.7f + 2.2f * k);
-		b->factor = clampf(0.55f * k * (1.0f - depth / 14.0f), 0.05f, 0.5f);
+		b->factor = clampf(0.30f * k * (1.0f - depth / 14.0f), 0.02f, 0.22f);
 		mb_quad_uv(b, fvec3_sub(fvec3_sub(centre, side), along), fvec3_sub(fvec3_add(centre, side), along),
 			fvec3_add(fvec3_add(centre, side), along), fvec3_add(fvec3_sub(centre, side), along),
 			0.25f, 0.5f, 0.25f, 0.5f, fvec3_scale(centre, -1.0f), colour);

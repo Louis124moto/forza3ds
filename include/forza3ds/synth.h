@@ -71,7 +71,7 @@ typedef struct {
 	float scPhase, motorPhase, inverter, regen;
 	/* Tyres, wind, impacts. */
 	float roll, scrub, wind, squeal, splash, gust, lpGust, lpWind;
-	float squealPhase, squealSlip, treadPhase, seam, seamDist, susp, thump, prevCompression;
+	float squealPhase, squealSlip, squealGrip, treadPhase, seam, seamDist, susp, thump, prevCompression;
 	F3DSBand rollBand[2], windBand, squealBand[3], stoneBand, crunchBand[3], sprayBand;
 	float lpRoll, lpRain, lpSpray, lpThump, thumpPhase;
 	float bankPhase[F3DS_BANK_BANDS * F3DS_BANK_LAYERS]; /* sampled engine: loop positions */

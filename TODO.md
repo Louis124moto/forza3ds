@@ -696,3 +696,9 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 ## Trafic réaliste + ombres de voitures (18/12)
 - [x] Trafic : suivi de voiture IDM (freinage progressif, distance selon le temps), ralentissement aux carrefours, dépassements sur route dégagée, esquive d'une voiture qui coupe le virage, caractère propre à chaque conducteur ; demi-tour en bout de route puis disparition hors de vue. Bug corrigé : les voitures ne voyaient pas les véhicules dans leur propre voie. Tests : suivi d'un lent, dépassement sur longue route, habitudes.
 - [x] Ombres des voitures : ombre de contact à 2 couches, bords adoucis (pénombre), ombre portée aussi pour les voitures proches (rivaux/trafic).
+
+## Retours 18/12 (collisions, photo, pneus, caméra)
+- [x] Marches de route : sol (cellules de 8 m) ajusté sous la chaussée (fit_ground_to_roads) → écart route/sol ~0,2 m sur toutes les pentes (avant 0,5-0,8 m en montée raide). Reste volontaire : bords de rampes de saut, culées de ponts au-dessus des rivières.
+- [x] Mode photo : copie d'écran alignée sur C3D_FrameBufTransfer (dimension d'entrée pour les deux côtés), marge mémoire ; à confirmer sur console.
+- [x] Pneus : roulement −45 %, crissement en bruit à accroche-décroche progressif (squeal_curve), seuil plus bas mais très doux.
+- [x] Caméra : FOV max +4° (au lieu de +12°), recul de la caméra et secousses réduits, regard dans le virage atténué, lignes de vitesse faibles au-dessus de 150 km/h.

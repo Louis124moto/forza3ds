@@ -2338,8 +2338,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->closeView = camera_close_view(&app->camera);
 	v->fov = camera_view_fov(&app->camera);
 	{
-		const float fast = clampf((fabsf(app->car.speed) - 28.0f) / 30.0f, 0.0f, 1.0f);
-		v->speedLines = app->screen == F3DS_SCREEN_DRIVE ? fast * settings_camera_strength(&app->settings) *
+		/* Only well above 150 km/h, and faint: a trace of motion at the edges. */
+		const float fast = clampf((fabsf(app->car.speed) - 42.0f) / 45.0f, 0.0f, 1.0f);
+		v->speedLines = app->screen == F3DS_SCREEN_DRIVE ? fast * 0.55f * settings_camera_strength(&app->settings) *
 			(1.0f - app->camera.cineBlend) : 0.0f;
 	}
 	v->eye = app->camera.eye;

@@ -1720,6 +1720,80 @@ static bool segment_box(const F3DSWorld *w, const F3DSRoadSample *a, const F3DSR
 	return *j0 <= *j1;
 }
 
+
+/* The ground is a grid of 8 m cells and each vertex was set from the road beside
+ * it, so on a steep road the triangles between vertices could lie 0.5 m or more
+ * under the pavement (a slab standing on the hill with a step at its edge).
+ * Here the surface itself is made to meet the road: points across the road are
+ * compared with the interpolated ground and the error is shared between the
+ * three vertices of their triangle (Kaczmarz), a few times over. */
+static void fit_ground_to_roads(F3DSGen *g)
+{
+	const F3DSWorld *w = g->w;
+	const int n = w->n;
+	float *start = malloc(sizeof(float) * (size_t)n * n);
+	if (!start)
+		return;
+	memcpy(start, g->h, sizeof(float) * (size_t)n * n);
+	for (int pass = 0; pass < 10; ++pass)
+		for (int s = 0; s + 1 < w->sampleCount; ++s) {
+			const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
+			if ((a->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_TUNNEL)) ||
+			    ((a->flags & b->flags) & F3DS_SAMPLE_BRIDGE))
+				continue;
+			const float dx = b->x - a->x, dz = b->z - a->z;
+			const float len = hypotf(dx, dz);
+			if (len < 0.01f)
+				continue;
+			const float nx = -dz / len, nz = dx / len;
+			const float half = road_half_width(a->type);
+			const int steps = (int)(len / 3.0f) + 1;
+			for (int k = 0; k <= steps; ++k) {
+				const float u = (float)k / steps;
+				for (int side = -2; side <= 2; ++side) {
+					const float off = half * 0.45f * side;
+					const float x = a->x + dx * u + nx * off, z = a->z + dz * u + nz * off;
+					if (over_tunnel(w, x, z))
+						continue;
+					const float fx = clampf((x + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
+					const float fz = clampf((z + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
+					const int i = (int)fx, j = (int)fz;
+					const float cu = fx - i, cv = fz - j;
+					size_t v[3];
+					float wt[3];
+					if (cu > cv) {
+						v[0] = (size_t)j * n + i; v[1] = v[0] + 1; v[2] = v[0] + n + 1;
+						wt[0] = 1.0f - cu; wt[1] = cu - cv; wt[2] = cv;
+					} else {
+						v[0] = (size_t)j * n + i; v[1] = v[0] + n; v[2] = v[0] + n + 1;
+						wt[0] = 1.0f - cv; wt[1] = cv - cu; wt[2] = cu;
+					}
+					const float want = lerpf(a->y, b->y, u) - (pass < 7 ? 0.24f : 0.20f);
+					const float have = g->h[v[0]] * wt[0] + g->h[v[1]] * wt[1] + g->h[v[2]] * wt[2];
+					const float norm = wt[0] * wt[0] + wt[1] * wt[1] + wt[2] * wt[2];
+					const float err = want - have;
+					/* The last passes only push ground down that still shows through the road. */
+					if (fabsf(err) < 0.04f || norm < 0.05f || (pass >= 7 && err > -0.06f))
+						continue;
+					for (int m = 0; m < 3; ++m) {
+						if (wt[m] < 0.02f)
+							continue;
+						/* Rivers and lakes keep their beds. */
+						const int vi = (int)(v[m] % n), vj = (int)(v[m] / n);
+						const float water = g->wlevel[gen_bindex(g, gen_x(g, vi), gen_x(g, vj))];
+						if (water != WORLD_DRY && g->h[v[m]] < water)
+							continue;
+						float moved = g->h[v[m]] + 0.6f * err * wt[m] / norm;
+						/* Conflicting roads must not drag the ground far from where it was. */
+						moved = clampf(moved, start[v[m]] - 1.4f, start[v[m]] + 1.4f);
+						g->h[v[m]] = moved;
+					}
+				}
+			}
+		}
+	free(start);
+}
+
 bool gen_carve_roads(F3DSGen *g)
 {
 	F3DSWorld *w = g->w;
@@ -1828,6 +1902,7 @@ bool gen_carve_roads(F3DSGen *g)
 				*h = fminf(*h, top);
 			}
 	}
+	fit_ground_to_roads(g);
 	return true;
 }
 

@@ -789,15 +789,21 @@ bool renderer_capture(const char *path)
 	if (!s_target)
 		return false;
 	const size_t size = (size_t)F3DS_PHOTO_SHOT_W * F3DS_PHOTO_SHOT_H * 3u;
-	uint8_t *buf = linearAlloc(size);
+	/* A little slack: the copy engine writes whole blocks, and the picture must never run over. */
+	uint8_t *buf = linearAlloc(size + 4096u);
 	if (!buf)
 		return false;
 	const int scale = s_level == F3DS_AA_X4 ? GX_TRANSFER_SCALE_XY : s_level == F3DS_AA_X2 ? GX_TRANSFER_SCALE_X :
 		GX_TRANSFER_SCALE_NO;
-	C3D_SyncDisplayTransfer((u32 *)s_target->frameBuf.colorBuf,
-		GX_BUFFER_DIM(s_target->frameBuf.width, s_target->frameBuf.height), (u32 *)buf,
-		GX_BUFFER_DIM(240, 400), DISPLAY_TRANSFER_FLAGS(scale));
-	GSPGPU_InvalidateDataCache(buf, size);
+	/* The engine takes the size of the picture it reads for both ends and derives the
+	 * smaller output from the scaling flag, as C3D_FrameBufTransfer does for the screen:
+	 * giving it the final 240x400 here made it write twice as much with anti-aliasing. */
+	const u32 dim = GX_BUFFER_DIM(s_target->frameBuf.width, s_target->frameBuf.height);
+	memset(buf, 0, size + 4096u);
+	GSPGPU_FlushDataCache(buf, size + 4096u);
+	C3D_SyncDisplayTransfer((u32 *)s_target->frameBuf.colorBuf, dim, (u32 *)buf, dim,
+		DISPLAY_TRANSFER_FLAGS(scale));
+	GSPGPU_InvalidateDataCache(buf, size + 4096u);
 	FILE *f = fopen(path, "wb");
 	bool ok = false;
 	if (f) {
