@@ -692,3 +692,7 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 
 ## HUD par voiture (18/12)
 - [x] Module source/ui/cluster.c : 7 styles de compteurs (classique, sport à témoins de passage, rétro à aiguilles, numérique, électrique, rallye avec grip AV/AR, utilitaire avec zone éco) choisis d'après moteur/pneus/régime/suralimentation ; couleur d'accent = peinture de la voiture. Test tests/test_cluster.c (32 voitures, pas de débordement). Rendu vérifié sur image PC ; à voir sur console.
+
+## Trafic réaliste + ombres de voitures (18/12)
+- [x] Trafic : suivi de voiture IDM (freinage progressif, distance selon le temps), ralentissement aux carrefours, dépassements sur route dégagée, esquive d'une voiture qui coupe le virage, caractère propre à chaque conducteur ; demi-tour en bout de route puis disparition hors de vue. Bug corrigé : les voitures ne voyaient pas les véhicules dans leur propre voie. Tests : suivi d'un lent, dépassement sur longue route, habitudes.
+- [x] Ombres des voitures : ombre de contact à 2 couches, bords adoucis (pénombre), ombre portée aussi pour les voitures proches (rivaux/trafic).

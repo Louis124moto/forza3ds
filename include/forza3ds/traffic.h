@@ -32,6 +32,12 @@ typedef struct {
 	int car, paint;
 	bool braking;
 	float wheelRot;
+	/* Driver: car following (IDM) and overtaking habits. */
+	float accel, comfort, gapTime, patience;
+	int passing;            /* 0 no, 1 pulling out and alongside */
+	float passTime, evade;  /* s spent overtaking; sideways dodge of an oncoming car, m */
+	bool leave;             /* reached a dead end: leaves the island once nobody watches */
+	float accelNow;         /* last acceleration, m/s^2 (negative when braking) */
 	/* Pose, refreshed by traffic_pose(). */
 	float x, y, z, yaw, tx, tz;
 	FQuat orient;

@@ -713,6 +713,51 @@ static void add_car(Ctx *c, int flags)
 		add_body_outline(c, cm, &body, width, flags);
 }
 
+/* Matrix that flattens the model onto the ground plane (normal "n", through "at")
+ * along the light direction "l" (towards the sun). */
+static void shadow_flat(const Ctx *c, FVec3 n, FVec3 l, FVec3 at, C3D_Mtx *flat)
+{
+	const float facing = fvec3_dot(n, l);
+	const FVec3 g = fvec3_sub(at, c->v->eye);
+	const float k = fvec3_dot(n, g) / facing;
+	Mtx_Identity(flat);
+	flat->r[0].x = 1.0f - l.x * n.x / facing; flat->r[0].y = -l.x * n.y / facing; flat->r[0].z = -l.x * n.z / facing;
+	flat->r[1].x = -l.y * n.x / facing; flat->r[1].y = 1.0f - l.y * n.y / facing; flat->r[1].z = -l.y * n.z / facing;
+	flat->r[2].x = -l.z * n.x / facing; flat->r[2].y = -l.z * n.y / facing; flat->r[2].z = 1.0f - l.z * n.z / facing;
+	flat->r[0].w = l.x * k;
+	flat->r[1].w = l.y * k;
+	flat->r[2].w = l.z * k;
+}
+
+/* Soft edge of a cast shadow: the same silhouette seen from a sun that is a little
+ * to either side, drawn after the core with less and less opacity. The shadow draws
+ * once per pixel (stencil), so only the fringe outside the core shows. */
+static void shadow_penumbra(Ctx *c, FVec3 n, FVec3 at, const C3D_Mtx *body, F3DSRange paint, const float tint[4])
+{
+	static const float spread[2] = { 0.07f, 0.16f };
+	static const float strength[2] = { 0.55f, 0.28f };
+	const FVec3 l = c->light;
+	/* Horizontal axes across and along the light. */
+	FVec3 across = fvec3_cross(fvec3(0.0f, 1.0f, 0.0f), l);
+	if (fvec3_len(across) < 0.05f)
+		return;
+	across = fvec3_normalize(across);
+	const FVec3 along = fvec3_normalize(fvec3_cross(across, fvec3(0.0f, 1.0f, 0.0f)));
+	for (int ring = 0; ring < 2; ++ring)
+		for (int k = 0; k < 4; ++k) {
+			const float sign = (k & 1) ? -1.0f : 1.0f;
+			const FVec3 dir = k < 2 ? across : along;
+			const FVec3 lj = fvec3_normalize(fvec3_add(l, fvec3_scale(dir, sign * spread[ring])));
+			if (fvec3_dot(n, lj) < 0.15f)
+				continue;
+			C3D_Mtx flat, projected;
+			shadow_flat(c, n, lj, at, &flat);
+			Mtx_Multiply(&projected, &flat, body);
+			const float soft[4] = { tint[0], tint[1], tint[2], tint[3] * strength[ring] };
+			add_static(c, F3DS_MAT_CAR_SHADOW, paint, &projected, soft, 0);
+		}
+}
+
 static void add_car_shadows(Ctx *c)
 {
 	const F3DSView *v = c->v;
@@ -723,30 +768,27 @@ static void add_car_shadows(Ctx *c)
 	const float ground = v->garageScene ? 0.0f : v->groundY;
 	const FVec3 n = v->garageScene ? fvec3(0.0f, 1.0f, 0.0f) : v->groundNormal;
 
-	/* Contact shadow, shrinking and fading as the car rises. */
+	/* Contact shadow, shrinking and fading as the car rises: a wide faint one under
+	 * a tighter, darker one, like light blocked between the floor and the underbody. */
 	const float height = fmaxf(v->pos.y - ground, 0.0f);
 	const float size = clampf(1.0f - height * 0.06f, 0.35f, 1.0f);
-	const float blob[4] = { 0.0f, 0.0f, 0.0f, 0.62f * size };
+	const float wide[4] = { 0.0f, 0.0f, 0.0f, 0.34f * size };
+	const float tight[4] = { 0.0f, 0.0f, 0.0f, 0.42f * size };
 	C3D_Mtx model;
 	pose(&model, c, fvec3(v->pos.x, ground + 0.07f, v->pos.z), basis_from_up(v->yaw, n));
-	Mtx_Scale(&model, (vis->halfWidth + 0.35f) * size, 1.0f, (vis->halfLength + 0.30f) * size);
-	add_static(c, F3DS_MAT_BLOB, c->m->blob, &model, blob, 0);
+	Mtx_Scale(&model, (vis->halfWidth + 0.55f) * size, 1.0f, (vis->halfLength + 0.50f) * size);
+	add_static(c, F3DS_MAT_BLOB, c->m->blob, &model, wide, 0);
+	pose(&model, c, fvec3(v->pos.x, ground + 0.075f, v->pos.z), basis_from_up(v->yaw, n));
+	Mtx_Scale(&model, (vis->halfWidth + 0.15f) * size, 1.0f, (vis->halfLength + 0.10f) * size);
+	add_static(c, F3DS_MAT_BLOB, c->m->blob, &model, tight, 0);
 
 	/* The silhouette cast by the sun on the ground plane. */
 	const float facing = fvec3_dot(n, c->light);
 	if (v->garageScene || v->cockpit || c->inTunnel || c->day.shadow < 0.02f || facing < 0.2f)
 		return;
-	const FVec3 l = c->light;
-	const FVec3 g = fvec3_sub(fvec3(v->pos.x, ground + 0.09f, v->pos.z), v->eye);
-	const float k = fvec3_dot(n, g) / facing;
+	const FVec3 groundPoint = fvec3(v->pos.x, ground + 0.09f, v->pos.z);
 	C3D_Mtx flat, base, body;
-	Mtx_Identity(&flat);
-	flat.r[0].x = 1.0f - l.x * n.x / facing; flat.r[0].y = -l.x * n.y / facing; flat.r[0].z = -l.x * n.z / facing;
-	flat.r[1].x = -l.y * n.x / facing; flat.r[1].y = 1.0f - l.y * n.y / facing; flat.r[1].z = -l.y * n.z / facing;
-	flat.r[2].x = -l.z * n.x / facing; flat.r[2].y = -l.z * n.y / facing; flat.r[2].z = 1.0f - l.z * n.z / facing;
-	flat.r[0].w = l.x * k;
-	flat.r[1].w = l.y * k;
-	flat.r[2].w = l.z * k;
+	shadow_flat(c, n, c->light, groundPoint, &flat);
 	pose(&base, c, v->pos, quat_basis(v->orient));
 	body_matrix(c, &base, &body);
 	const float cool = v->atmosphere >= 1 ? 0.5f : 0.0f;
@@ -763,6 +805,7 @@ static void add_car_shadows(Ctx *c)
 			Mtx_Multiply(&projected, &flat, &wheel);
 			add_static(c, F3DS_MAT_CAR_SHADOW, c->m->tyre, &projected, tint, 0);
 		}
+	shadow_penumbra(c, n, groundPoint, &body, cm->paint, tint);
 }
 
 /* ------------------------------------------------------------------ sky -- */
@@ -1095,6 +1138,7 @@ static void add_parked(Ctx *c, const Shown *shown, int count)
 
 #define OTHERS_RANGE 220.0f
 #define OTHERS_DETAIL 75.0f
+#define OTHERS_SHADOW 70.0f
 
 /* Traffic, opponents and the ghost: whole cars at their own pose. */
 static void add_others(Ctx *c)
@@ -1161,12 +1205,32 @@ static void add_others(Ctx *c)
 		if (width > 0.0f)
 			add_body_outline(c, cm, &base, width, 0);
 		if (v->shadows && dist < 120.0f) {
-			const float blob[4] = { 0.0f, 0.0f, 0.0f, 0.55f };
 			const F3DSBasis ob = quat_basis(o->orient);
+			const float wide[4] = { 0.0f, 0.0f, 0.0f, 0.32f };
+			const float tight[4] = { 0.0f, 0.0f, 0.0f, 0.40f };
 			C3D_Mtx shade;
 			pose(&shade, c, fvec3(at.x, at.y + 0.07f, at.z), basis_from_up(atan2f(ob.z.x, ob.z.z), ob.y));
-			Mtx_Scale(&shade, vis->halfWidth + 0.35f, 1.0f, vis->halfLength + 0.30f);
-			add_static(c, F3DS_MAT_BLOB, c->m->blob, &shade, blob, 0);
+			Mtx_Scale(&shade, vis->halfWidth + 0.55f, 1.0f, vis->halfLength + 0.50f);
+			add_static(c, F3DS_MAT_BLOB, c->m->blob, &shade, wide, 0);
+			pose(&shade, c, fvec3(at.x, at.y + 0.075f, at.z), basis_from_up(atan2f(ob.z.x, ob.z.z), ob.y));
+			Mtx_Scale(&shade, vis->halfWidth + 0.15f, 1.0f, vis->halfLength + 0.10f);
+			add_static(c, F3DS_MAT_BLOB, c->m->blob, &shade, tight, 0);
+			/* The nearest cars also throw the sun's shadow, with a soft edge. */
+			const FVec3 n = ob.y;
+			if (dist < OTHERS_SHADOW && !o->ghost && !c->inTunnel && c->day.shadow >= 0.02f &&
+			    fvec3_dot(n, c->light) >= 0.2f) {
+				C3D_Mtx flat, projected;
+				const FVec3 gp = fvec3(at.x, at.y + 0.09f, at.z);
+				shadow_flat(c, n, c->light, gp, &flat);
+				Mtx_Multiply(&projected, &flat, &base);
+				const float cool = v->atmosphere >= 1 ? 0.5f : 0.0f;
+				const float stint[4] = { c->day.shade[0] * cool, c->day.shade[1] * cool, c->day.shade[2] * cool,
+					c->day.shadow };
+				add_static(c, F3DS_MAT_CAR_SHADOW, cm->paint, &projected, stint, 0);
+				add_static(c, F3DS_MAT_CAR_SHADOW, cm->glass, &projected, stint, 0);
+				if (dist < OTHERS_SHADOW * 0.5f)
+					shadow_penumbra(c, n, gp, &base, cm->paint, stint);
+			}
 		}
 	}
 }

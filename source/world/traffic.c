@@ -163,6 +163,7 @@ static void advance(F3DSTraffic *t, F3DSTrafficCar *c, float distance)
 		}
 		if (count == 0) {
 			c->dir = -c->dir;           /* dead end: turn round */
+			c->leave = true;
 			c->speed = fminf(c->speed, 3.0f);
 			continue;
 		}
@@ -176,8 +177,8 @@ static void advance(F3DSTraffic *t, F3DSTrafficCar *c, float distance)
 /* ---------------------------------------------------------- obstacles ----- */
 
 /* Distance to something in the lane ahead, and its speed along the lane. */
-static void look(const F3DSTrafficCar *c, float ox, float oz, float ovx, float ovz, float half,
-	float limit, float *gap, float *lead)
+static void look_lane(const F3DSTrafficCar *c, float laneAt, float ox, float oz, float ovx, float ovz,
+	float half, float limit, float *gap, float *lead)
 {
 	const float rx = ox - c->x, rz = oz - c->z;
 	const float f = rx * c->tx + rz * c->tz;
@@ -185,13 +186,67 @@ static void look(const F3DSTrafficCar *c, float ox, float oz, float ovx, float o
 		return;
 	/* Left of the heading (tx, tz) is (tz, -tx). */
 	const float side = rx * c->tz - rz * c->tx;
-	if (fabsf(side - c->lane) > BODY_HALF_WIDTH + 1.3f)
+	/* "side" is relative to the car, which itself sits at c->lane: compare lanes. */
+	if (fabsf(side - (laneAt - c->lane)) > BODY_HALF_WIDTH + 1.3f)
 		return;
 	const float g = f - BODY_HALF_LENGTH - half;
 	if (g < *gap) {
 		*gap = g;
 		*lead = fmaxf(ovx * c->tx + ovz * c->tz, 0.0f);
 	}
+}
+
+/* Nearest thing in a lane ahead (the player and every traffic car but "self"). */
+static float lane_gap(const F3DSTraffic *t, int self, const F3DSTrafficPlayer *p, float laneAt, float limit,
+	float *lead)
+{
+	const F3DSTrafficCar *c = &t->car[self];
+	float gap = INFINITY, l = 0.0f;
+	look_lane(c, laneAt, p->x, p->z, p->vx, p->vz, p->halfLength, limit, &gap, &l);
+	for (int j = 0; j < TRAFFIC_MAX; ++j) {
+		const F3DSTrafficCar *o = &t->car[j];
+		if (j != self && o->active)
+			look_lane(c, laneAt, o->x, o->z, o->tx * o->speed, o->tz * o->speed, BODY_HALF_LENGTH, limit,
+				&gap, &l);
+	}
+	if (lead)
+		*lead = l;
+	return gap;
+}
+
+/* Is something alongside or just behind the car in a lane (still to be passed)? */
+static bool lane_beside(const F3DSTraffic *t, int self, const F3DSTrafficPlayer *p, float laneAt,
+	float behind, float ahead)
+{
+	const F3DSTrafficCar *c = &t->car[self];
+	for (int j = -1; j < TRAFFIC_MAX; ++j) {
+		float ox, oz;
+		if (j < 0) { ox = p->x; oz = p->z; }
+		else if (j != self && t->car[j].active) { ox = t->car[j].x; oz = t->car[j].z; }
+		else continue;
+		const float rx = ox - c->x, rz = oz - c->z;
+		const float f = rx * c->tx + rz * c->tz, side = rx * c->tz - rz * c->tx;
+		if (f > -behind && f < ahead && fabsf(side - (laneAt - c->lane)) < BODY_HALF_WIDTH + 1.3f)
+			return true;
+	}
+	return false;
+}
+
+/* Distance to the next junction ahead on this road, or INFINITY. */
+static float junction_ahead(const F3DSTraffic *t, const F3DSTrafficCar *c, float limit)
+{
+	const F3DSRoad *r = &t->world->roads[c->road];
+	float d = 0.0f;
+	int i = (int)c->u;
+	for (int k = 0; k < 40 && d < limit; ++k) {
+		const int seg = c->dir > 0 ? i + k : i - k;
+		if (seg < 0 || seg >= r->count)
+			return d + 8.0f < limit ? d + 8.0f : INFINITY; /* the road ends: a junction or dead end */
+		if (k > 0 && (sample_at(t, c->road, seg)->flags & F3DS_SAMPLE_JUNCTION))
+			return d;
+		d += segment_length(t, c->road, seg < r->count - 1 ? seg : r->count - 2);
+	}
+	return INFINITY;
 }
 
 static float scenery_gap(const F3DSTraffic *t, const F3DSTrafficCar *c, F3DSScenery *scenery, float limit)
@@ -267,7 +322,11 @@ static bool spawn(F3DSTraffic *t, const F3DSTrafficPlayer *p)
 	c.road = road;
 	c.dir = rng_int(&t->rng, 2) ? 1 : -1;
 	c.u = (float)(hit.sample - w->roads[road].first) + hit.t;
-	c.cruise = rng_range(&t->rng, 0.72f, 0.95f);
+	c.cruise = rng_range(&t->rng, 0.72f, 0.98f);
+	c.accel = rng_range(&t->rng, 1.5f, 2.6f);
+	c.comfort = rng_range(&t->rng, 2.2f, 3.4f);
+	c.gapTime = rng_range(&t->rng, 1.2f, 2.1f);
+	c.patience = rng_range(&t->rng, 0.55f, 0.82f);
 	c.car = rng_int(&t->rng, F3DS_CAR_COUNT);
 	c.paint = rng_int(&t->rng, F3DS_PAINT_COUNT);
 	c.lane = c.laneAim = lane_for(t, &c);
@@ -299,47 +358,101 @@ void traffic_step(F3DSTraffic *t, const F3DSTrafficPlayer *p, F3DSScenery *scene
 		if (!c->active)
 			continue;
 		if (hypotf(c->x - p->x, c->z - p->z) > TRAFFIC_FAR || traffic_count(t) > traffic_target(t->level) + 2 ||
-		    c->stuck > 40.0f) {
+		    c->stuck > 40.0f ||
+		    (c->leave && hypotf(c->x - p->x, c->z - p->z) > 70.0f)) {
 			c->active = false;
 			continue;
 		}
 		/* What is in the way. */
-		const float limit = LOOK_BASE + c->speed * 1.8f;
-		float gap = INFINITY, lead = 0.0f;
-		look(c, p->x, p->z, p->vx, p->vz, p->halfLength, limit, &gap, &lead);
-		for (int j = 0; j < TRAFFIC_MAX; ++j) {
-			const F3DSTrafficCar *o = &t->car[j];
-			if (j == i || !o->active)
-				continue;
-			look(c, o->x, o->z, o->tx * o->speed, o->tz * o->speed, BODY_HALF_LENGTH, limit, &gap, &lead);
-		}
+		const float limit = LOOK_BASE + c->speed * 2.2f;
+		float lead = 0.0f;
+		float gap = lane_gap(t, i, p, c->lane, limit, &lead);
 		if ((t->tick + i) % SCENERY_EVERY == 0)
 			c->blockGap = scenery_gap(t, c, scenery, limit);
 		if (c->blockGap < gap) {
 			gap = c->blockGap;
 			lead = 0.0f;
 		}
-		float aim = road_speed(t, c);
+		const float home = lane_for(t, c);
+		const float roadLane = clampf(road_half_width(sample_at(t, c->road, (int)c->u)->type) * 0.5f, 1.5f, 2.8f);
+		float allowed = road_speed(t, c);
+		float v0 = allowed;
+		/* Slow down for a junction or the end of the road. */
+		const float jd = junction_ahead(t, c, 60.0f);
+		if (isfinite(jd))
+			v0 = fminf(v0, 4.5f + sqrtf(2.0f * 2.5f * fmaxf(jd - 4.0f, 0.0f)));
+		/* Overtaking: a slow car ahead, a clear road and no junction or sharp bend. */
+		const bool openRoad = !(sample_at(t, c->road, (int)c->u)->flags & F3DS_SAMPLE_TUNNEL) && !(jd < 24.0f) && allowed > 6.0f;
+		if (c->passing == 0) {
+			if (openRoad && c->stun <= 0.0f && isfinite(gap) && gap < 22.0f && c->speed > 1.5f &&
+			    lead < c->patience * v0 && lead > 1.0f && c->blockGap > 150.0f) {
+				const float need = 70.0f + 2.0f * (v0 + lead);
+				float o;
+				if (!isfinite(lane_gap(t, i, p, -roadLane, need, &o)) && !lane_beside(t, i, p, -roadLane, 14.0f, 10.0f)) {
+					c->passing = 1;
+					c->passTime = 0.0f;
+				}
+			}
+		} else {
+			c->passTime += dt;
+			float o;
+			const bool oncoming = isfinite(lane_gap(t, i, p, -roadLane, 38.0f + 1.5f * c->speed, &o));
+			const bool alongside = lane_beside(t, i, p, roadLane, 9.0f, 14.0f);
+			if (!openRoad || c->passTime > 14.0f || (oncoming && c->passTime < 2.0f) ||
+			    (!alongside && c->passTime > 1.2f) || (oncoming && !alongside)) {
+				c->passing = 0;
+			} else if (oncoming && alongside) {
+				/* Too late to go back in: floor it. */
+				v0 = fminf(allowed * 1.3f, 30.0f);
+			}
+			if (c->passing) {
+				v0 = fmaxf(v0, fminf(allowed * 1.25f, 26.0f));
+				/* In the other lane the car in its own lane no longer holds it back. */
+				if (fabsf(c->lane + roadLane) < 1.4f) {
+					gap = lane_gap(t, i, p, c->lane, limit, &lead);
+					if (c->blockGap < gap) { gap = c->blockGap; lead = 0.0f; }
+				}
+			}
+		}
+		/* Dodge a car coming at us that strays towards our side. */
+		float dodge = 0.0f;
+		if (c->passing == 0) {
+			float ol;
+			const float og = lane_gap(t, i, p, c->lane - 2.4f, 45.0f, &ol);
+			float nx = 0.0f;
+			if (isfinite(og)) {
+				/* Only a car heading our way matters: "ol" is its speed along our heading, so
+				 * an oncoming one reads zero; check against the player's velocity. */
+				nx = (p->vx * c->tx + p->vz * c->tz) < -2.0f ? 1.0f : 0.0f;
+			}
+			dodge = nx * clampf(0.9f - og * 0.012f, 0.0f, 0.8f);
+		}
+		c->evade += clampf(dodge - c->evade, -1.0f * dt, 1.6f * dt);
+		/* Intelligent driver model: allowed road term minus the gap term. */
+		const float a = c->accel, b = c->comfort;
+		const float v = c->speed;
+		float acc = a * (1.0f - powf(v / fmaxf(v0, 1.0f), 4.0f));
 		if (isfinite(gap)) {
-			const float follow = gap < 1.5f ? 0.0f : lead + (gap - 3.0f) * 0.6f;
-			aim = fminf(aim, fmaxf(follow, 0.0f));
+			const float sStar = 2.0f + fmaxf(0.0f, v * c->gapTime + v * (v - lead) / (2.0f * sqrtf(a * b)));
+			const float r = sStar / fmaxf(gap, 0.3f);
+			acc -= a * r * r;
 		}
 		if (c->stun > 0.0f) {
 			c->stun -= dt;
-			aim = 0.0f;
+			acc = -BRAKE;
 		}
-		const float before = c->speed;
-		if (aim > c->speed)
-			c->speed = fminf(aim, c->speed + ACCEL * dt);
-		else
-			c->speed = fmaxf(aim, c->speed - BRAKE * dt);
-		c->braking = aim < before - 0.5f || c->speed < 0.3f;
+		acc = clampf(acc, -8.5f, a);
+		c->accelNow = acc;
+		c->speed = fmaxf(v + acc * dt, 0.0f);
+		if (c->stun > 0.0f && c->speed < 0.3f)
+			c->speed = 0.0f;
+		c->braking = acc < -1.4f || c->speed < 0.3f;
 		c->stuck = c->speed < 0.3f ? c->stuck + dt : 0.0f;
 		advance(t, c, c->speed * dt);
 		c->wheelRot = fmodf(c->wheelRot + c->speed * dt / 0.31f, 2.0f * F3DS_PI);
 		/* Lane keeping, and the shove of a collision fading away. */
-		c->laneAim = lane_for(t, c);
-		c->lane += clampf(c->laneAim - c->lane, -1.3f * dt, 1.3f * dt);
+		c->laneAim = c->passing ? -roadLane : clampf(home + c->evade, -4.0f, home + 0.9f);
+		c->lane += clampf(c->laneAim - c->lane, -1.5f * dt, 1.5f * dt);
 		c->offX += c->shoveX * dt;
 		c->offZ += c->shoveZ * dt;
 		const float fade = 1.0f - fminf(dt * 1.5f, 1.0f);
