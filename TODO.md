@@ -669,3 +669,13 @@ Améliorations : tout (mécanique + visuel + économie). Mécanique : freins, su
 - [x] Lignes de vitesse sur les bords au-delà de ~100 km/h (suivent « Effets de caméra »)
 - [x] Caméras de course : balayage autour de la voiture pendant le compte à rebours, plan fixe sur le bas-côté à l'arrivée (désactivées si effets de caméra = 0)
 - [ ] Ressenti à valider sur console (position capot/pare-chocs, intensité des lignes)
+
+## Feuille de route (17/12, réponses de Louis)
+Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mesuré 125→237 kW de 0,4 à 2,4 bar), retard plus long (physique), son plus fort/aigu + blow-off plus fort (fait).
+- [ ] Réglages avancés (aéro, carrossage/pincement, différentiel, barres anti-roulis, hauteur)
+- [ ] Swap moteur (n'importe quel moteur dans n'importe quelle voiture)
+- [ ] Plus de niveaux de pièces (stages au-delà de 5, pièces à débloquer)
+- [ ] Banc de puissance : courbes couple/puissance, rapports de boîte réglables
+- [ ] Défis : radars, dérive, saut (scores sur la carte)
+- [ ] Améliorer : conduite/sensations, IA des adversaires, graphismes, menus et confort
+- Déjà en file : phares/feux/clignotants, traces de pneus + poussière, compteur par voiture, statistiques et succès, multijoueur local en dernier

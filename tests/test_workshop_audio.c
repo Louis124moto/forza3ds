@@ -490,8 +490,40 @@ static void buses_and_quality(void)
 	CHECK(peak > 500 && peak <= 32112);
 }
 
+/* More boost pressure must be heard and felt: louder, higher whistle, more power. */
+static void turbo_pressure(void)
+{
+	static int16_t a[N], b[N];
+	F3DSVehicleDef d;
+	catalog_def(1, &d);
+	F3DSVehicleState car;
+	memset(&car, 0, sizeof(car));
+	vehicle_state_reset(&car, &d, fvec3(0, 0, 0), 0.0f);
+	car.rpm = 4500.0f;
+	car.engineLoad = 1.0f;
+	car.gear = 3;
+	car.speed = 25.0f;
+	float level[2], power[2];
+	for (int k = 0; k < 2; ++k) {
+		F3DSVehicleDef q = d;
+		q.turboBoostBar = k ? 1.8f : 0.4f;
+		car.boost = q.turboBoostBar;
+		F3DSSynthParams p;
+		synth_params_from_car(&p, &q, &car);
+		p.engineVolume = 1.0f;
+		p.tyreVolume = p.windVolume = 0.0f;
+		render(&p, k ? b : a);
+		level[k] = (float)energy(k ? b : a);
+		power[k] = vehicle_peak_power_kw(&q);
+	}
+	CHECKF(level[1] > level[0] * 1.02f, "boost 1.8 %.0f against 0.4 %.0f", level[1], level[0]);
+	CHECKF(brightness(b) > brightness(a), "whistle not higher: %f %f", brightness(b), brightness(a));
+	CHECKF(power[1] > power[0] * 1.5f, "power %.0f against %.0f kW", power[1], power[0]);
+}
+
 void test_workshop_audio(void)
 {
+	turbo_pressure();
 	gearbox_and_knock();
 	realism();
 	buses_and_quality();

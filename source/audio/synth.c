@@ -195,7 +195,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		p->induction == F3DS_INDUCTION_SEQUENTIAL;
 	/* Lifting off with pressure in the intake vents it. */
 	if (blown && s->load > 0.5f && p->load < 0.2f && s->boost > 0.25f) {
-		s->blow = fmaxf(s->blow, fminf(0.35f + s->boost * 0.3f, 1.0f));
+		s->blow = fmaxf(s->blow, fminf(0.20f + s->boost * 0.40f, 1.2f));
 		s->blowFlutter = s->blow;
 		s->chirp = fmaxf(s->chirp, 0.6f * s->blow);
 	}
@@ -533,11 +533,13 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 		/* Forced induction. */
 		if (blown) {
 			/* The rotor has inertia and spins with the exhaust gas. */
-			const float target = (s->boost / (s->boost + 0.7f)) * (0.25f + 0.75f * clampf(s->load + 0.2f * revN, 0.0f, 1.0f));
+			/* More pressure spins the rotor faster, whistles higher and louder, and vents harder. */
+			const float bk = clampf(s->boost / 2.0f, 0.0f, 1.4f);
+			const float target = bk * (0.25f + 0.75f * clampf(s->load + 0.2f * revN, 0.0f, 1.0f));
 			const float tc = target > s->turbo ? 0.40f : 0.75f;
 			s->turbo += (target - s->turbo) / (tc * rate);
 			const float spd = clampf(s->turbo, 0.0f, 1.0f);
-			float whistle = 2200.0f + 8000.0f * spd;
+			float whistle = 2200.0f + 5600.0f * spd + 2600.0f * bk;
 			float tone = osc(s->turboPhase) + 0.30f * osc(s->turboPhase * 2.0f) + 0.10f * osc(s->turboPhase * 3.0f);
 			if (p->induction == F3DS_INDUCTION_TWIN) {
 				tone = 0.6f * tone + 0.4f * osc(s->turboPhase2);
@@ -547,7 +549,7 @@ void synth_render(F3DSSynth *s, const F3DSSynthParams *p, int16_t *out, int coun
 			if (p->induction == F3DS_INDUCTION_SEQUENTIAL && revN > 0.45f)
 				whistle *= 1.25f;
 			/* Blades chop the air: the whistle wobbles a little with the pulses. */
-			const float level = spd * spd * (p->cockpit ? 0.150f : 0.320f);
+			const float level = spd * spd * (0.45f + 0.9f * bk) * (p->cockpit ? 0.150f : 0.320f);
 			s->rush += 0.30f * (n0 - s->rush);
 			engine += tone * level + (n0 - s->rush) * spd * spd * load * (p->cockpit ? 0.06f : 0.14f);
 			s->turboPhase += fminf(whistle, rate * 0.45f) / rate;
