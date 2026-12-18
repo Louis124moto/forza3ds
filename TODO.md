@@ -684,3 +684,8 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Mesuré : à 80 km/h plein braquage = ~55 m de rayon (0,86 g) → virages serrés impossibles. Adhérence des pneus ×1,28 (plafonnée par le seuil de retournement de chaque voiture), perte de grip à haute vitesse réduite (16 % → 6 %), plafond de braquage ajusté ; TCS coupe plus fort quand la roue s'emballe
 - [x] Résultat : voitures routières ~1,1–1,2 g, rayon ~40 m à 80 km/h ; vans/pick-up ~0,8–0,9 g sans se renverser ; tests recalés (freinage, glissades, ESC)
 - [ ] Ressenti à valider sur console
+
+## Pièces de tuning visibles (18/12)
+- [x] Échappements (nombre/taille selon niveau), prise d'air de capot, bosse de compresseur, intercooler (turbo), aileron/splitter selon appui aéro, panneaux carbone selon masse : placés d'après les dimensions de chaque carrosserie (scene.c add_tuning_parts).
+- [x] Largeur des pneus visible selon le type/grip (catalog_wheel).
+- [x] Test : une voiture réglée dessine plus qu'une voiture d'origine.

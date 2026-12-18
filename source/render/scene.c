@@ -1,3 +1,4 @@
+#include "engines.h"
 #include "bodydent.h"
 #include "scene.h"
 #include "season.h"
@@ -535,6 +536,84 @@ static void add_bodykit(Ctx *c, const F3DSCarVisual *vis, const F3DSVehicleDef *
 		kit_box(c, body, 0.0f, vis->roofY + 0.045f, vis->roofFront - 0.5f, 0.12f, 0.04f, 0.20f, dark, carbon, flags);
 }
 
+
+/* What the tuning shows on the car, drawn from the definition against the stock one so that it
+ * follows the shape of each car: exhaust tips, a bonnet scoop, a blower, an intercooler grille,
+ * a wing and a splitter, carbon panels on a lighter car. */
+static void add_tuning_parts(Ctx *c, const F3DSCarVisual *vis, const F3DSVehicleDef *d, int stockId, int bodykit,
+	const C3D_Mtx *body, const float paint[4], int flags)
+{
+	if (!d || !c->m->box.count)
+		return;
+	F3DSVehicleDef stock;
+	catalog_def(stockId, &stock);
+	static const float carbon[4] = { 0.05f, 0.05f, 0.06f, 1.0f };
+	static const float metal[4] = { 0.74f, 0.76f, 0.80f, 1.0f };
+	const float w = vis->halfWidth, l = vis->halfLength, f = vis->floorY;
+	const float tailTop = vis->beltY - vis->tailDrop, hoodTop = vis->beltY - vis->noseDrop;
+	const float hoodLen = l - vis->cabinFront;
+	const float hoodMid = lerpf(vis->cabinFront, l, 0.5f);
+	const F3DSMaterial dark = F3DS_MAT_TRIM, painted = F3DS_MAT_PAINT;
+	const bool electric = engine_is_electric(d->engineType);
+
+	/* Exhaust: one small tip, a pair, then four fat ones. */
+	const int ex = electric ? 0 : d->exhaustLevel;
+	if (ex > 0) {
+		const float r = 0.030f + 0.009f * (float)(ex < 8 ? ex : 8) + (d->inductionType != F3DS_INDUCTION_NONE ? 0.008f : 0.0f);
+		const float y = f + 0.15f + r;
+		const int tips = ex <= 2 ? 1 : ex <= 5 ? 2 : 4;
+		for (int i = 0; i < tips; ++i) {
+			float x;
+			if (tips == 1) x = w * 0.55f;
+			else if (tips == 2) x = (i ? -1.0f : 1.0f) * w * 0.55f;
+			else x = (i & 1 ? -1.0f : 1.0f) * w * (i < 2 ? 0.40f : 0.68f);
+			kit_box(c, body, x, y, -l - 0.03f, r, r, 0.07f, dark, metal, flags);
+			kit_box(c, body, x, y, -l - 0.10f, r * 0.62f, r * 0.62f, 0.02f, dark, carbon, flags);
+		}
+	}
+	/* Intake: the bigger the part, the bigger the scoop on the bonnet. */
+	if (hoodLen > 0.5f && d->intakeLevel > 0) {
+		const float k = (float)(d->intakeLevel < 6 ? d->intakeLevel : 6);
+		const float hx = w * (0.09f + 0.030f * k), hy = 0.020f + 0.008f * k, hz = 0.12f + 0.020f * k;
+		const float z = hoodMid - 0.02f;
+		kit_box(c, body, 0.0f, hoodTop + 0.012f + hy, z, hx, hy, hz, painted, paint, flags);
+		kit_box(c, body, 0.0f, hoodTop + 0.012f + hy, z + hz, hx * 0.88f, hy * 0.78f, 0.018f, dark, carbon, flags);
+	}
+	/* Forced induction: a blower rises through the bonnet; turbos breathe through a bigger grille. */
+	if (hoodLen > 0.5f && d->inductionType == F3DS_INDUCTION_SUPERCHARGER) {
+		kit_box(c, body, 0.0f, hoodTop + 0.075f, hoodMid + 0.06f, w * 0.24f, 0.065f, 0.24f, painted, paint, flags);
+		kit_box(c, body, 0.0f, hoodTop + 0.075f, hoodMid + 0.30f, w * 0.20f, 0.045f, 0.02f, dark, carbon, flags);
+	} else if (d->inductionType != F3DS_INDUCTION_NONE) {
+		const float span = d->inductionType == F3DS_INDUCTION_TURBO ? 0.46f : 0.60f;
+		kit_box(c, body, 0.0f, f + 0.25f, l - 0.02f, w * span, 0.075f, 0.03f, dark, carbon, flags);
+		if (hoodLen > 0.5f && d->inductionType != F3DS_INDUCTION_TURBO)
+			for (int s = -1; s <= 1; s += 2)
+				kit_box(c, body, (float)s * w * 0.50f, hoodTop + 0.016f, lerpf(vis->cabinFront, l, 0.62f), 0.07f, 0.010f, 0.17f, dark, carbon, flags);
+	}
+	/* Aero: a wing and a splitter grow with the downforce added to the car. */
+	const float added = d->downforce - stock.downforce;
+	if (added > 0.06f) {
+		const float k = clampf(added / 0.8f, 0.0f, 1.0f);
+		if (bodykit < 2) {
+			const float top = tailTop + 0.30f + 0.16f * k, chord = 0.07f + 0.07f * k;
+			kit_box(c, body, 0.0f, top, -l + 0.26f, w * (0.72f + 0.20f * k), 0.014f, chord, painted, paint, flags);
+			for (int s = -1; s <= 1; s += 2)
+				kit_box(c, body, (float)s * w * 0.55f, (top + tailTop) * 0.5f, -l + 0.26f, 0.014f, (top - tailTop) * 0.5f, 0.045f, dark, carbon, flags);
+		}
+		if (added > 0.12f && bodykit < 1)
+			kit_box(c, body, 0.0f, f + 0.025f, l + 0.02f, w * 0.96f, 0.012f, 0.12f + 0.10f * k, dark, carbon, flags);
+	}
+	/* A lighter car: carbon panels. */
+	const float lighter = 1.0f - d->mass / fmaxf(stock.mass, 1.0f);
+	if (lighter > 0.03f) {
+		if (hoodLen > 0.5f)
+			kit_box(c, body, 0.0f, hoodTop + 0.008f, hoodMid - 0.04f, w * 0.64f, 0.006f, hoodLen * 0.40f, dark, carbon, flags);
+		if (lighter > 0.07f && !catalog_open_top(vis) && vis->roofFront > vis->roofRear)
+			kit_box(c, body, 0.0f, vis->roofY + 0.006f, 0.5f * (vis->roofFront + vis->roofRear), w * 0.58f, 0.005f,
+				(vis->roofFront - vis->roofRear) * 0.42f, dark, carbon, flags);
+	}
+}
+
 /* "flags" mirrors the whole car for the workshop floor. */
 static void add_car(Ctx *c, int flags)
 {
@@ -607,6 +686,7 @@ static void add_car(Ctx *c, int flags)
 		add_static(c, F3DS_MAT_TRIM, cm->vinyl[paint_vinyl(v->paint)], &body, vtint, flags);
 	}
 	add_bodykit(c, vis, v->def, paint_bodykit(v->paint), &body, paint, flags);
+	add_tuning_parts(c, vis, v->def, v->carId, paint_bodykit(v->paint), &body, paint, flags);
 	add_bodywork(c, F3DS_MAT_TRIM, cm->trim, &body, WHITE, flags, dents);
 	add_bodywork(c, F3DS_MAT_GLASS, cm->glass, &body, WHITE, flags, dents);
 	add_bodywork(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags, dents);

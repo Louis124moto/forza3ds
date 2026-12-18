@@ -681,6 +681,24 @@ static void scenes(void)
 	for (int i = 0; i < s_scene.count; ++i)
 		mirrored += (s_scene.draws[i].flags & F3DS_DRAW_MIRRORED) != 0;
 	CHECK(mirrored >= 8);
+	/* Fitted parts show on the car: a fully tuned def draws more than the stock one. */
+	{
+		F3DSVehicleDef tuned = *v.def, stock;
+		catalog_def(v.carId, &stock);
+		tuned.intakeLevel = tuned.exhaustLevel = 3;
+		tuned.downforce = stock.downforce + 0.6f;
+		tuned.mass = stock.mass * 0.9f;
+		const F3DSVehicleDef *keep = v.def;
+		v.def = &stock;
+		scene_build(&s_scene, &s_meshes, NULL, &v);
+		const int base = s_scene.count;
+		v.def = &tuned;
+		scene_build(&s_scene, &s_meshes, NULL, &v);
+		check_scene();
+		CHECK(s_scene.count > base);
+		v.def = keep;
+		scene_build(&s_scene, &s_meshes, NULL, &v);
+	}
 	/* Cel shading is the default: the car and its reflection are outlined. */
 	CHECK(v.cel && v.outlines && find(F3DS_MAT_OUTLINE));
 	v.outlines = false;

@@ -186,10 +186,15 @@ void catalog_wheel(int car, const F3DSVehicleDef *def, int axle, F3DSWheelSpot *
 		return;
 	}
 	const F3DSCarVisual *v = &s_visual[i];
-	out->x = v->halfWidth - v->wheelHalfWidth + 0.06f;
+	/* The tread is as wide as the tyre: sport and slick rubber is broad, a rally tyre
+	 * narrow, and more grip means a bigger patch. The outer face stays where it was. */
+	static const float broad[F3DS_TIRE_COUNT] = { 1.0f, 1.07f, 1.14f, 1.22f, 0.94f, 1.06f };
+	const float grip = clampf(0.92f + 0.08f * def->tireGrip, 0.9f, 1.25f);
+	const float half = v->wheelHalfWidth * broad[(unsigned)def->tireType < F3DS_TIRE_COUNT ? def->tireType : 0] * grip;
+	out->x = v->halfWidth - half + 0.06f;
 	out->z = (a ? -0.5f : 0.5f) * def->wheelBase;
 	out->radius = def->wheelRadius;
-	out->halfWidth = v->wheelHalfWidth;
+	out->halfWidth = half;
 }
 
 void catalog_custom_visual(int car, const float lo[3], const float hi[3], const float box[3],
