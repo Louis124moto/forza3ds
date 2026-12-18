@@ -28,6 +28,7 @@ int main(void)
 	test_procedural_audio();
 	test_app(dir);
 	test_render();
+	test_cluster();
 	test_weather();
 	test_season();
 	test_ambience();

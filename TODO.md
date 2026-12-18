@@ -689,3 +689,6 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Échappements (nombre/taille selon niveau), prise d'air de capot, bosse de compresseur, intercooler (turbo), aileron/splitter selon appui aéro, panneaux carbone selon masse : placés d'après les dimensions de chaque carrosserie (scene.c add_tuning_parts).
 - [x] Largeur des pneus visible selon le type/grip (catalog_wheel).
 - [x] Test : une voiture réglée dessine plus qu'une voiture d'origine.
+
+## HUD par voiture (18/12)
+- [x] Module source/ui/cluster.c : 7 styles de compteurs (classique, sport à témoins de passage, rétro à aiguilles, numérique, électrique, rallye avec grip AV/AR, utilitaire avec zone éco) choisis d'après moteur/pneus/régime/suralimentation ; couleur d'accent = peinture de la voiture. Test tests/test_cluster.c (32 voitures, pas de débordement). Rendu vérifié sur image PC ; à voir sur console.

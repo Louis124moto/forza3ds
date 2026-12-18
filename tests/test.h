@@ -30,6 +30,7 @@ void test_workshop_audio(void);
 void test_procedural_audio(void);
 void test_app(const char *dir);
 void test_render(void);
+void test_cluster(void);
 void test_weather(void);
 void test_season(void);
 void test_look(const char *dir);

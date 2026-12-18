@@ -1,6 +1,7 @@
 #include "engines.h"
 #include "screens.h"
 #include "fuel.h"
+#include "cluster.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -623,20 +624,6 @@ void screens_draw_loading(F3DSCanvas *c, int seed, int km, int percent, const ch
 		canvas_text(c, 18, 164, 1, C_DIM, step);
 }
 
-static void arc_gauge(F3DSCanvas *c, float cx, float cy, float radius, float value, float redline)
-{
-	const int segments = 36;
-	const float start = 0.75f * F3DS_PI, sweep = 1.5f * F3DS_PI;
-	for (int i = 0; i < segments; ++i) {
-		const float t = ((float)i + 0.5f) / segments;
-		const float a = start + sweep * t;
-		uint16_t color = t > redline ? C_ACCENT : C_CYAN;
-		if (t > value) color = t > redline ? RGB565C(80, 32, 24) : C_LINE;
-		canvas_line(c, cx + cosf(a) * (radius - 10.0f), cy + sinf(a) * (radius - 10.0f),
-			cx + cosf(a) * radius, cy + sinf(a) * radius, 4, color);
-	}
-}
-
 /* A lamp: lit while working; a driving aid switched off is barely visible. */
 static void indicator(F3DSCanvas *c, int x, int y, const char *label, bool on, uint16_t color,
 	bool fitted)
@@ -888,26 +875,11 @@ static void draw_hud_main(F3DSCanvas *c, const F3DSApp *app)
 		return;
 	}
 
-	const float rpmMax = fmaxf(d->maxRpm * 1.05f, 1.0f);
-	arc_gauge(c, 100.0f, 108.0f, 88.0f, car->rpm / rpmMax, d->maxRpm * 0.92f / rpmMax);
 	char buf[32];
-	snprintf(buf, sizeof(buf), "%d", (int)lroundf(fabsf(car->speed) * 3.6f));
-	canvas_text(c, 100 - canvas_text_width(buf, 4) / 2, 72, 4, C_TEXT, buf);
-	canvas_text(c, 84, 108, 1, C_DIM, "km/h");
-	if (car->gear == 0) snprintf(buf, sizeof(buf), "R");
-	else snprintf(buf, sizeof(buf), "%d", car->gear);
-	canvas_text(c, 100 - canvas_text_width(buf, 4) / 2, 128, 4,
-		car->revLimited ? C_ACCENT : C_CYAN, buf);
-	snprintf(buf, sizeof(buf), "%d tr/min", (int)car->rpm);
-	canvas_text(c, 100 - canvas_text_width(buf, 1) / 2, 172, 1, C_DIM, buf);
-	canvas_text(c, 4, 172, 1, C_DIM, d->manualTransmission ? "MAN" : "AUTO");
-
-	if (d->inductionType != F3DS_INDUCTION_NONE) {
-		const float fill = clampf(car->boost / fmaxf(d->turboBoostBar, 0.1f), 0.0f, 1.0f);
-		canvas_fill(c, 20, 190, 160, 8, C_ROW);
-		canvas_fill(c, 20, 190, (int)(160.0f * fill), 8, C_YELLOW);
-		snprintf(buf, sizeof(buf), "%s %.1f bar", induction_name(d->inductionType), car->boost);
-		canvas_text(c, 20, 202, 1, C_DIM, buf);
+	{
+		float rgb[3];
+		catalog_paint_color(app->garage.paint[app->garage.selected], rgb);
+		cluster_draw(c, cluster_style(d), cluster_accent(rgb), d, car);
 	}
 
 	indicator(c, 4, 218, "ABS", car->absActive, C_YELLOW, app->settings.abs);
