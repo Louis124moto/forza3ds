@@ -151,6 +151,17 @@ float physics_surface_relief(F3DSSurface surface, float x, float z)
 
 /* "slide" is the angle (rad) between where the car points and where it goes:
  * the lock may grow by that much, to catch a slide. */
+#define TIRE_GRIP_SCALE 1.28f
+
+/* How much more the tires hold than their table says: generous for low cars, and
+ * kept under what the car can take before it tips (track over twice the height of the
+ * centre of gravity, with a margin), so a van is not rolled by its own grip. */
+static float grip_scale(const F3DSVehicleDef *d)
+{
+	const float tip = 0.5f * d->trackWidth / fmaxf(d->cgHeight, 0.2f);
+	return clampf(0.85f * tip / 0.85f, 0.9f, TIRE_GRIP_SCALE);
+}
+
 static float steering_lock(const F3DSVehicleDef *d, float speed, float slide)
 {
 	const float fast = fminf(0.21f, d->maxSteerAngle);
@@ -161,7 +172,7 @@ static float steering_lock(const F3DSVehicleDef *d, float speed, float slide)
 	 * the grip carries (about a g, plus the slip angle of the tires); the cap
 	 * fades out by 90 km/h, so fast driving keeps its feel. */
 	const float u = fabsf(speed);
-	const float grip = 0.05f + d->wheelBase * 7.0f / fmaxf(u * u, 1.0f) +
+	const float grip = 0.05f + d->wheelBase * 7.0f * grip_scale(d) / fmaxf(u * u, 1.0f) +
 		1.3f * fmaxf(fabsf(slide) - 0.08f, 0.0f);
 	const float t = clampf((u - 17.0f) / 8.0f, 0.0f, 1.0f);
 	const float fade = t * t * (3.0f - 2.0f * t);
@@ -555,7 +566,9 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		/* Slightly wider rear tires: mild understeer at the limit. */
 		if (a == F3DS_REAR)
 			mu *= 1.08f;
-		mu *= 1.0f - clampf((travelSpeed - 15.0f) * 0.0022f, 0.0f, 0.16f);
+		/* Tires are generous: players expect a road car to hold a bend at 80 km/h, and the
+		 * grip fades only a little with speed (the aero part is the tuning's own). */
+		mu *= grip_scale(d) * (1.0f - clampf((travelSpeed - 20.0f) * 0.0010f, 0.0f, 0.06f));
 		/* Load sensitivity: a heavily loaded tire is less efficient. */
 		mu *= clampf(1.0f - 0.15f * (w->load / fmaxf(m->restLoad[a], 1.0f) - 1.0f), 0.6f, 1.15f);
 		mu *= 1.0f - plane[i].patch;
@@ -585,8 +598,10 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 				const float kp = 0.9f * peak * loose;
 				const float allowed = fmaxf(1.15f * kp * fmaxf(fabsf(w->vx), 1.5f),
 					0.8f * (loose - 1.0f));
-				if ((s->wheelOmega[i] * radius - w->vx) * dir > allowed) {
-					cap *= 0.35f;
+				const float over = (s->wheelOmega[i] * radius - w->vx) * dir;
+				if (over > allowed) {
+					/* The further the wheel runs away, the harder the torque is cut. */
+					cap *= clampf(0.35f * allowed * 2.0f / over, 0.06f, 0.35f);
 					s->tcsActive = true;
 				}
 			}

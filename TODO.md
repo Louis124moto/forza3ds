@@ -679,3 +679,8 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Défis : radars, dérive, saut (scores sur la carte)
 - [ ] Améliorer : conduite/sensations, IA des adversaires, graphismes, menus et confort
 - Déjà en file : phares/feux/clignotants, traces de pneus + poussière, compteur par voiture, statistiques et succès, multijoueur local en dernier
+
+## Adhérence (retour joueurs, 18/12)
+- [x] Mesuré : à 80 km/h plein braquage = ~55 m de rayon (0,86 g) → virages serrés impossibles. Adhérence des pneus ×1,28 (plafonnée par le seuil de retournement de chaque voiture), perte de grip à haute vitesse réduite (16 % → 6 %), plafond de braquage ajusté ; TCS coupe plus fort quand la roue s'emballe
+- [x] Résultat : voitures routières ~1,1–1,2 g, rayon ~40 m à 80 km/h ; vans/pick-up ~0,8–0,9 g sans se renverser ; tests recalés (freinage, glissades, ESC)
+- [ ] Ressenti à valider sur console

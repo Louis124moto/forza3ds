@@ -949,8 +949,12 @@ static void fuel_flow(const char *dir)
 	CHECK(fabsf(a.car.speed) < 1.5f && a.career.d.fuel[car] == 0.0f);
 	/* The same pedal with fuel moves the car. */
 	a.career.d.fuel[car] = 0.5f;
-	for (int i = 0; i < 150; ++i) frame(&a, 0, KEY_A, FRAME);
-	CHECKF(fabsf(a.car.speed) > 2.5f, "speed %.2f", a.car.speed);
+	float fastest = 0.0f; /* it may reach a tree before the end: the best speed counts */
+	for (int i = 0; i < 150; ++i) {
+		frame(&a, 0, KEY_A, FRAME);
+		fastest = fmaxf(fastest, fabsf(a.car.speed));
+	}
+	CHECKF(fastest > 2.5f, "speed %.2f", fastest);
 	a.career.d.fuel[car] = 0.0f;
 	a.car.vx = a.car.vz = a.car.speed = 0.0f;
 	draw_checked(&a);
