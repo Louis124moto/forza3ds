@@ -1561,6 +1561,11 @@ bool gen_roads(F3DSGen *g)
 		r.height[i] = gen_height_at(g, x, z);
 		r.blocked[i] = r.height[i] < 0.9f || (g->wet[c] & GEN_WET_LAKE) != 0;
 		r.river[i] = (g->wet[c] & GEN_WET_RIVER) != 0;
+		/* Water within a junction's reach (a biome cell around the node)
+		 * keeps junctions away too: their flat run cannot dodge it. */
+		for (int k = 0; k < 9 && !r.river[i]; ++k)
+			r.river[i] = water_near(g, x + (float)(k % 3 - 1) * WORLD_BIOME_CELL,
+				z + (float)(k / 3 - 1) * WORLD_BIOME_CELL) != WORLD_DRY;
 		r.nodeY[i] = 0.0f;
 	}
 	close_islets(&r);

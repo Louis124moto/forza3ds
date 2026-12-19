@@ -13,6 +13,8 @@
 #define BAYS 3
 #define SPINES 3
 #define SPINE_POINTS 5
+#define ERODE_PASSES 10
+#define ERODE_TALUS 0.45f /* tangent of the angle of repose */
 
 typedef struct {
 	float cx, cz, ra, rb, cosR, sinR;
@@ -164,6 +166,41 @@ static float mountain_amplitude(const Shape *s, uint32_t seed, float x, float z)
 	return best;
 }
 
+/* Thermal erosion: ground steeper than the angle of repose slides downhill,
+ * which rounds the ridges and fills the foot of the slopes. The sweeps run
+ * in alternating directions so that no compass direction is favoured. The
+ * shore (ground at or under 0.4 m) is left alone. */
+static void erode_slopes(F3DSGen *g)
+{
+	const int n = g->w->n;
+	const float talus = ERODE_TALUS * WORLD_CELL;
+	static const int dx[4] = { 1, -1, 0, 0 };
+	static const int dz[4] = { 0, 0, 1, -1 };
+	for (int pass = 0; pass < ERODE_PASSES; ++pass) {
+		const bool back = (pass & 1) != 0;
+		for (int jj = 1; jj < n - 1; ++jj) {
+			const int j = back ? n - 1 - jj : jj;
+			for (int ii = 1; ii < n - 1; ++ii) {
+				const int i = back ? n - 1 - ii : ii;
+				float *c = &g->h[j * n + i];
+				if (*c <= 0.4f)
+					continue;
+				for (int d = 0; d < 4; ++d) {
+					float *o = &g->h[(j + dz[d]) * n + i + dx[d]];
+					if (*o <= 0.4f)
+						continue;
+					const float excess = *c - *o - talus;
+					if (excess > 0.0f) {
+						const float move = excess * 0.45f;
+						*c -= move;
+						*o += move;
+					}
+				}
+			}
+		}
+	}
+}
+
 bool gen_relief(F3DSGen *g)
 {
 	const uint32_t seed = g->relief;
@@ -246,7 +283,11 @@ bool gen_relief(F3DSGen *g)
 		if ((j & 63) == 0)
 			gen_report(g, 16 + j * 24 / n, "Montagnes et vallées");
 	}
-	g->w->peakHeight = peak;
 	free(c);
+	erode_slopes(g);
+	peak = 0.0f;
+	for (int k = 0; k < n * n; ++k)
+		peak = fmaxf(peak, g->h[k]);
+	g->w->peakHeight = peak;
 	return true;
 }

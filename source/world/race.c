@@ -492,10 +492,31 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 	const float look = clampf(5.0f + speed * 0.42f, 6.0f, 30.0f);
 	float tx, tz, yaw;
 	route_at(rt, a->progress + look, &tx, &tz, &yaw);
-	tx += cosf(yaw) * (a->lateral + a->lane);
-	tz -= sinf(yaw) * (a->lateral + a->lane);
-	const float dx = tx - c->pos.x, dz = tz - c->pos.z;
 	const float fx = sinf(c->yaw), fz = cosf(c->yaw);
+	float side = a->lateral + a->lane;
+	/* A jump ramp takes one side of the road: drivers keep to the other. */
+	const F3DSWorld *world = a->ref.world;
+	for (int i = 0; world && i < world->rampCount; ++i) {
+		const F3DSRamp *ramp = &world->ramps[i];
+		const float mx = ramp->x + sinf(ramp->yaw) * ramp->length * 0.5f - c->pos.x;
+		const float mz = ramp->z + cosf(ramp->yaw) * ramp->length * 0.5f - c->pos.z;
+		const float ahead = mx * fx + mz * fz;
+		if (ahead < -6.0f || ahead > look + 14.0f || hypotf(mx, mz) > look + 20.0f)
+			continue;
+		float rx, rz, ryaw;
+		route_at(rt, a->progress + fmaxf(ahead, 0.0f), &rx, &rz, &ryaw);
+		const float px = ramp->x + sinf(ramp->yaw) * ramp->length * 0.5f - rx;
+		const float pz = ramp->z + cosf(ramp->yaw) * ramp->length * 0.5f - rz;
+		if (hypotf(px, pz) > 9.0f)
+			continue;
+		const float l = px * cosf(ryaw) - pz * sinf(ryaw);
+		const float keep = l >= 0.0f ? -2.0f : 2.0f;
+		if ((side - keep) * (l >= 0.0f ? 1.0f : -1.0f) > 0.0f)
+			side = keep;
+	}
+	tx += cosf(yaw) * side;
+	tz -= sinf(yaw) * side;
+	const float dx = tx - c->pos.x, dz = tz - c->pos.z;
 	const float forward = dx * fx + dz * fz, left = dx * fz - dz * fx;
 	const float dist = fmaxf(hypotf(dx, dz), 1.0f);
 	const float alpha = atan2f(left, fmaxf(forward, 0.5f));

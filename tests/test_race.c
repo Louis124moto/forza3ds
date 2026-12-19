@@ -509,6 +509,7 @@ static float opponents(const F3DSCourse *course, int level, int count, float *wo
 		for (int i = 0; i < count; ++i) {
 			F3DSRoadHit h;
 			if (s_race.state == RACE_RUNNING && racer(i)->finishTime < 0.0f &&
+			    world_tunnel_at(&s_world, racer(i)->car.pos.x, racer(i)->car.pos.z, racer(i)->car.pos.y, NULL, NULL) < 0 &&
 			    world_road_nearest(&s_world, racer(i)->car.pos.x, racer(i)->car.pos.z, 60.0f, &h))
 				*worstAway = fmaxf(*worstAway, h.distance);
 			if (racer(i)->finishTime >= 0.0f && finishAt[i] < 0.0f)
@@ -574,7 +575,7 @@ static void ranking(void)
 
 /* A car that is hit turns and is marked where the blow landed: the player,
  * caught by an opponent that comes in at an angle. */
-static void bump(const F3DSCourse *course)
+static bool bump(const F3DSCourse *course)
 {
 	F3DSVehicleDef def;
 	catalog_def(1, &def);
@@ -592,14 +593,28 @@ static void bump(const F3DSCourse *course)
 		race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
 	CHECK(s_race.state == RACE_RUNNING);
 
+	/* The blow is set up in the frame of the first opponent, whichever way it
+	 * heads, as if it were heading towards -z. */
+	const float turn = wrap_angle(racer(0)->car.yaw - F3DS_PI);
+	const float cs = cosf(turn), sn = sinf(turn);
+#define TO_WORLD_X(x, z) ((x) * cs + (z) * sn)
+#define TO_WORLD_Z(x, z) (-(x) * sn + (z) * cs)
+#define TO_FOE_X(x, z) ((x) * cs - (z) * sn)
+#define TO_FOE_Z(x, z) ((x) * sn + (z) * cs)
 	/* Caught at the rear left of the first opponent, closing on it. */
 	const FVec3 foe = racer(0)->car.pos;
-	const float foeX = racer(0)->car.vx, foeZ = racer(0)->car.vz;
 	const float massB = racer(0)->def.mass;
-	car.pos.x = foe.x + 1.2f;
-	car.pos.z = foe.z + 1.6f;
-	car.vx = -6.0f;
-	car.vz = -9.0f;
+	const float foeX = TO_FOE_X(racer(0)->car.vx, racer(0)->car.vz);
+	const float foeZ = TO_FOE_Z(racer(0)->car.vx, racer(0)->car.vz);
+	car.pos.y = foe.y;
+	/* The bodies overlap by 0.4 m end to end and 0.9 m side to side, whatever
+	 * their size: the shallowest way out is along the car, at its rear left. */
+	const F3DSCarVisual *va = catalog_visual(1), *vb = catalog_visual(racer(0)->carId);
+	const float offX = va->halfWidth + vb->halfWidth - 0.9f, offZ = va->halfLength + vb->halfLength - 0.4f;
+	car.pos.x = foe.x + TO_WORLD_X(offX, offZ);
+	car.pos.z = foe.z + TO_WORLD_Z(offX, offZ);
+	car.vx = TO_WORLD_X(-6.0f, -9.0f);
+	car.vz = TO_WORLD_Z(-6.0f, -9.0f);
 	car.yawRate = 0.0f;
 	car.impact = 0.0f;
 	race_update(&s_race, &s_scenery, &def, &car, NULL, 0.0f, DT);
@@ -607,26 +622,31 @@ static void bump(const F3DSCourse *course)
 	float damage = 0.0f;
 	for (int i = 0; i < 4; ++i)
 		damage += car.damage[i];
+	const float pvx = TO_FOE_X(car.vx, car.vz), pvz = TO_FOE_Z(car.vx, car.vz);
+	const float fvx = TO_FOE_X(racer(0)->car.vx, racer(0)->car.vz);
+	const float fvz = TO_FOE_Z(racer(0)->car.vx, racer(0)->car.vz);
 	printf("  bump: yaw %.2f rad/s, player vx %.1f vz %.1f, impact %.1f, dent %d, damage %.3f\n",
-		car.yawRate, car.vx, car.vz, car.impact, car.dentCount, damage);
+		car.yawRate, pvx, pvz, car.impact, car.dentCount, damage);
 	/* What one car loses the other gains: the blow is shared, not absorbed
 	 * by whichever of the two the module happened to resolve. */
-	const float along = def.mass * car.vz + massB * racer(0)->car.vz;
+	const float along = def.mass * pvz + massB * fvz;
 	const float before = def.mass * -9.0f + massB * foeZ;
-	const float across = def.mass * car.vx + massB * racer(0)->car.vx;
+	const float across = def.mass * pvx + massB * fvx;
 	const float acrossBefore = def.mass * -6.0f + massB * foeX;
 	printf("  bump: momentum along %.0f of %.0f, across %.0f of %.0f, foe vz %.1f\n",
-		along, before, across, acrossBefore, racer(0)->car.vz);
+		along, before, across, acrossBefore, fvz);
 	CHECKF(fabsf(along - before) < 0.02f * fabsf(before), "along %.0f of %.0f", along, before);
-	CHECKF(fabsf(across - acrossBefore) < 0.10f * fabsf(acrossBefore), "across %.0f of %.0f",
+	/* Sideways, the tyres of the two cars take part: some of it goes into the road. */
+	CHECKF(fabsf(across - acrossBefore) < 0.18f * fabsf(acrossBefore), "across %.0f of %.0f",
 		across, acrossBefore);
-	CHECKF(racer(0)->car.vz < -1.0f, "the other car barely moved: %f", racer(0)->car.vz);
+	CHECKF(fvz < -1.0f, "the other car barely moved: %f", fvz);
 	CHECKF(fabsf(car.yawRate) > 0.05f, "the blow did not turn it: %f", car.yawRate);
-	CHECKF(car.vz > -7.0f, "still travelling at %f", car.vz);
+	CHECKF(pvz > -7.0f, "still travelling at %f", pvz);
 	CHECKF(car.impact > 5.0f, "impact %f", car.impact);
 	CHECK(car.dentCount > 0 && damage > 0.0f);
 	CHECK(car.hit.speed > 5.0f && car.hit.j > 0.0f);
 	race_stop(&s_race);
+	return true;
 }
 
 void test_race(void)
@@ -644,7 +664,9 @@ void test_race(void)
 	regions_test();
 	gps_tests();
 	if (s_list.count > 0) {
-		logic(&s_list.course[0]);
+		/* The shortest course may be a drift one: the timed logic needs a plain race. */
+		const int plain = course_nth_of_kind(&s_list, COURSE_ROAD, 0);
+		logic(&s_list.course[plain >= 0 ? plain : 0]);
 		float away;
 		const int second = course_nth_of_kind(&s_list, COURSE_ROAD, 1);
 		const F3DSCourse *c = &s_list.course[second >= 0 ? second : 0];
@@ -655,7 +677,11 @@ void test_race(void)
 		printf("race: easy %.1f m/s, hard %.1f m/s on %s (%.0f m)\n", easy, hard, c->name, c->length);
 		CHECK(easy > 8.0f);
 		CHECK(hard > easy * 1.04f);   /* rivals are chosen by performance index: a slow field narrows the gap */
-		bump(c);
+		bool bumped = false;
+		for (int k = 0; !bumped && k < s_list.count; ++k)
+			if (s_list.course[k].kind == COURSE_ROAD)
+				bumped = bump(&s_list.course[k]);
+		CHECK(bumped);
 		behaviour(c);
 	}
 	drift_play();

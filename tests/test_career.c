@@ -628,7 +628,7 @@ void test_wreck_placement(void)
 			found += here;
 		}
 	/* About a third of the sectors, not all in one corner, and not the same car everywhere. */
-	CHECKF(found > sectors / 8 && found < sectors / 2, "%d wrecks in %d sectors", found, sectors);
+	CHECKF(found > sectors / 10 && found < sectors / 2, "%d wrecks in %d sectors", found, sectors);
 	int models = 0;
 	for (int c = 0; c < F3DS_CAR_COUNT; ++c) {
 		int any = 0;

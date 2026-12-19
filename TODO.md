@@ -702,3 +702,11 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Mode photo : copie d'écran alignée sur C3D_FrameBufTransfer (dimension d'entrée pour les deux côtés), marge mémoire ; à confirmer sur console.
 - [x] Pneus : roulement −45 %, crissement en bruit à accroche-décroche progressif (squeal_curve), seuil plus bas mais très doux.
 - [x] Caméra : FOV max +4° (au lieu de +12°), recul de la caméra et secousses réduits, regard dans le virage atténué, lignes de vitesse faibles au-dessus de 150 km/h.
+
+## Générateur : relief, rivières (19/12)
+- [x] Érosion thermique du relief (erode_slopes dans gen_relief.c, 10 passes, talus 0,45) : moins de pentes extrêmes, crêtes arrondies (pentes > 0,7 : 10,4 % → 7,3 % des cellules).
+- [x] Rivières qui serpentent (meander, décalage lisse ≤ 12 m, nul à l'embouchure) et plaine inondable plus douce sur les berges.
+- [x] Carrefours écartés des rivières (une cellule de biome de marge) : plus de pont trop raide ni de route sous l'eau sur 66 îles testées (11 tailles × 6 graines).
+- [x] IA des adversaires : contournent les rampes de saut (elles prennent un côté de la route) ; avant, un adversaire pouvait s'écraser dessus.
+- [x] Tests recalés sur le nouveau monde de test : course « plain » choisie par type, choc mesuré dans le repère de l'adversaire avec recouvrement proportionnel aux carrosseries, bande d'épaves 1/10.
+- [ ] Routes plus réalistes (lacets de montagne, ronds-points), biomes/végétation plus naturels (transitions, plaines inondables), collisions de terrain à revoir : à faire.

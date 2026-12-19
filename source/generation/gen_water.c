@@ -51,6 +51,16 @@ static float bheight(const F3DSGen *g, int cell)
 	return g->h[(cell / g->w->bn) * 2 * g->w->n + (cell % g->w->bn) * 2];
 }
 
+/* The channel wanders: both ends of a stretch are moved by the same smooth
+ * field, so the river stays in one piece. Nothing moves at the mouth. */
+static void meander(const F3DSGen *g, float level, float half, float *x, float *z)
+{
+	const uint32_t seed = g->relief;
+	const float amp = clampf(half * 0.9f, 6.0f, 12.0f) * smoothstepf(level / 3.0f);
+	*x += amp * noise_fbm(seed + 51u, *x / 150.0f, *z / 150.0f, 2);
+	*z += amp * noise_fbm(seed + 53u, *x / 150.0f, *z / 150.0f, 2);
+}
+
 /* Lower the ground along a stretch of river and mark its water. */
 static void carve_river(F3DSGen *g, float ax, float az, float al, float bx, float bz, float bl, float half)
 {
@@ -77,7 +87,11 @@ static void carve_river(F3DSGen *g, float ax, float az, float al, float bx, floa
 			if (d < half)
 				target = level - 1.7f * (1.0f - 0.5f * (d / half) * (d / half));
 			else
-				target = level - 0.4f + (d - half) * 0.42f;
+				{
+				/* A flood plain first, then the valley side. */
+				const float t = d - half;
+				target = level - 0.4f + (t < 12.0f ? t * 0.14f : 1.68f + (t - 12.0f) * 0.42f);
+			}
 			float *h = &g->h[j * n + i];
 			if (target < *h)
 				*h = fmaxf(target, -28.0f);
@@ -278,7 +292,10 @@ bool gen_water(F3DSGen *g)
 		const float bl = parent[p] < 0 ? 0.0f : filled[p] - 0.7f;
 		const float ax = gen_bx(g, c % bn), az = gen_bx(g, c / bn);
 		const float bx = gen_bx(g, p % bn), bz = gen_bx(g, p / bn);
-		carve_river(g, ax, az, al, bx, bz, bl, half);
+		float cx = ax, cz = az, ex = bx, ez = bz;
+		meander(g, al, half, &cx, &cz);
+		meander(g, bl, half, &ex, &ez);
+		carve_river(g, cx, cz, al, ex, ez, bl, half);
 		if (al - bl > 4.5f && g->w->fallCount < WORLD_FALL_MAX) {
 			F3DSWaterfall *f = &g->w->falls[g->w->fallCount];
 			bool close = false;
