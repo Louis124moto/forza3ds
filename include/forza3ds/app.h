@@ -22,6 +22,7 @@
 #include "gps.h"
 #include "lowerscreen.h"
 #include "pacenotes.h"
+#include "guideline.h"
 #include "traffic.h"
 #include "others.h"
 #include "race.h"
@@ -244,6 +245,10 @@ typedef struct {
 	bool raceGate, raceGateFinish;
 	FVec3 raceGatePos;
 	float raceGateYaw, raceGateHalf;
+	/* The racing line painted on the road, with a colour class per point. */
+	int guideCount;
+	F3DSGuidePoint guide[GUIDE_MAX];
+	uint8_t guideClass[GUIDE_MAX];
 	uint32_t worldRevision;
 	const F3DSEffects *effects;
 	/* Cel shading and its black outlines. */

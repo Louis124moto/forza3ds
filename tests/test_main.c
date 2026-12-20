@@ -30,6 +30,7 @@ int main(void)
 	test_render();
 	test_cluster();
 	test_pacenotes();
+	test_guideline();
 	test_lowerscreen();
 	test_weather();
 	test_season();

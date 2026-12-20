@@ -1449,6 +1449,29 @@ static void draw_race_page(F3DSCanvas *c, const F3DSApp *app)
 	}
 	if (r->playerAway > 2.0f)
 		canvas_text(c, 170, 138, 1, C_ACCENT, "Hors parcours !");
+	/* An arrow to the next checkpoint and how far it is. */
+	if (app->settings.guidance >= 2 && r->state != RACE_FINISHED && r->cpNext < r->cpCount && r->route.count > 1) {
+		float gx, gz, gyaw;
+		route_at(&r->route, r->cpDist[r->cpNext], &gx, &gz, &gyaw);
+		const float dx = gx - app->car.pos.x, dz = gz - app->car.pos.z;
+		float rel = atan2f(dx, dz) - app->car.yaw;
+		while (rel > F3DS_PI) rel -= 2.0f * F3DS_PI;
+		while (rel < -F3DS_PI) rel += 2.0f * F3DS_PI;
+		const float ux = -sinf(rel), uy = -cosf(rel);   /* up is ahead, left is positive */
+		const float cx = 276.0f, cy = 174.0f;
+		canvas_disc(c, cx, cy, 24.0f, C_ROW);
+		const float tipX = cx + ux * 19.0f, tipY = cy + uy * 19.0f;
+		const float tailX = cx - ux * 14.0f, tailY = cy - uy * 14.0f;
+		canvas_line(c, tailX, tailY, tipX, tipY, 4, C_YELLOW);
+		canvas_line(c, tipX, tipY, tipX - ux * 10.0f + uy * 8.0f, tipY - uy * 10.0f - ux * 8.0f, 3, C_YELLOW);
+		canvas_line(c, tipX, tipY, tipX - ux * 10.0f - uy * 8.0f, tipY - uy * 10.0f + ux * 8.0f, 3, C_YELLOW);
+		const float dist = hypotf(dx, dz);
+		if (dist >= 1000.0f)
+			snprintf(buf, sizeof(buf), "%.1f km", dist / 1000.0f);
+		else
+			snprintf(buf, sizeof(buf), "%d m", (int)dist);
+		canvas_text(c, (int)cx - canvas_text_width(buf, 1) / 2, 204, 1, C_TEXT, buf);
+	}
 }
 
 static void draw_tabs(F3DSCanvas *c, const F3DSApp *app)

@@ -378,6 +378,45 @@ static void add_race_gate(Ctx *c)
 	add(c, F3DS_MAT_EMISSIVE, F3DS_BUF_FX, r, &model, WHITE, 0);
 }
 
+/* The racing line: dashes on the road, green where the car is slow enough for
+ * the bend ahead, yellow a little too fast, red far too fast. */
+static void add_guide_line(Ctx *c)
+{
+	const F3DSView *v = c->v;
+	F3DSScene *s = c->s;
+	if (v->guideCount < 2 || !s->fx || s->fxCount + F3DS_GUIDE_VERTICES > s->fxCapacity)
+		return;
+	static const F3DSColor tone[3] = { { 0.10f, 0.95f, 0.35f }, { 1.0f, 0.80f, 0.08f }, { 1.0f, 0.16f, 0.10f } };
+	F3DSBuilder b;
+	mb_init(&b, s->fx, s->fxCapacity);
+	b.count = s->fxCount;
+	const uint32_t limit = s->fxCount + F3DS_GUIDE_VERTICES;
+	for (int i = 0; i + 1 < v->guideCount && b.count + 6 <= limit; ++i) {
+		const F3DSGuidePoint *a = &v->guide[i], *e = &v->guide[i + 1];
+		const float dx = e->x - a->x, dz = e->z - a->z, len = hypotf(dx, dz);
+		if (len < 0.5f)
+			continue;
+		const float fx = dx / len, fz = dz / len, half = 0.6f, dash = len * 0.7f;
+		const float ya = a->hasY ? a->y + 0.16f : lit_height(c, a->x, a->z) + 0.04f;
+		const float ye = e->hasY ? e->y + 0.16f : lit_height(c, e->x, e->z) + 0.04f;
+		const float y1 = ya + (ye - ya) * 0.7f;
+		const FVec3 p0 = fvec3(a->x - fz * half - v->eye.x, ya - v->eye.y, a->z + fx * half - v->eye.z);
+		const FVec3 p1 = fvec3(a->x + fz * half - v->eye.x, ya - v->eye.y, a->z - fx * half - v->eye.z);
+		const FVec3 p2 = fvec3(a->x + fx * dash + fz * half - v->eye.x, y1 - v->eye.y, a->z + fz * dash - fx * half - v->eye.z);
+		const FVec3 p3 = fvec3(a->x + fx * dash - fz * half - v->eye.x, y1 - v->eye.y, a->z + fz * dash + fx * half - v->eye.z);
+		if (fvec3_len(p0) > 260.0f)
+			break;
+		mb_quad(&b, p0, p1, p2, p3, fvec3(0.0f, 1.0f, 0.0f), tone[v->guideClass[i] > 2 ? 2 : v->guideClass[i]]);
+	}
+	const F3DSRange r = { s->fxCount, b.count - s->fxCount };
+	s->fxCount = b.count;
+	if (!r.count)
+		return;
+	C3D_Mtx model;
+	place(&model, c, v->eye.x, v->eye.y, v->eye.z);
+	add(c, F3DS_MAT_EMISSIVE, F3DS_BUF_FX, r, &model, WHITE, 0);
+}
+
 /* ----------------------------------------------------------------- cars -- */
 
 static void tint3(float out[4], const float rgb[3])
@@ -1323,6 +1362,7 @@ static void add_island(Ctx *c)
 	add_effects(c, F3DS_MAT_MARK);
 	add_others(c);
 	add_race_gate(c);
+	add_guide_line(c);
 	add_car_shadows(c);
 	add_part(c, shown, count, SPART_WATER, F3DS_MAT_WATER, WHITE);
 	if (c->day.night > 0.05f) {

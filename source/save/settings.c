@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 15u
+#define SETTINGS_VERSION 16u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
@@ -20,6 +20,7 @@
 #define SETTINGS_V12_SIZE offsetof(F3DSSettings, atmosphere)
 #define SETTINGS_V13_SIZE offsetof(F3DSSettings, masterVolume)
 #define SETTINGS_V14_SIZE offsetof(F3DSSettings, textureSharpness)
+#define SETTINGS_V15_SIZE offsetof(F3DSSettings, guidance)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -57,6 +58,7 @@ void settings_defaults(F3DSSettings *s)
 	s->soundView = F3DS_SOUNDVIEW_AUTO;
 	s->audioQuality = 1;
 	s->textureSharpness = 1;
+	s->guidance = 2;
 	s->worldSeed = 2027;
 	s->timeMode = F3DS_TIME_CYCLE;
 	s->lodNear = 130;
@@ -111,7 +113,8 @@ bool settings_valid(const F3DSSettings *s)
 		s->atmosphere >= 0 && s->atmosphere <= 2 &&
 		in_range(s->masterVolume, 0.0f, 1.0f) && in_range(s->tyreVolume, 0.0f, 1.0f) &&
 		in_range(s->windVolume, 0.0f, 1.0f) && s->soundView >= 0 && s->soundView < F3DS_SOUNDVIEW_COUNT &&
-		flag(s->audioQuality) && s->textureSharpness >= 0 && s->textureSharpness < F3DS_TEXSHARP_COUNT;
+		flag(s->audioQuality) && s->textureSharpness >= 0 && s->textureSharpness < F3DS_TEXSHARP_COUNT &&
+		s->guidance >= 0 && s->guidance <= 2;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -154,6 +157,22 @@ static bool valid_v5(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V5_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v15(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V15_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v15(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V15_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 15u, old, sizeof(old), valid_v15))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool valid_v14(const void *payload)
@@ -363,7 +382,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v15(s, path) || migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -386,7 +405,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_TEXSHARP, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_TEXSHARP, ITEM_GUIDE, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -412,7 +431,7 @@ const char *settings_page_help(int page)
 	return (unsigned)page < F3DS_SPAGE_COUNT ? PAGE_HELP[page] : "";
 }
 
-static const int PAGE_DRIVING[] = { ITEM_AIDS, ITEM_SIM, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_TRAFFIC };
+static const int PAGE_DRIVING[] = { ITEM_AIDS, ITEM_SIM, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_TRAFFIC, ITEM_GUIDE };
 static const int PAGE_CAMERA[] = { ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_CAMFX };
 static const int PAGE_GRAPHICS[] = { ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_SHADOWS,
 	ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_HAZE, ITEM_TEXSHARP };
@@ -505,6 +524,7 @@ const char *settings_item_help(int item)
 	case ITEM_SOUND_VIEW: return "Où se place l'oreille";
 	case ITEM_AUDIO_QUALITY: return "Légère : moins de CPU";
 	case ITEM_TEXSHARP: return "Douce : plus rapide, nette : fine";
+	case ITEM_GUIDE: return "Vert, jaune, rouge selon la vitesse";
 	default: return "";
 	}
 }
@@ -610,6 +630,11 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 		break;
 	}
 	case ITEM_AUDIO_QUALITY: snprintf(out, size, "Qualité audio : %s", s->audioQuality ? "complète" : "légère"); break;
+	case ITEM_GUIDE: {
+		static const char *const names[3] = { "aucun", "ligne", "ligne + flèche" };
+		snprintf(out, size, "Guidage : %s", names[(unsigned)s->guidance < 3 ? s->guidance : 2]);
+		break;
+	}
 	case ITEM_TEXSHARP: {
 		static const char *const names[F3DS_TEXSHARP_COUNT] = { "douce", "normale", "nette" };
 		snprintf(out, size, "Netteté des textures : %s", names[(unsigned)s->textureSharpness < F3DS_TEXSHARP_COUNT ? s->textureSharpness : 1]);
@@ -705,6 +730,7 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_WIND_VOLUME: s->windVolume = step(s->windVolume, dir, 0.1f, 0.0f, 1.0f); break;
 	case ITEM_SOUND_VIEW: s->soundView = (s->soundView + dir + F3DS_SOUNDVIEW_COUNT) % F3DS_SOUNDVIEW_COUNT; break;
 	case ITEM_AUDIO_QUALITY: s->audioQuality = !s->audioQuality; break;
+	case ITEM_GUIDE: s->guidance = (s->guidance + dir + 3) % 3; break;
 	case ITEM_TEXSHARP: s->textureSharpness = (s->textureSharpness + dir + F3DS_TEXSHARP_COUNT) % F3DS_TEXSHARP_COUNT; break;
 	default: return false;
 	}

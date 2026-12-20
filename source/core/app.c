@@ -2419,6 +2419,23 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	} else {
 		v->raceCountdown = -1;
 	}
+	v->guideCount = 0;
+	if (app->settings.guidance >= 1 && app->screen == F3DS_SCREEN_DRIVE && !v->garageScene) {
+		const F3DSRoute *route = NULL;
+		float progress = 0.0f;
+		if (app->race.active && app->race.state != RACE_FINISHED && app->race.route.count > 2) {
+			route = &app->race.route;
+			progress = app->race.playerProgress;
+		} else if (app->gpsReady && app->gps.active && app->gps.route.count > 2) {
+			route = &app->gps.route;
+			progress = app->gps.progress;
+		}
+		if (route) {
+			v->guideCount = guideline_build(route->point, route->count, progress, 190.0f, true, v->guide, GUIDE_MAX);
+			for (int i = 0; i < v->guideCount; ++i)
+				v->guideClass[i] = (uint8_t)guideline_class(fabsf(app->car.speed), v->guide[i].speed);
+		}
+	}
 	v->others = app->others;
 	v->otherCount = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PAUSE || app->screen == F3DS_SCREEN_PHOTO ? app->otherCount : 0;
 	v->worldRevision = app->worldRevision;

@@ -720,3 +720,10 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Voix synthétisée du copilote (français) : non implémentée, donc bouton absent de l'écran.
 - [ ] Ligne de course 3D au sol, flèche + distance du point de passage : à faire.
 - [ ] Validation sur vraie console (tactile, lisibilité) : à faire par Louis.
+
+## Guidage (20/12)
+- [x] Ligne de course 3D au sol (guideline.c + scene.c) : tirets verts/jaunes/rouges selon la vitesse de la voiture comparée à la vitesse conseillée (courbure, freinage anticipé), sur le trajet de course ou GPS ; testée PC.
+- [x] Flèche + distance vers le prochain point sur la page Course (réglage Guidage : aucun / ligne / ligne + flèche, Conduite).
+- [x] Réglages version 16 avec migration depuis la 15.
+- [ ] Rendu de la ligne sur console (lisibilité, éblouissement de nuit) : à valider par Louis.
+- [ ] Annonces vocales du copilote : à faire.

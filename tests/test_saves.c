@@ -147,6 +147,32 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 15 files gain the guidance. */
+	snprintf(path, sizeof(path), "%s/v15.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 77;
+	a.textureSharpness = 0;
+	CHECK(save_write(path, 0x46334453u, 15u, &a, offsetof(F3DSSettings, guidance), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 77 && b.textureSharpness == 0 && b.guidance == 2);
+	b.guidance = 3;
+	CHECK(!settings_valid(&b));
+	b.guidance = 0;
+	CHECK(settings_valid(&b));
+	settings_defaults(&a);
+	int guide = -1;
+	for (int item = 0; item < settings_item_count() && guide < 0; ++item) {
+		char t[64];
+		settings_item_text(&a, item, t, sizeof(t));
+		if (strstr(t, "Guidage"))
+			guide = item;
+	}
+	CHECK(guide >= 0 && settings_item_row(F3DS_SPAGE_DRIVING, guide) >= 0);
+	settings_adjust(&a, guide, 1);
+	CHECK(a.guidance == 0);
+	settings_adjust(&a, guide, -1);
+	CHECK(a.guidance == 2);
+
 	/* Version 14 files gain the texture sharpness. */
 	snprintf(path, sizeof(path), "%s/v14.bin", dir);
 	settings_defaults(&a);

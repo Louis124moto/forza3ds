@@ -1357,6 +1357,25 @@ static void events_flow(const char *dir)
 	press(&a, KEY_A);
 	CHECK(a.screen == F3DS_SCREEN_DRIVE && a.race.active && a.eventRace == 1 && a.race.racerCount == events_champ(0)->opponents);
 	CHECK(a.courseChoice == events_champ_course(a.career.d.seed, 0, 0, &a.courses));
+	/* The racing line and the arrow to the next checkpoint follow the route. */
+	for (int i = 0; i < 10; ++i) frame(&a, 0, 0, FRAME);
+	{
+		F3DSView gv;
+		a.settings.guidance = 2;
+		app_view(&a, &gv);
+		CHECK(gv.guideCount > 10 && gv.guideCount <= GUIDE_MAX);
+		for (int i = 0; i < gv.guideCount; ++i)
+			CHECK(gv.guideClass[i] <= GUIDE_RED && gv.guide[i].speed >= 5.0f);
+		a.lower.page = LS_PAGE_RACE;
+		draw_checked(&a);
+		a.settings.guidance = 1;
+		draw_checked(&a);
+		a.settings.guidance = 0;
+		app_view(&a, &gv);
+		CHECK(gv.guideCount == 0);
+		a.settings.guidance = 2;
+		a.lower.page = LS_PAGE_GAUGES;
+	}
 	/* It ends first: points, the winnings and a line for the result. */
 	const int before = a.career.d.money;
 	a.race.state = RACE_FINISHED;
