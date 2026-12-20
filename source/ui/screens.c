@@ -860,7 +860,64 @@ static void gps_hud(F3DSCanvas *c, const F3DSApp *app)
 	}
 }
 
-static void draw_hud_main(F3DSCanvas *c, const F3DSApp *app)
+/* Colour of a tyre by how hard it slides or spins. */
+static uint16_t slip_colour(float v)
+{
+	return v < 0.35f ? C_GREEN : v < 0.7f ? C_YELLOW : C_ACCENT;
+}
+
+/* Under the small map: the surface, each tyre, the g forces, boost, fuel, clock. */
+static void side_panel(F3DSCanvas *c, const F3DSApp *app, const F3DSVehicleDef *d)
+{
+	const F3DSVehicleState *car = &app->car;
+	char buf[32];
+	canvas_text(c, 200, 146, 1, car->surface == F3DS_SURFACE_ASPHALT ? C_GREEN : C_YELLOW, surface_name(car->surface));
+	if (car->wet > 0.05f) {
+		snprintf(buf, sizeof(buf), "Hum%d%%", (int)(car->wet * 100.0f));
+		canvas_text(c, 262, 146, 1, C_CYAN, buf);
+	}
+	/* The car from above: the bodywork, then a box per tyre. */
+	const bool dented = car->dentCount > 0;
+	canvas_fill(c, 208, 159, 24, 52, dented ? C_ACCENT : C_LINE);
+	canvas_fill(c, 209, 160, 22, 50, C_ROW);
+	canvas_fill(c, 213, 161, 14, 3, C_DIM);
+	for (int i = 0; i < 4; ++i) {
+		const int x = (i & 1) ? 233 : 200, y = i < 2 ? 163 : 193;
+		const bool hurt = car->damage[i] > 0.05f;
+		canvas_fill(c, x - 1, y - 1, 9, 16, hurt ? C_ACCENT : C_BG);
+		canvas_fill(c, x, y, 7, 14, car->wheelContact[i] ? slip_colour(car->slipAmount[i]) : C_LINE);
+	}
+	snprintf(buf, sizeof(buf), "Lat %.1fg", fabsf(car->accelLat) / F3DS_GRAVITY);
+	canvas_text(c, 244, 160, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "Lon %+.1fg", car->accelLong / F3DS_GRAVITY);
+	canvas_text(c, 244, 172, 1, C_TEXT, buf);
+	if (d->inductionType != F3DS_INDUCTION_NONE) {
+		const float full = fmaxf(d->turboBoostBar, 0.1f);
+		canvas_fill(c, 244, 185, 72, 6, C_ROW);
+		canvas_fill(c, 244, 185, (int)(72.0f * clampf(car->boost / full, 0.0f, 1.0f)), 6, C_CYAN);
+		snprintf(buf, sizeof(buf), "Boost %.1f", car->boost);
+		canvas_text(c, 244, 193, 1, C_DIM, buf);
+	}
+	if (app->career.active) {
+		const float fuel = app->career.d.fuel[app->garage.selected];
+		const bool low = fuel <= FUEL_LOW, blink = low && ((int)(app->loop.simTime * 3.0f) & 1);
+		canvas_fill(c, 244, 203, 72, 6, C_ROW);
+		canvas_fill(c, 244, 203, (int)(72.0f * fuel), 6, low ? C_ACCENT : C_GREEN);
+		if (fuel <= 0.0f)
+			snprintf(buf, sizeof(buf), "PANNE");
+		else if (app->refuelling)
+			snprintf(buf, sizeof(buf), "-%d ¥", app->refuelPaid);
+		else
+			snprintf(buf, sizeof(buf), "Ess.%d%%", (int)(fuel * 100.0f));
+		canvas_text(c, 244, 211, 1, blink ? C_TEXT : low ? C_ACCENT : C_DIM, buf);
+	} else {
+		const int minutes = (int)(app->hour * 60.0f) % (24 * 60);
+		snprintf(buf, sizeof(buf), "%02d:%02d", minutes / 60, minutes % 60);
+		canvas_text(c, 244, 203, 1, C_TEXT, buf);
+	}
+}
+
+static void draw_gauges(F3DSCanvas *c, const F3DSApp *app)
 {
 	const F3DSVehicleState *car = &app->car;
 	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
@@ -871,25 +928,21 @@ static void draw_hud_main(F3DSCanvas *c, const F3DSApp *app)
 		canvas_text(c, 4, 4, 1, C_YELLOW, buf);
 	}
 	if (!app->settings.showHud) {
-		canvas_text(c, 76, 225, 1, C_LINE, "START : pause");
+		canvas_text(c, 76, 210, 1, C_LINE, "START : pause");
 		return;
 	}
 
-	char buf[32];
 	{
 		float rgb[3];
 		catalog_paint_color(app->garage.paint[app->garage.selected], rgb);
 		cluster_draw(c, cluster_style(d), cluster_accent(rgb), d, car);
 	}
 
-	indicator(c, 4, 218, "ABS", car->absActive, C_YELLOW, app->settings.abs);
-	indicator(c, 42, 218, "TCS", car->tcsActive, C_YELLOW, app->settings.tcs);
-	indicator(c, 80, 218, "ESC", car->escActive, C_YELLOW, app->settings.esc);
-	indicator(c, 118, 218, "DRIFT", car->slip[1] > 0.25f, C_ACCENT, true);
-	indicator(c, 156, 218, "AIR", car->airborne, C_CYAN, true);
-	const float damage = fmaxf(fmaxf(car->damage[0], car->damage[1]),
-		fmaxf(car->damage[2], car->damage[3]));
-
+	indicator(c, 4, 210, "ABS", car->absActive, C_YELLOW, app->settings.abs);
+	indicator(c, 42, 210, "TCS", car->tcsActive, C_YELLOW, app->settings.tcs);
+	indicator(c, 80, 210, "ESC", car->escActive, C_YELLOW, app->settings.esc);
+	indicator(c, 118, 210, "DRIFT", car->slip[1] > 0.25f, C_ACCENT, true);
+	indicator(c, 156, 210, "AIR", car->airborne, C_CYAN, true);
 	/* Mini map: about a kilometre around the car. */
 	if (app->worldReady) {
 		/* Zoomed so that the view keeps about the same reach on every size
@@ -954,41 +1007,479 @@ static void draw_hud_main(F3DSCanvas *c, const F3DSApp *app)
 		draw_race_hud(c, app);
 		return;
 	}
-	canvas_text(c, 200, 148, 1, car->surface == F3DS_SURFACE_ASPHALT ? C_GREEN : C_YELLOW,
-		surface_name(car->surface));
-	canvas_text(c, 200, 162, 1, C_DIM, catalog_info(app->garage.selected)->name);
-	if (app->career.active) {
-		const float fuel = app->career.d.fuel[app->garage.selected];
-		const bool low = fuel <= FUEL_LOW, blink = low && ((int)(app->loop.simTime * 3.0f) & 1);
-		canvas_fill(c, 200, 176, 112, 7, C_ROW);
-		canvas_fill(c, 200, 176, (int)(112.0f * fuel), 7, low ? C_ACCENT : C_GREEN);
-		if (fuel <= 0.0f)
-			snprintf(buf, sizeof(buf), "PANNE SECHE");
-		else if (app->refuelling)
-		{
-			snprintf(buf, sizeof(buf), "-%d ¥", app->refuelPaid);
-			canvas_text(c, 200, 198, 1, C_YELLOW, buf);
-			snprintf(buf, sizeof(buf), "Plein %d %%", (int)(fuel * 100.0f));
+	side_panel(c, app, d);
+}
+
+/* ------------------------------------------------- lower screen pages -- */
+
+/* The map as one big picture, turned and zoomed with the stylus. */
+static void map_surface(F3DSCanvas *c, const F3DSApp *app, float yaw)
+{
+	const F3DSLowerScreen *ls = &app->lower;
+	const F3DSWorld *w = &app->world;
+	const float im = w->size / (float)MAP_DETAIL;       /* metres per picture pixel */
+	const float zoom = lowerscreen_zoom_factor(ls);
+	const float h = ls->headingUp ? yaw : 0.0f;
+	const float ux = sinf(h), uz = cosf(h), rx = -cosf(h), rz = sinf(h);
+	const float cx = ls->follow ? app->car.pos.x : ls->panX, cz = ls->follow ? app->car.pos.z : ls->panZ;
+	/* Picture coordinates of the screen's pixels: u = (half - x) / im, v = (half - z) / im. */
+	const float u0 = (w->half - cx) / im, v0 = (w->half - cz) / im;
+	/* One screen pixel to the right / up, in picture pixels. */
+	const float dux = -rx / zoom, dvx = -rz / zoom;
+	const float duy = -ux / zoom, dvy = -uz / zoom;
+	const int fx = (int)(dux * 65536.0f), fvx = (int)(dvx * 65536.0f);
+	const int fuy = (int)(duy * 65536.0f), fvy = (int)(dvy * 65536.0f);
+	const uint16_t sea = RGB565C(28, 82, 140);
+	const uint16_t *px = app->map.detail;
+	const int rows = LS_TAB_Y;
+	for (int x = 0; x < CANVAS_W; ++x) {
+		/* Top of the column, y = 0: (CY - 0) pixels above the centre. */
+		int32_t u = (int32_t)((u0 + dux * ((float)x - LS_MAP_CX) + duy * LS_MAP_CY) * 65536.0f);
+		int32_t v = (int32_t)((v0 + dvx * ((float)x - LS_MAP_CX) + dvy * LS_MAP_CY) * 65536.0f);
+		uint16_t *col = c->px + x * CANVAS_H + (CANVAS_H - 1);
+		for (int y = 0; y < rows; ++y) {
+			const int iu = u >> 16, iv = v >> 16;
+			*col-- = (unsigned)iu < MAP_DETAIL && (unsigned)iv < MAP_DETAIL ? px[iv * MAP_DETAIL + iu] : sea;
+			u -= fuy;  /* one pixel down is one pixel less up */
+			v -= fvy;
 		}
+	}
+	(void)fx; (void)fvx;
+}
+
+static void map_point(const F3DSApp *app, float x, float z, float *sx, float *sy)
+{
+	const float im = app->world.size / (float)MAP_DETAIL;
+	lowerscreen_to_screen(&app->lower, app->car.pos.x, app->car.pos.z, app->car.yaw,
+		im / lowerscreen_zoom_factor(&app->lower), x, z, sx, sy);
+}
+
+static bool on_map(float x, float y)
+{
+	return x > 2.0f && x < 318.0f && y > 24.0f && y < (float)LS_TAB_Y - 2.0f;
+}
+
+static void ramp_mark(F3DSCanvas *c, float x, float y)
+{
+	canvas_fill(c, (int)x - 2, (int)y - 2, 5, 5, C_BLACK);
+	canvas_fill(c, (int)x - 1, (int)y - 1, 3, 3, C_ACCENT);
+}
+
+static void site_mark(F3DSCanvas *c, float x, float y)
+{
+	canvas_disc(c, x, y, 3.0f, C_BLACK);
+	canvas_disc(c, x, y, 2.0f, C_SITE);
+}
+
+static void chip_icon(F3DSCanvas *c, int index, float x, float y)
+{
+	switch (index) {
+	case 0: garage_mark(c, x, y, false); break;
+	case 1: station_mark(c, x, y); break;
+	case 2: wreck_mark(c, x, y); break;
+	case 3: ramp_mark(c, x, y); break;
+	default: site_mark(c, x, y); break;
+	}
+}
+
+static void draw_map_page(F3DSCanvas *c, const F3DSApp *app)
+{
+	const F3DSLowerScreen *ls = &app->lower;
+	if (!app->worldReady) {
+		canvas_text(c, 100, 100, 1, C_DIM, "Pas d'île");
+		return;
+	}
+	const F3DSWorld *w = &app->world;
+	const float im = w->size / (float)MAP_DETAIL;
+	const float mpp = im / lowerscreen_zoom_factor(ls);
+	map_surface(c, app, app->car.yaw);
+	float sx, sy;
+
+	/* The route to the destination, or the one of the race. */
+	const F3DSRoute *route = app->race.active ? &app->race.route : app->gps.active ? &app->gps.route : NULL;
+	if (route && route->count > 1) {
+		const int stride = (int)fmaxf(1.0f, 10.0f * (mpp / 4.0f));
+		float px = 0.0f, py = 0.0f;
+		bool have = false;
+		for (int i = 0; i < route->count; i += stride) {
+			const int k = i + stride >= route->count ? route->count - 1 : i;
+			map_point(app, route->point[k].x, route->point[k].z, &sx, &sy);
+			if (have && (on_map(sx, sy) || on_map(px, py)))
+				canvas_line(c, px, py, sx, sy, 3, C_BLACK);
+			px = sx;
+			py = sy;
+			have = true;
+		}
+		have = false;
+		for (int i = 0; i < route->count; i += stride) {
+			const int k = i + stride >= route->count ? route->count - 1 : i;
+			map_point(app, route->point[k].x, route->point[k].z, &sx, &sy);
+			if (have && (on_map(sx, sy) || on_map(px, py)))
+				canvas_line(c, px, py, sx, sy, 1, app->race.active ? C_GREEN : C_CYAN);
+			px = sx;
+			py = sy;
+			have = true;
+		}
+	}
+	if (app->race.active) {
+		for (int i = 0; i < app->race.cpCount; ++i) {
+			float x, z, yaw;
+			route_at(&app->race.route, app->race.cpDist[i], &x, &z, &yaw);
+			map_point(app, x, z, &sx, &sy);
+			if (on_map(sx, sy)) {
+				canvas_disc(c, sx, sy, 4.0f, C_BLACK);
+				canvas_disc(c, sx, sy, 2.5f, i == app->race.cpNext ? C_YELLOW : C_TEXT);
+			}
+		}
+	}
+
+	/* Points of interest, as the filters allow. */
+	const unsigned f = ls->filters;
+	const bool names = lowerscreen_zoom_factor(ls) >= 1.0f;
+	if (f & LS_FILTER_SITE)
+		for (int i = 0; i < w->siteCount; ++i) {
+			map_point(app, w->sites[i].x, w->sites[i].z, &sx, &sy);
+			if (!on_map(sx, sy))
+				continue;
+			site_mark(c, sx, sy);
+			if (names) {
+				const int tw = canvas_text_width(w->sites[i].name, 1);
+				const int lx = (int)sx + 5 + tw > CANVAS_W - 2 ? (int)sx - 5 - tw : (int)sx + 5;
+				canvas_text(c, lx, (int)sy - 4, 1, C_TEXT, w->sites[i].name);
+			}
+		}
+	if (f & LS_FILTER_RAMP)
+		for (int i = 0; i < w->rampCount; ++i) {
+			map_point(app, w->ramps[i].x, w->ramps[i].z, &sx, &sy);
+			if (on_map(sx, sy))
+				ramp_mark(c, sx, sy);
+		}
+	if (f & LS_FILTER_STATION)
+		for (int i = 0; i < w->stationCount; ++i) {
+			map_point(app, w->station[i].doorX, w->station[i].doorZ, &sx, &sy);
+			if (on_map(sx, sy))
+				station_mark(c, sx, sy);
+		}
+	if ((f & LS_FILTER_GARAGE) && app->career.active)
+		for (int i = 0; i < w->garageCount; ++i) {
+			if (!(app->career.garageKnown[i >> 5] & (1u << (i & 31))))
+				continue;
+			map_point(app, w->garage[i].doorX, w->garage[i].doorZ, &sx, &sy);
+			if (on_map(sx, sy))
+				garage_mark(c, sx, sy, app->garageAt == i);
+		}
+	if (f & LS_FILTER_WRECK)
+		for (int i = 0; i < app->wreckMarkCount; ++i) {
+			map_point(app, app->wreckMark[i][0], app->wreckMark[i][1], &sx, &sy);
+			if (on_map(sx, sy))
+				wreck_mark(c, sx, sy);
+		}
+	if (app->gps.active) {
+		map_point(app, app->gps.destX, app->gps.destZ, &sx, &sy);
+		if (on_map(sx, sy)) {
+			canvas_disc(c, sx, sy, 6.0f, C_BLACK);
+			canvas_disc(c, sx, sy, 4.0f, C_YELLOW);
+		}
+	}
+	/* Named regions, when zoomed out enough to read them. */
+	if (lowerscreen_zoom_factor(ls) <= 1.0f)
+		for (int i = 0; i < app->regions.count; ++i) {
+			const F3DSRegion *g = &app->regions.region[i];
+			map_point(app, g->x, g->z, &sx, &sy);
+			const char *of = strstr(g->name, " de ");
+			const char *label = of ? of + 4 : g->name;
+			const int tw = canvas_text_width(label, 1);
+			if (on_map(sx - tw * 0.5f, sy) && on_map(sx + tw * 0.5f, sy)) {
+				canvas_text(c, (int)sx - tw / 2 + 1, (int)sy - 3, 1, C_BLACK, label);
+				canvas_text(c, (int)sx - tw / 2, (int)sy - 4, 1, C_TEXT, label);
+			}
+		}
+	/* The mark waiting for a second touch. */
+	if (ls->pickSet) {
+		map_point(app, ls->pickX, ls->pickZ, &sx, &sy);
+		if (on_map(sx, sy)) {
+			canvas_fill(c, (int)sx - 8, (int)sy - 1, 17, 3, C_BLACK);
+			canvas_fill(c, (int)sx - 1, (int)sy - 8, 3, 17, C_BLACK);
+			canvas_fill(c, (int)sx - 7, (int)sy, 15, 1, C_YELLOW);
+			canvas_fill(c, (int)sx, (int)sy - 7, 1, 15, C_YELLOW);
+		}
+		canvas_fill(c, 4, 205, 220, 15, C_BLACK);
+		canvas_text(c, 8, 209, 1, C_YELLOW, "Toucher la croix : itinéraire");
+	}
+	/* The car. */
+	map_point(app, app->car.pos.x, app->car.pos.z, &sx, &sy);
+	if (on_map(sx, sy))
+		car_marker(c, sx, sy, ls->headingUp ? 0.0f : app->car.yaw - 0.0f, 11.0f);
+
+	/* Scale bar, north, and where the car is. */
+	static const float bars[] = { 20, 50, 100, 200, 500, 1000, 2000, 5000 };
+	float len = bars[0];
+	for (int i = 0; i < 8; ++i)
+		if (bars[i] / mpp <= 80.0f)
+			len = bars[i];
+	canvas_fill(c, 6, 214, (int)(len / mpp) + 2, 5, C_BLACK);
+	canvas_fill(c, 7, 216, (int)(len / mpp), 2, C_TEXT);
+	char buf[24];
+	snprintf(buf, sizeof(buf), len >= 1000.0f ? "%.0f km" : "%.0f m", len >= 1000.0f ? len / 1000.0f : len);
+	canvas_text(c, 8, 204, 1, C_BLACK, buf);
+	canvas_text(c, 7, 203, 1, C_TEXT, buf);
+	{
+		const float hh = ls->headingUp ? app->car.yaw : 0.0f;
+		const float nx = 262.0f, ny = 52.0f;
+		canvas_disc(c, nx, ny, 9.0f, C_BLACK);
+		canvas_line(c, nx, ny, nx + sinf(hh) * 7.0f, ny - cosf(hh) * 7.0f, 2, C_ACCENT);
+		canvas_text(c, (int)(nx + sinf(hh) * 13.0f) - 3, (int)(ny - cosf(hh) * 13.0f) - 4, 1, C_TEXT, "N");
+	}
+	if (!ls->follow) {
+		canvas_fill(c, 230, 205, 56, 15, C_BLACK);
+		canvas_text(c, 234, 209, 1, C_YELLOW, "Libre");
+	}
+
+	/* Buttons and filters. */
+	for (int i = 0; i < 4; ++i) {
+		int bx, by, bw, bh;
+		lowerscreen_button_rect(i, &bx, &by, &bw, &bh);
+		canvas_fill(c, bx - 1, by - 1, bw + 2, bh + 2, C_BLACK);
+		canvas_fill(c, bx, by, bw, bh, C_HEADER);
+		const int mx = bx + bw / 2, my = by + bh / 2;
+		if (i == 0) {
+			canvas_fill(c, mx - 6, my - 1, 13, 3, C_TEXT);
+			canvas_fill(c, mx - 1, my - 6, 3, 13, C_TEXT);
+		} else if (i == 1) {
+			canvas_fill(c, mx - 6, my - 1, 13, 3, C_TEXT);
+		} else if (i == 2) {
+			canvas_text(c, mx - 4, my - 4, 1, C_CYAN, ls->headingUp ? "^" : "N");
+		} else {
+			canvas_disc(c, mx, my, 6.0f, ls->follow ? C_GREEN : C_TEXT);
+			canvas_disc(c, mx, my, 3.0f, C_HEADER);
+			canvas_disc(c, mx, my, 1.0f, ls->follow ? C_GREEN : C_TEXT);
+		}
+	}
+	for (int i = 0; i < LS_FILTER_COUNT; ++i) {
+		int cx0, cy0, cw, ch;
+		lowerscreen_chip_rect(i, &cx0, &cy0, &cw, &ch);
+		const bool on = (ls->filters & (1u << i)) != 0;
+		canvas_fill(c, cx0 - 1, cy0 - 1, cw + 2, ch + 2, C_BLACK);
+		canvas_fill(c, cx0, cy0, cw, ch, on ? C_SELECT : C_ROW);
+		if (on)
+			chip_icon(c, i, (float)(cx0 + cw / 2), (float)(cy0 + ch / 2));
 		else
-			snprintf(buf, sizeof(buf), "Essence %d %%", (int)(fuel * 100.0f));
-		canvas_text(c, 200, 186, 1, blink ? C_TEXT : low ? C_ACCENT : C_DIM, buf);
+			canvas_fill(c, cx0 + cw / 2 - 3, cy0 + ch / 2 - 1, 7, 2, C_LINE);
 	}
-	const int minutes = (int)(app->hour * 60.0f) % (24 * 60);
-	snprintf(buf, sizeof(buf), "%02d:%02d", minutes / 60, minutes % 60);
-	canvas_text(c, 200, 176, 1, C_TEXT, buf);
-	if (damage > 0.01f) {
-		snprintf(buf, sizeof(buf), "Train abîmé %d%%", (int)ceilf(damage * 99.0f));
-		canvas_text(c, 200, 186, 1, C_ACCENT, buf);
+	if (app->gps.active && !app->gps.lost) {
+		snprintf(buf, sizeof(buf), "%.1f km", app->gps.remaining / 1000.0f);
+		canvas_fill(c, 160, 4, 96, 14, C_BLACK);
+		canvas_text(c, 164, 7, 1, C_YELLOW, buf);
+		if (app->gps.turn == GPS_LEFT || app->gps.turn == GPS_RIGHT) {
+			snprintf(buf, sizeof(buf), "%s %d m", app->gps.turn == GPS_LEFT ? "G" : "D", (int)(app->gps.toTurn / 10.0f) * 10);
+			canvas_text(c, 212, 7, 1, C_CYAN, buf);
+		}
 	}
-	canvas_text(c, 200, 196, 1, C_DIM, "SELECT carte");
-	canvas_text(c, 200, 208, 1, C_DIM, "START pause");
+}
+
+/* One bend of the co-driver's list: a bent arrow, its grade and distance. */
+static void pace_icon(F3DSCanvas *c, int x, int y, const F3DSPaceNote *n, uint16_t colour)
+{
+	const float s = n->dir == PACE_LEFT ? -1.0f : 1.0f;
+	/* A road coming from the bottom and bending: the sharper, the more it turns. */
+	const float turn = clampf((7.0f - (float)n->grade) / 6.0f, 0.15f, 1.0f);
+	float px = (float)x, py = (float)y + 30.0f;
+	float ang = 0.0f;
+	for (int i = 0; i < 8; ++i) {
+		ang += s * turn * 0.30f * (i > 2 ? 1.0f : 0.0f);
+		const float nx = px + sinf(ang) * 3.2f, ny = py - cosf(ang) * 3.2f;
+		canvas_line(c, px, py, nx, ny, 3, colour);
+		px = nx;
+		py = ny;
+	}
+	canvas_line(c, px, py, px - sinf(ang - s * 0.7f) * 6.0f, py + cosf(ang - s * 0.7f) * 6.0f, 2, colour);
+	canvas_line(c, px, py, px - sinf(ang + s * 0.7f) * 6.0f, py + cosf(ang + s * 0.7f) * 6.0f, 2, colour);
+}
+
+static void draw_copilot_page(F3DSCanvas *c, const F3DSApp *app)
+{
+	static const char *const sources[] = { "", "Parcours de la course", "Itinéraire GPS", "Route devant" };
+	canvas_text(c, 8, 6, 1, C_CYAN, "COPILOTE");
+	canvas_text(c, 100, 6, 1, C_DIM, sources[app->noteSource]);
+	if (app->noteCount == 0) {
+		canvas_text(c, 8, 60, 1, C_TEXT, app->noteSource ? "Route droite devant." : "Aucune route proche.");
+		canvas_text(c, 8, 76, 1, C_DIM, "Les virages à venir s'affichent");
+		canvas_text(c, 8, 88, 1, C_DIM, "ici, sur la course, l'itinéraire");
+		canvas_text(c, 8, 100, 1, C_DIM, "GPS ou la route devant toi.");
+		return;
+	}
+	for (int i = 0; i < app->noteCount && i < 5; ++i) {
+		const F3DSPaceNote *n = &app->notes[i];
+		const int y = 22 + i * 40;
+		const uint16_t tone = n->grade <= 2 ? C_ACCENT : n->grade <= 4 ? C_YELLOW : C_GREEN;
+		canvas_fill(c, 6, y, 308, 37, i == 0 ? C_SELECT : C_ROW);
+		canvas_fill(c, 6, y, 4, 37, tone);
+		pace_icon(c, 36, y + 4, n, tone);
+		char text[48];
+		pace_text(n, text, sizeof(text));
+		const int big = i == 0 && canvas_text_width(text, 2) < 170 ? 2 : 1;
+		canvas_text(c, 62, y + (big == 2 ? 4 : 6), big, C_TEXT, text);
+		char buf[40];
+		snprintf(buf, sizeof(buf), "%d m", (int)(n->dist / 5.0f) * 5);
+		canvas_text(c, 62, y + 24, 1, C_CYAN, buf);
+		snprintf(buf, sizeof(buf), "%d m  R%d", (int)n->length, (int)n->radius);
+		canvas_text(c, 120, y + 24, 1, C_DIM, buf);
+		const float safe = pace_speed(n->radius) * 3.6f;
+		snprintf(buf, sizeof(buf), "%d", (int)(safe / 5.0f) * 5);
+		canvas_text(c, 296 - canvas_text_width(buf, 2), y + 4, 2, tone, buf);
+		canvas_text(c, 296 - canvas_text_width("km/h", 1), y + 22, 1, C_DIM, "km/h");
+	}
+}
+
+static void draw_race_page(F3DSCanvas *c, const F3DSApp *app)
+{
+	char buf[48], t[16];
+	const F3DSRace *r = &app->race;
+	if (!r->active) {
+		canvas_text(c, 8, 6, 1, C_CYAN, "TRAJET");
+		const int total = (int)app->tripTime;
+		snprintf(buf, sizeof(buf), "%d:%02d:%02d", total / 3600, total / 60 % 60, total % 60);
+		canvas_text(c, 8, 28, 1, C_DIM, "Temps de route");
+		canvas_text(c, 8, 40, 2, C_TEXT, buf);
+		snprintf(buf, sizeof(buf), "%.1f km", app->tripDist / 1000.0f);
+		canvas_text(c, 8, 66, 1, C_DIM, "Distance");
+		canvas_text(c, 8, 78, 2, C_TEXT, buf);
+		snprintf(buf, sizeof(buf), "%d km/h", app->tripTime > 1.0f ? (int)(app->tripDist / app->tripTime * 3.6f) : 0);
+		canvas_text(c, 8, 104, 1, C_DIM, "Vitesse moyenne");
+		canvas_text(c, 8, 116, 2, C_TEXT, buf);
+		snprintf(buf, sizeof(buf), "%d km/h", (int)(app->tripTop * 3.6f));
+		canvas_text(c, 8, 142, 1, C_DIM, "Vitesse maximale");
+		canvas_text(c, 8, 154, 2, C_YELLOW, buf);
+		if (app->career.active) {
+			snprintf(buf, sizeof(buf), "%d courses  %d victoires", (int)app->career.d.races, (int)app->career.d.wins);
+			canvas_text(c, 8, 186, 1, C_DIM, buf);
+		}
+		canvas_text(c, 176, 40, 1, C_DIM, "Lance une course :");
+		canvas_text(c, 176, 52, 1, C_DIM, "position, écarts");
+		canvas_text(c, 176, 64, 1, C_DIM, "et temps ici.");
+		return;
+	}
+	if (r->state == RACE_COUNTDOWN) {
+		const int n = (int)ceilf(r->countdown - 1.0f);
+		if (n > 0) {
+			snprintf(buf, sizeof(buf), "%d", n);
+			canvas_text(c, 160 - canvas_text_width(buf, 8) / 2, 70, 8, C_YELLOW, buf);
+		}
+	} else if (r->state == RACE_RUNNING && r->time < 1.2f) {
+		canvas_text(c, 160 - canvas_text_width("GO", 8) / 2, 70, 8, C_GREEN, "GO");
+	}
+	if (r->course.kind == COURSE_DRIFT) {
+		snprintf(buf, sizeof(buf), "%d pts", (int)r->driftScore);
+		canvas_text(c, 8, 8, 3, r->drifting ? C_GREEN : C_YELLOW, buf);
+		if (r->driftCombo > 1.05f) {
+			snprintf(buf, sizeof(buf), "x%.1f", r->driftCombo);
+			canvas_text(c, 8, 38, 2, C_ACCENT, buf);
+		}
+	} else if (r->mode == RACE_MODE_RACE) {
+		snprintf(buf, sizeof(buf), "%d/%d", r->place, r->racerCount + 1);
+		canvas_text(c, 8, 8, 4, C_YELLOW, buf);
+		canvas_text(c, 8, 44, 1, C_DIM, "Position");
+	} else {
+		canvas_text(c, 8, 8, 3, C_YELLOW, "Chrono");
+	}
+	format_time(t, sizeof(t), r->state == RACE_FINISHED ? r->finishTime : r->time);
+	canvas_text(c, 150, 8, 3, C_TEXT, t);
+	if (r->bestBefore >= 0.0f && r->course.kind != COURSE_DRIFT) {
+		format_time(t, sizeof(t), r->bestBefore);
+		snprintf(buf, sizeof(buf), "Record %s", t);
+		canvas_text(c, 150, 38, 1, C_DIM, buf);
+	}
+	/* Progress along the route with the checkpoints. */
+	const float len = fmaxf(r->route.length, 1.0f);
+	canvas_fill(c, 8, 64, 304, 10, C_ROW);
+	canvas_fill(c, 8, 64, (int)(304.0f * clampf(r->playerProgress / len, 0.0f, 1.0f)), 10, C_CYAN);
+	for (int i = 0; i < r->cpCount; ++i)
+		canvas_fill(c, 8 + (int)(304.0f * clampf(r->cpDist[i] / len, 0.0f, 1.0f)) - 1, 60, 2, 18,
+			i < r->cpNext ? C_GREEN : C_YELLOW);
+	for (int i = 0; i < r->racerCount; ++i) {
+		const int x = 8 + (int)(304.0f * clampf(r->racer[i].progress / len, 0.0f, 1.0f));
+		canvas_fill(c, x - 1, 76, 3, 4, C_ACCENT);
+	}
+	snprintf(buf, sizeof(buf), "Point %d/%d", r->cpNext < r->cpCount ? r->cpNext + 1 : r->cpCount, r->cpCount);
+	canvas_text(c, 8, 86, 1, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "Reste %.1f km", race_remaining(r) / 1000.0f);
+	canvas_text(c, 110, 86, 1, C_TEXT, buf);
+	if (r->splitShown > 0.0f) {
+		format_time(t, sizeof(t), r->lastSplit);
+		snprintf(buf, sizeof(buf), "Point : %s", t);
+		canvas_text(c, 220, 86, 1, C_GREEN, buf);
+	}
+	/* Gaps to the cars on either side, from their distance along the route. */
+	if (r->mode == RACE_MODE_RACE && r->racerCount > 0) {
+		float ahead = 1e9f, behind = 1e9f;
+		for (int i = 0; i < r->racerCount; ++i) {
+			const float d = r->racer[i].progress - r->playerProgress;
+			if (d > 0.0f) ahead = fminf(ahead, d);
+			else behind = fminf(behind, -d);
+		}
+		const float v = fmaxf(app->car.speed, 8.0f);
+		if (ahead < 1e8f) {
+			snprintf(buf, sizeof(buf), "Devant  +%.1f s  (%d m)", ahead / v, (int)ahead);
+			canvas_text(c, 8, 106, 1, C_ACCENT, buf);
+		}
+		if (behind < 1e8f) {
+			snprintf(buf, sizeof(buf), "Derrière  -%.1f s  (%d m)", behind / v, (int)behind);
+			canvas_text(c, 8, 120, 1, C_GREEN, buf);
+		}
+		/* The standings, by progress. */
+		int order[RACE_AI_MAX + 1], count = 0;
+		float key[RACE_AI_MAX + 1];
+		for (int i = 0; i < r->racerCount && count < RACE_AI_MAX; ++i) {
+			order[count] = i;
+			key[count++] = r->racer[i].progress;
+		}
+		order[count] = -1;
+		key[count++] = r->playerProgress;
+		for (int i = 1; i < count; ++i)
+			for (int j = i; j > 0 && key[j] > key[j - 1]; --j) {
+				const float kt = key[j]; key[j] = key[j - 1]; key[j - 1] = kt;
+				const int ot = order[j]; order[j] = order[j - 1]; order[j - 1] = ot;
+			}
+		for (int i = 0; i < count && i < 6; ++i) {
+			const bool me = order[i] < 0;
+			canvas_fill(c, 8, 136 + i * 13, 150, 12, me ? C_SELECT : C_ROW);
+			snprintf(buf, sizeof(buf), "%d  %.14s", i + 1, me ? "Toi" : catalog_info(r->racer[order[i]].carId)->name);
+			canvas_text(c, 12, 138 + i * 13, 1, me ? C_TEXT : C_DIM, buf);
+		}
+	}
+	if (r->playerAway > 2.0f)
+		canvas_text(c, 170, 138, 1, C_ACCENT, "Hors parcours !");
+}
+
+static void draw_tabs(F3DSCanvas *c, const F3DSApp *app)
+{
+	const int w = CANVAS_W / LS_PAGE_COUNT;
+	canvas_fill(c, 0, LS_TAB_Y - 1, CANVAS_W, 1, C_CYAN);
+	for (int i = 0; i < LS_PAGE_COUNT; ++i) {
+		const bool on = i == app->lower.page;
+		canvas_fill(c, i * w, LS_TAB_Y, w - 1, LS_TAB_H, on ? C_SELECT : C_HEADER);
+		const char *name = lowerscreen_page_name(i);
+		canvas_text(c, i * w + (w - canvas_text_width(name, 1)) / 2, LS_TAB_Y + 4, 1, on ? C_TEXT : C_DIM, name);
+	}
 }
 
 static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 {
-	draw_hud_main(c, app);
-	if (app->regionBanner > 0.0f && app->regionNow >= 0 && app->regionNow < app->regions.count) {
+	const int page = app->lower.page;
+	if (page == LS_PAGE_MAP) {
+		draw_map_page(c, app);
+	} else if (page == LS_PAGE_GAUGES) {
+		draw_gauges(c, app);
+	} else {
+		canvas_fill(c, 0, 0, CANVAS_W, CANVAS_H, C_BG);
+		if (page == LS_PAGE_RACE)
+			draw_race_page(c, app);
+		else
+			draw_copilot_page(c, app);
+	}
+	draw_tabs(c, app);
+	if ((page == LS_PAGE_MAP || page == LS_PAGE_GAUGES) && app->regionBanner > 0.0f && app->regionNow >= 0 &&
+	    app->regionNow < app->regions.count) {
 		char name[40];
 		snprintf(name, sizeof(name), "%.36s", app->regions.region[app->regionNow].name);
 		const int w = (int)strlen(name) * 8;

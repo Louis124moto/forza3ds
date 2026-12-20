@@ -29,6 +29,8 @@ int main(void)
 	test_app(dir);
 	test_render();
 	test_cluster();
+	test_pacenotes();
+	test_lowerscreen();
 	test_weather();
 	test_season();
 	test_ambience();

@@ -20,6 +20,8 @@
 #include "custom.h"
 #include "roadnet.h"
 #include "gps.h"
+#include "lowerscreen.h"
+#include "pacenotes.h"
 #include "traffic.h"
 #include "others.h"
 #include "race.h"
@@ -87,6 +89,12 @@ typedef struct {
 	int settingsPage;          /* page of the settings, -1 for the list of pages */
 	int rebindAction;          /* -1 when not waiting for a key */
 	bool mapVisible;
+	F3DSLowerScreen lower;     /* pages of the lower screen while driving */
+	F3DSPaceNote notes[PACE_MAX]; /* the bends ahead on the route in use */
+	int noteCount;
+	int noteSource;            /* 0 none, 1 race, 2 navigation, 3 the road ahead */
+	float noteTimer;
+	float tripTime, tripDist, tripTop; /* since the island was entered: s, m, m/s */
 	F3DSPhoto photo;           /* photo mode */
 	F3DSVehicleState photoCar; /* the car as posed for the picture */
 	bool photoPanel;           /* the panel is shown on the lower screen */

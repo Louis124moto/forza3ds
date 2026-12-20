@@ -32,6 +32,33 @@ static void press(F3DSApp *a, u32 key)
 	frame(a, 0, 0, FRAME);
 }
 
+static void touch_frame(F3DSApp *a, bool down, bool held, int x, int y)
+{
+	F3DSRawInput raw;
+	memset(&raw, 0, sizeof(raw));
+	raw.down = down ? KEY_TOUCH : 0;
+	raw.held = held ? KEY_TOUCH : 0;
+	raw.touchX = x;
+	raw.touchY = y;
+	app_update(a, &raw, FRAME);
+}
+
+static void touch_tap(F3DSApp *a, int x, int y)
+{
+	touch_frame(a, true, true, x, y);
+	touch_frame(a, false, true, x, y);
+	touch_frame(a, false, true, x, y);
+	touch_frame(a, false, false, x, y);
+}
+
+static void touch_drag(F3DSApp *a, int x0, int y0, int x1, int y1)
+{
+	touch_frame(a, true, true, x0, y0);
+	for (int i = 1; i <= 8; ++i)
+		touch_frame(a, false, true, x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8);
+	touch_frame(a, false, false, x1, y1);
+}
+
 static void select_row(F3DSApp *a, int row)
 {
 	for (int i = 0; i < 80 && a->selected != row; ++i)
@@ -362,12 +389,52 @@ static void flow(const char *dir)
 	frame(&a, 0, 0, -1.0f);
 	CHECK(isfinite(a.car.pos.x) && isfinite(a.car.speed));
 
-	/* Map over the drive screen. */
-	press(&a, KEY_SELECT);
-	CHECK(a.mapVisible && a.screen == F3DS_SCREEN_DRIVE);
+	/* The pages of the lower screen: SELECT turns them, the stylus taps tabs and map. */
+	a.lower.page = LS_PAGE_GAUGES;
+	for (int i = 0; i < LS_PAGE_COUNT; ++i) {
+		draw_checked(&a);
+		press(&a, KEY_SELECT);
+		CHECK(!a.mapVisible && a.screen == F3DS_SCREEN_DRIVE);
+	}
+	CHECK(a.lower.page == LS_PAGE_GAUGES);
+	touch_tap(&a, 20, 232);
+	CHECK(a.lower.page == LS_PAGE_MAP);
 	draw_checked(&a);
-	press(&a, KEY_SELECT);
-	CHECK(!a.mapVisible);
+	/* Zoom in with its button, then drag the map: it stops following the car. */
+	const int zoom0 = a.lower.zoom;
+	touch_tap(&a, LS_BTN_X + 5, LS_BTN_Y0 + 5);
+	CHECK(a.lower.zoom == zoom0 + 1 && a.lower.follow);
+	touch_drag(&a, 100, 100, 160, 140);
+	CHECK(!a.lower.follow);
+	draw_checked(&a);
+	/* Two touches on a place with a road send the navigation there. */
+	a.lower.zoom = 4;
+	a.lower.headingUp = false;
+	a.lower.panX = a.world.sites[0].x;
+	a.lower.panZ = a.world.sites[0].z;
+	gps_clear(&a.gps);
+	touch_tap(&a, (int)LS_MAP_CX, (int)LS_MAP_CY);
+	CHECK(a.lower.pickSet && !a.gps.active);
+	draw_checked(&a);
+	touch_tap(&a, (int)LS_MAP_CX, (int)LS_MAP_CY);
+	CHECKF(a.gps.active && !a.lower.pickSet, "gps %d message %s", a.gps.active, a.message);
+	draw_checked(&a);
+	touch_tap(&a, 20, 232);
+	touch_tap(&a, 280, 232);
+	CHECK(a.lower.page == LS_PAGE_COPILOT);
+	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, 0.1f);
+	draw_checked(&a);
+	touch_tap(&a, 170, 232);
+	CHECK(a.lower.page == LS_PAGE_RACE);
+	draw_checked(&a);
+	a.lower.follow = true;
+	a.lower.page = LS_PAGE_GAUGES;
+	gps_clear(&a.gps);
+
+	/* The map of the menus is still there. */
+	a.mapVisible = true;
+	draw_checked(&a);
+	a.mapVisible = false;
 
 	/* Lid closed: pause, and stay paused until asked. */
 	app_suspend(&a);
@@ -1053,12 +1120,13 @@ static void gps_flow(const char *dir)
 	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, FRAME);
 	CHECK(a.gps.active && a.gps.remaining > 100.0f);
 	draw_checked(&a);
-	/* The map on SELECT while driving shows the route and does not take the input. */
+	/* SELECT while driving turns the pages of the lower screen, the route stays drawn. */
+	const int page0 = a.lower.page;
 	press(&a, KEY_SELECT);
-	CHECK(a.mapVisible && a.screen == F3DS_SCREEN_DRIVE);
+	CHECK(a.lower.page == (page0 + 1) % LS_PAGE_COUNT && !a.mapVisible);
 	draw_checked(&a);
-	press(&a, KEY_SELECT);
-	CHECK(!a.mapVisible);
+	a.lower.page = LS_PAGE_MAP;
+	draw_checked(&a);
 	/* Drive it: the car put near the end, the trip ends by itself. */
 	float x, z, yaw;
 	route_at(&a.gps.route, a.gps.route.length - 12.0f, &x, &z, &yaw);

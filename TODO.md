@@ -710,3 +710,13 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] IA des adversaires : contournent les rampes de saut (elles prennent un côté de la route) ; avant, un adversaire pouvait s'écraser dessus.
 - [x] Tests recalés sur le nouveau monde de test : course « plain » choisie par type, choc mesuré dans le repère de l'adversaire avec recouvrement proportionnel aux carrosseries, bande d'épaves 1/10.
 - [ ] Routes plus réalistes (lacets de montagne, ronds-points), biomes/végétation plus naturels (transitions, plaines inondables), collisions de terrain à revoir : à faire.
+
+## Écran du bas : pages tactiles, carte, notes de pilotage (20/12)
+- [x] 4 pages (Carte, Compteur, Course, Copilote) : onglets tactiles, SELECT pour tourner, balayage horizontal (lowerscreen.c, testé PC).
+- [x] Carte navigable : zoom 0.5–4×, rotation Nord/cap, glisser, recentrage, filtres de lieux (garages, stations, épaves, tremplins, sites), toucher = croix, 2e toucher = itinéraire GPS.
+- [x] Compteur complet : surface, humidité, pneus (glissement/dégâts), g lat/long, boost, essence ou heure.
+- [x] Page Course : position, temps, record, progression, écarts, classement, drift ; en balade : stats du trajet.
+- [x] Notes de pilotage (pacenotes.c) : virages Gauche/Droite 1–6, épingle, se ferme/s'ouvre, chicane, vitesse conseillée ; source course, GPS ou route devant.
+- [ ] Voix synthétisée du copilote (français) : non implémentée, donc bouton absent de l'écran.
+- [ ] Ligne de course 3D au sol, flèche + distance du point de passage : à faire.
+- [ ] Validation sur vraie console (tactile, lisibilité) : à faire par Louis.

@@ -363,6 +363,7 @@ void app_init(F3DSApp *app, const char *dataDir)
 	app->inspectAngle = 0.7f;
 	place_car_at_start(app);
 	app->loadPending = true;
+	lowerscreen_init(&app->lower);
 	app->uiRevision = 1;
 }
 
@@ -1643,22 +1644,14 @@ static int map_garage_at(const F3DSApp *app, float x, float z, float radius)
 	return best;
 }
 
-static void map_pick(F3DSApp *app)
+/* Sends the navigation to a point of the map, or cancels it when it was already
+ * the destination (a garage near the point counts as the point). */
+static void map_goto(F3DSApp *app, float x, float z)
 {
-	if (!app->worldReady)
-		return;
-	const float step = app->world.size / (float)MAP_OVERVIEW * 4.0f;
-	const float lim = app->world.half;
-	if (app->input.menuUp) app->mapCursorZ += step;
-	if (app->input.menuDown) app->mapCursorZ -= step;
-	if (app->input.menuLeft) app->mapCursorX += step; /* east is to the left of the map */
-	if (app->input.menuRight) app->mapCursorX -= step;
-	app->mapCursorX = clampf(app->mapCursorX, -lim, lim);
-	app->mapCursorZ = clampf(app->mapCursorZ, -lim, lim);
-	if (!app->input.menuConfirm || !app->gpsReady)
+	if (!app->worldReady || !app->gpsReady)
 		return;
 	const float reach = app->world.size / (float)MAP_OVERVIEW * 7.0f;
-	const int garage = map_garage_at(app, app->mapCursorX, app->mapCursorZ, fmaxf(90.0f, reach));
+	const int garage = map_garage_at(app, x, z, fmaxf(90.0f, reach));
 	if (garage >= 0) {
 		const F3DSGarageSpot *spot = &app->world.garage[garage];
 		const int r = gps_set_destination(&app->gps, &app->net, spot->doorX, spot->doorZ,
@@ -1673,14 +1666,14 @@ static void map_pick(F3DSApp *app)
 		}
 		return;
 	}
-	if (app->gps.active && hypotf(app->gps.destX - app->mapCursorX, app->gps.destZ - app->mapCursorZ) < reach) {
+	if (app->gps.active && hypotf(app->gps.destX - x, app->gps.destZ - z) < reach) {
 		gps_clear(&app->gps);
 		notify(app, "Itinéraire annulé");
 		return;
 	}
 	static const char *const why[] = { "", "Aucune route ici", "Rejoignez une route d'abord", "Lieu inaccessible",
 		"Mémoire insuffisante" };
-	const int r = gps_set_destination(&app->gps, &app->net, app->mapCursorX, app->mapCursorZ, app->car.pos.x,
+	const int r = gps_set_destination(&app->gps, &app->net, x, z, app->car.pos.x,
 		app->car.pos.z);
 	if (r == GPS_OK) {
 		char text[48];
@@ -1689,6 +1682,22 @@ static void map_pick(F3DSApp *app)
 	} else {
 		notify(app, why[r]);
 	}
+}
+
+static void map_pick(F3DSApp *app)
+{
+	if (!app->worldReady)
+		return;
+	const float step = app->world.size / (float)MAP_OVERVIEW * 4.0f;
+	const float lim = app->world.half;
+	if (app->input.menuUp) app->mapCursorZ += step;
+	if (app->input.menuDown) app->mapCursorZ -= step;
+	if (app->input.menuLeft) app->mapCursorX += step; /* east is to the left of the map */
+	if (app->input.menuRight) app->mapCursorX -= step;
+	app->mapCursorX = clampf(app->mapCursorX, -lim, lim);
+	app->mapCursorZ = clampf(app->mapCursorZ, -lim, lim);
+	if (app->input.menuConfirm)
+		map_goto(app, app->mapCursorX, app->mapCursorZ);
 }
 
 static void update_dyno(F3DSApp *app)
@@ -2124,6 +2133,94 @@ static bool in_garage(const F3DSApp *app)
 	}
 }
 
+/* The road in front of the car as a route, for the co-driver when no race or
+ * navigation is under way. Returns the number of points. */
+static int road_ahead(const F3DSApp *app, F3DSRoutePoint *out, int max)
+{
+	const F3DSWorld *w = &app->world;
+	F3DSRoadHit h;
+	if (!app->worldReady || !world_road_nearest(w, app->car.pos.x, app->car.pos.z, 14.0f, &h))
+		return 0;
+	const F3DSRoadSample *a = &w->samples[h.sample];
+	if (a->flags & F3DS_SAMPLE_LAST)
+		return 0;
+	const F3DSRoadSample *b = a + 1;
+	const FVec3 f = yaw_forward(app->car.yaw);
+	const int dir = (b->x - a->x) * f.x + (b->z - a->z) * f.z >= 0.0f ? 1 : -1;
+	int n = 0;
+	memset(&out[0], 0, sizeof out[0]);
+	out[0].x = h.x;
+	out[0].z = h.z;
+	n = 1;
+	int s = dir > 0 ? h.sample + 1 : h.sample;
+	float dist = 0.0f;
+	while (n < max && s >= 0 && s < w->sampleCount) {
+		const F3DSRoadSample *p = &w->samples[s];
+		dist += hypotf(p->x - out[n - 1].x, p->z - out[n - 1].z);
+		memset(&out[n], 0, sizeof out[n]);
+		out[n].x = p->x;
+		out[n].z = p->z;
+		out[n].dist = dist;
+		++n;
+		if (dist > 520.0f)
+			break;
+		if (dir > 0) {
+			if (p->flags & F3DS_SAMPLE_LAST)
+				break;
+			++s;
+		} else {
+			if (s == 0 || (w->samples[s - 1].flags & F3DS_SAMPLE_LAST))
+				break;
+			--s;
+		}
+	}
+	return n;
+}
+
+/* The stylus on the lower screen while driving, and the bends ahead for the
+ * co-driver page. */
+static void update_lower_screen(F3DSApp *app, const F3DSRawInput *raw, float dt)
+{
+	F3DSLowerScreen *ls = &app->lower;
+	if (app->worldReady) {
+		const F3DSLsTouch t = { (raw->down & KEY_TOUCH) != 0, (raw->held & KEY_TOUCH) != 0,
+			raw->touchX, raw->touchY, dt };
+		const F3DSLsEvent ev = lowerscreen_touch(ls, &t, app->car.pos.x, app->car.pos.z, app->car.yaw,
+			app->world.size / (float)MAP_DETAIL);
+		if (ev.type == LS_EV_GPS)
+			map_goto(app, ev.x, ev.z);
+		if (ev.type != LS_EV_NONE)
+			touch(app);
+		if (t.held)
+			touch(app);  /* the map follows the stylus */
+	}
+	app->tripTime += dt;
+	app->tripDist += fabsf(app->car.speed) * dt;
+	app->tripTop = fmaxf(app->tripTop, fabsf(app->car.speed));
+	app->noteTimer -= dt;
+	if (app->noteTimer > 0.0f)
+		return;
+	app->noteTimer = 0.25f;
+	const F3DSRoute *route = NULL;
+	float progress = 0.0f;
+	if (app->race.active && app->race.route.count > 2) {
+		route = &app->race.route;
+		progress = app->race.playerProgress;
+	} else if (app->gpsReady && app->gps.active && app->gps.route.count > 2) {
+		route = &app->gps.route;
+		progress = app->gps.progress;
+	}
+	if (route) {
+		app->noteCount = pacenotes_scan(route->point, route->count, progress, 450.0f, app->notes, PACE_MAX);
+		app->noteSource = app->race.active ? 1 : 2;
+	} else {
+		static F3DSRoutePoint ahead[300];
+		const int n = road_ahead(app, ahead, 300);
+		app->noteCount = n > 3 ? pacenotes_scan(ahead, n, 0.0f, 450.0f, app->notes, PACE_MAX) : 0;
+		app->noteSource = n > 3 ? 3 : 0;
+	}
+}
+
 void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 {
 	if (!isfinite(elapsed) || elapsed < 0.0f)
@@ -2143,7 +2240,11 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 
 	/* The map can be opened from anywhere. */
 	const bool binding = app->screen == F3DS_SCREEN_SETTINGS && app->rebindAction >= 0;
-	if (app->input.mapPressed && !binding) {
+	if (app->input.mapPressed && !binding && app->screen == F3DS_SCREEN_DRIVE && !app->mapVisible) {
+		/* While driving SELECT turns the pages of the lower screen. */
+		app->lower.page = (app->lower.page + 1) % LS_PAGE_COUNT;
+		touch(app);
+	} else if (app->input.mapPressed && !binding) {
 		app->mapVisible = !app->mapVisible;
 		app->mapCursorX = app->car.pos.x;
 		app->mapCursorZ = app->car.pos.z;
@@ -2158,6 +2259,9 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		}
 		return;
 	}
+
+	if (app->screen == F3DS_SCREEN_DRIVE && !app->mapVisible)
+		update_lower_screen(app, raw, dt);
 
 	if (in_garage(app)) {
 		app->inspectAngle = wrap_angle(app->inspectAngle +

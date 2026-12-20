@@ -21,6 +21,7 @@ typedef struct {
 	u32 down, held, repeat;
 	int circleX, circleY;
 	int cstickX, cstickY;
+	int touchX, touchY;   /* stylus on the lower screen, pixels; KEY_TOUCH says it is down */
 } F3DSRawInput;
 
 typedef struct {

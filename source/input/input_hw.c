@@ -20,4 +20,8 @@ void input_hw_read(F3DSRawInput *raw)
 	raw->circleY = cp.dy;
 	raw->cstickX = cs.dx;
 	raw->cstickY = cs.dy;
+	touchPosition tp;
+	hidTouchRead(&tp);
+	raw->touchX = tp.px;
+	raw->touchY = tp.py;
 }
