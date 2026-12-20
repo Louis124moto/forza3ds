@@ -484,6 +484,7 @@ static void check_props(F3DSWorld *w)
 	static F3DSSector a, b;
 	static F3DSScenery scenery;
 	int total = 0, most = 0, rails = 0, mostRails = 0, kinds[F3DS_PROP_COUNT] = { 0 }, blocked = 0;
+	int walls = 0, chevrons[2] = { 0, 0 }, railsOnRoad = 0;
 	for (int sz = 0; sz < w->sectors; ++sz)
 		for (int sx = 0; sx < w->sectors; ++sx) {
 			props_build(w, sx, sz, &a);
@@ -491,16 +492,25 @@ static void check_props(F3DSWorld *w)
 			rails += a.railCount;
 			if (a.propCount > most) most = a.propCount;
 			if (a.railCount > mostRails) mostRails = a.railCount;
+			for (int i = 0; i < a.railCount; ++i) {
+				const F3DSRail *q = &a.rails[i];
+				walls += q->kind == F3DS_RAIL_WALL;
+				F3DSRoadHit rh;
+				if (world_road_nearest(w, (q->ax + q->bx) * 0.5f, (q->az + q->bz) * 0.5f, 12.0f, &rh))
+					railsOnRoad += rh.distance < rh.half + 0.2f;
+			}
 			for (int i = 0; i < a.propCount; ++i) {
 				const F3DSProp *p = &a.props[i];
 				kinds[p->kind]++;
+				if (p->kind == F3DS_PROP_SIGN && p->variant >= 4)
+					chevrons[p->variant - 4]++;
 				F3DSCollider c;
 				F3DSRoadHit hit;
 				if (props_collider(p, &c) && world_road_nearest(w, p->x, p->z, 12.0f, &hit))
 					blocked += hit.distance < hit.half + (c.shape == F3DS_COLLIDER_BOX ? c.hx : c.hx) * 0.8f;
 			}
 		}
-	printf("  decor: %d props (max %d per sector), %d rails (max %d)\n", total, most, rails, mostRails);
+	printf("  decor: %d props (max %d per sector), %d rails (max %d), %d walls, %d+%d chevrons\n", total, most, rails, mostRails, walls, chevrons[0], chevrons[1]);
 	CHECK(total > 20000);
 	CHECKF(most < PROPS_MAX, "%d", most);
 	CHECKF(mostRails < PROPS_RAIL_MAX, "%d", mostRails);
@@ -509,6 +519,10 @@ static void check_props(F3DSWorld *w)
 		if (k != F3DS_PROP_GARAGE && k != F3DS_PROP_STATION) /* only on a career island, see test_garages */
 			CHECKF(kinds[k] > 0, "prop kind %d", k);
 	CHECKF(blocked == 0, "%d obstacles on a road", blocked);
+	CHECKF(railsOnRoad == 0, "%d rails on a road", railsOnRoad);
+	/* Walls and rails share the list; bend boards come for both ways of driving. */
+	CHECKF(walls < rails, "%d walls of %d", walls, rails);
+	CHECKF(chevrons[0] > 10 && chevrons[1] > 10, "chevrons %d %d", chevrons[0], chevrons[1]);
 
 	/* A town sector: same seeds, same decor; other details, other decor and
 	 * the same structure. */

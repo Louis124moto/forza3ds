@@ -835,6 +835,65 @@ static void line_point(const float *x, const float *z, int n, float at, float *o
 	*oz = z[0];
 }
 
+/* Whether a node, or any of its neighbours, is sea, lake or river. */
+static bool wet_node(const Router *r, int n)
+{
+	const int x = n % r->rn, z = n / r->rn;
+	for (int dz = -1; dz <= 1; ++dz)
+		for (int dx = -1; dx <= 1; ++dx) {
+			const int i = x + dx, j = z + dz;
+			if (i < 0 || j < 0 || i >= r->rn || j >= r->rn)
+				return true;
+			if (r->blocked[j * r->rn + i] || r->river[j * r->rn + i])
+				return true;
+		}
+	return false;
+}
+
+/* Winding mountain roads: a smooth sideways swing along the stretch, wider
+ * in the hills, tapering to nothing at the ends, over dry ground only. The
+ * swing shrinks with the rounding level so that conflicts can still be
+ * relaxed away. Samples from "first" to "last" are moved. */
+static void meander(Router *r, const Chain *c, const int32_t *list, int first, int last)
+{
+	if (c->type > F3DS_ROAD_DIRT || c->type == F3DS_ROAD_STREET || c->level == 0 || last - first < 10)
+		return;
+	const int32_t *nodes = &list[c->start];
+	float high = 0.0f;
+	for (int i = 0; i < c->count; ++i) {
+		if (r->tunnel[nodes[i]] != NODE_OPEN || wet_node(r, nodes[i]))
+			return;
+		high += r->height[nodes[i]];
+	}
+	high /= (float)c->count;
+	const float hills = clampf((high - 15.0f) / 60.0f, 0.0f, 1.0f);
+	const float amp = (2.5f + 5.5f * hills) * (float)c->level / (float)SMOOTHING;
+	const uint32_t key = hash_2d(0x6D65616Eu, (int)nodes[0], (int)nodes[c->count - 1]);
+	const float wave = 100.0f + 70.0f * (float)(key & 0xFFFFu) / 65535.0f;
+	const float phase = (float)((key >> 16) & 0xFFFFu) / 65535.0f * 2.0f * F3DS_PI;
+	const float phase2 = (float)((key * 2654435761u) >> 16) / 65535.0f * 2.0f * F3DS_PI;
+	static float side_x[PIECE_MAX], side_z[PIECE_MAX], arc[PIECE_MAX];
+	const int n = last - first + 1;
+	if (n > PIECE_MAX)
+		return;
+	for (int i = 0; i < n; ++i) {
+		const int a = first + (i > 0 ? i - 1 : 0), b = first + (i + 1 < n ? i + 1 : i);
+		const float dx = r->sx[b] - r->sx[a], dz = r->sz[b] - r->sz[a], len = hypotf(dx, dz);
+		side_x[i] = len > 0.01f ? -dz / len : 0.0f;
+		side_z[i] = len > 0.01f ? dx / len : 0.0f;
+		arc[i] = i ? arc[i - 1] + hypotf(r->sx[first + i] - r->sx[first + i - 1], r->sz[first + i] - r->sz[first + i - 1]) : 0.0f;
+	}
+	const float total = arc[n - 1];
+	for (int i = 0; i < n; ++i) {
+		const float edge = fminf(arc[i], total - arc[i]);
+		const float taper = smoothstepf(edge / 48.0f);
+		const float k = 2.0f * F3DS_PI * arc[i] / wave;
+		const float swing = amp * taper * (0.78f * sinf(k + phase) + 0.22f * sinf(2.6f * k + phase2));
+		r->sx[first + i] += side_x[i] * swing;
+		r->sz[first + i] += side_z[i] * swing;
+	}
+}
+
 /* The rounded, evenly spaced line of a chain in r->sx / r->sz. Junction ends
  * get a sample exactly where the arm stops. */
 static int chain_line(Router *r, const Chain *c, const int32_t *list, bool *startsFlat, bool *endsFlat)
@@ -879,6 +938,7 @@ static int chain_line(Router *r, const Chain *c, const int32_t *list, bool *star
 		r->sx[out] = r->px[n - 1];
 		r->sz[out++] = r->pz[n - 1];
 	}
+	meander(r, c, list, *startsFlat ? 1 : 0, out - 1 - (*endsFlat ? 1 : 0));
 	return out;
 }
 

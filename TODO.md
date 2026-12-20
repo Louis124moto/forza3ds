@@ -732,6 +732,6 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Glissières en acier (bois dans les Alpes, blanches sur la côte) : ponts, grands dénivelés, extérieur des virages serrés (rayon < 70 m) avec dénivelé, bord de l'eau ; collision solide (déjà en place, étendue).
 - [x] Murets de pierre bas (collision pierre) : extérieur des virages serrés des routes des Alpes, villages au bord d'un dénivelé ou de l'eau ; testés avec régions (87 par île de test).
 - [x] Plaques à chevrons à l'extérieur des virages serrés, une par sens de conduite, flèche dans le bon sens ; panneaux de limite, danger, direction, virage déjà présents ; lignes de rive et ligne centrale déjà dans la texture des routes.
-- [ ] Lacets de montagne (épingles en pente) : à faire dans le générateur.
+- [x] Routes sinueuses (gen_roads.c, meander) : balancement latéral lissé des routes principales/secondaires/chemins, plus fort en altitude, nul près de l'eau, en tunnel, en ville et aux extrémités ; île 6 km : virages < 30 m 5 % → 7,7 % en altitude ; aucune pente ni route mouillée en plus (4 îles). Vraies épingles (180°) pas faites : le réseau est sur un quadrillage de 32 m.
 - [ ] Ronds-points aux carrefours importants (graphe de routes, trafic, GPS) : à faire.
 - [ ] Rendu des chevrons et murets à valider sur console.
