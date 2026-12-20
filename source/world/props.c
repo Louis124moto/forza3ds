@@ -344,6 +344,43 @@ bool props_plant(const F3DSWorld *w, int gi, int gj, F3DSProp *out)
 
 /* ------------------------------------------------------- made by people -- */
 
+/* The bend of the road at a sample: radius (m) and whether it turns left (the
+ * heading grows towards the left). False on a straight or at the end of a road. */
+static int region_kind(const F3DSWorld *w, float x, float z)
+{
+	if (!w->regions || w->regions->count <= 0)
+		return -1;
+	const F3DSRegionMix m = region_mix(w->regions, x, z);
+	return m.a >= 0 && m.a < w->regions->count ? w->regions->region[m.a].kind : -1;
+}
+
+static bool bend_at(const F3DSWorld *w, int n, float *radius, bool *left)
+{
+	int p = n, q = n;
+	float arc = 0.0f;
+	for (int k = 0; k < 3 && arc < 12.0f; ++k) {
+		if (p > 0 && !(w->samples[p - 1].flags & F3DS_SAMPLE_LAST)) {
+			arc += hypotf(w->samples[p].x - w->samples[p - 1].x, w->samples[p].z - w->samples[p - 1].z);
+			--p;
+		}
+		if (q + 1 < w->sampleCount && !(w->samples[q].flags & F3DS_SAMPLE_LAST)) {
+			arc += hypotf(w->samples[q + 1].x - w->samples[q].x, w->samples[q + 1].z - w->samples[q].z);
+			++q;
+		}
+	}
+	if (p == n || q == n || arc < 6.0f)
+		return false;
+	const F3DSRoadSample *a = &w->samples[p], *m = &w->samples[n], *b = &w->samples[q];
+	float turn = atan2f(b->x - m->x, b->z - m->z) - atan2f(m->x - a->x, m->z - a->z);
+	while (turn > F3DS_PI) turn -= 2.0f * F3DS_PI;
+	while (turn < -F3DS_PI) turn += 2.0f * F3DS_PI;
+	if (fabsf(turn) < 0.02f)
+		return false;
+	*radius = arc * 0.5f / fabsf(turn);
+	*left = turn > 0.0f;
+	return true;
+}
+
 /* Lamps, poles and guard rails along the road segments that start here. */
 static void roadside(const F3DSWorld *w, F3DSSector *s)
 {
@@ -371,13 +408,28 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 				const bool paved = a->type <= F3DS_ROAD_STREET;
 				const bool town = settled(world_biome(w, a->x, a->z));
 
+				float radius = 1000.0f;
+				bool left = false;
+				const bool bent = !bridge && bend_at(w, n, &radius, &left);
 				for (int side = -1; side <= 1; side += 2) {
 					const float off = (half + 0.55f) * side;
 					const float mx = (a->x + b->x) * 0.5f + nx * off, mz = (a->z + b->z) * 0.5f + nz * off;
 					const float drop = (a->y + b->y) * 0.5f - world_terrain_height(w,
 						mx + nx * side * 17.0f, mz + nz * side * 17.0f);
-					if ((bridge || (paved && !town && drop > 3.2f)) &&
-					    road_clearance(w, mx, mz, 14.0f) > 0.35f && s->railCount < PROPS_RAIL_MAX) {
+					/* The outside of a bend (the normal points to the right of the way). */
+					const bool outer = bent && (left ? side > 0 : side < 0);
+					const float edgeX = mx + nx * side * 3.0f, edgeZ = mz + nz * side * 3.0f;
+					const float sea = world_water_level(w, edgeX, edgeZ);
+					const bool wet = sea != WORLD_DRY && sea > world_terrain_height(w, edgeX, edgeZ) - 0.3f;
+					const float drop3 = (a->y + b->y) * 0.5f - world_terrain_height(w, edgeX + nx * side * 4.0f, edgeZ + nz * side * 4.0f);
+					const bool alps = region_kind(w, mx, mz) == REGION_ALPS;
+					const bool fence = bridge || (paved && !town && drop > 3.2f) ||
+						(paved && !town && !alps && outer && radius < 70.0f && drop3 > 1.4f) ||
+						(paved && !town && wet);
+					/* Low stone walls: villages, and the outside of the bends of mountain roads. */
+					const bool wall = !bridge && paved && ((town && (drop3 > 0.9f || wet)) ||
+						(alps && !town && outer && radius < 70.0f));
+					if ((fence || wall) && road_clearance(w, mx, mz, 14.0f) > 0.35f && s->railCount < PROPS_RAIL_MAX) {
 						F3DSRail *rail = &s->rails[s->railCount++];
 						rail->ax = a->x + nx * off;
 						rail->az = a->z + nz * off;
@@ -385,6 +437,17 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 						rail->bx = b->x + nx * off;
 						rail->bz = b->z + nz * off;
 						rail->by = b->y;
+						rail->kind = fence ? F3DS_RAIL_STEEL : F3DS_RAIL_WALL;
+					}
+					/* Boards with a chevron on the outside of a tight bend: one side for each way
+					 * of driving, facing the driver, the arrow showing the way round. */
+					if (bent && radius < 48.0f && n % 3 == 0 && a->type <= F3DS_ROAD_MAIN + 1 && !town) {
+						const float bx = a->x + nx * (half + 1.7f) * side, bz = a->z + nz * (half + 1.7f) * side;
+						const float by = world_terrain_height(w, bx, bz);
+						if (road_clearance(w, bx, bz, 14.0f) > 0.8f && !near_building(w, bx, bz, 0.4f, NULL) &&
+						    by > 0.5f && (world_water_level(w, bx, bz) == WORLD_DRY || world_water_level(w, bx, bz) < by))
+							add(s, F3DS_PROP_SIGN, bx, by, bz, outer ? atan2f(dx, dz) : atan2f(-dx, -dz), 1.0f,
+								outer == left ? 4 : 5);
 					}
 				}
 				if (bridge || !paved)
@@ -1059,9 +1122,11 @@ int scenery_colliders(F3DSScenery *s, float x, float z, float radius, F3DSCollid
 			for (int k = 0; k < sector->railCount; ++k) {
 				const F3DSRail *q = &sector->rails[k];
 				const float dx = q->bx - q->ax, dz = q->bz - q->az;
-				const F3DSCollider o = { (q->ax + q->bx) * 0.5f, (q->az + q->bz) * 0.5f, 0.15f,
+				const bool wall = q->kind == F3DS_RAIL_WALL;
+				const F3DSCollider o = { (q->ax + q->bx) * 0.5f, (q->az + q->bz) * 0.5f, wall ? 0.28f : 0.15f,
 					hypotf(dx, dz) * 0.5f + 0.1f, atan2f(dx, dz), fminf(q->ay, q->by) - 1.0f,
-					fmaxf(q->ay, q->by) + 1.1f, F3DS_COLLIDER_BOX, F3DS_MATTER_METAL };
+					fmaxf(q->ay, q->by) + (wall ? 0.9f : 1.1f), F3DS_COLLIDER_BOX,
+					wall ? F3DS_MATTER_STONE : F3DS_MATTER_METAL };
 				n = keep(&o, x, z, radius, out, n, max);
 			}
 		}

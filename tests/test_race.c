@@ -73,6 +73,45 @@ static void regions_test(void)
 	CHECK(regions_build(&r, &s_world) >= 2);
 	CHECK(regions_build(&again, &s_world) == r.count);
 	CHECK(r.count <= REGION_MAX);
+	/* Roadside: stone walls on the bends of mountain roads, steel elsewhere, nothing on the tarmac,
+	 * and bend boards that come for both ways of driving. */
+	{
+		static F3DSSector sec;
+		const F3DSRegions *saved = s_world.regions;
+		s_world.regions = &r;
+		int steel = 0, stone = 0, onRoad = 0, boards[2] = { 0, 0 }, wallsInAlps = 0, wallsElsewhere = 0;
+		for (int sz = 0; sz < s_world.sectors; ++sz)
+			for (int sx = 0; sx < s_world.sectors; ++sx) {
+				props_build(&s_world, sx, sz, &sec);
+				for (int i = 0; i < sec.railCount; ++i) {
+					const F3DSRail *q = &sec.rails[i];
+					const float mx = (q->ax + q->bx) * 0.5f, mz = (q->az + q->bz) * 0.5f;
+					F3DSRoadHit hit;
+					if (world_road_nearest(&s_world, mx, mz, 12.0f, &hit))
+						onRoad += hit.distance < hit.half + 0.2f;
+					const int at = region_at(&r, mx, mz);
+					const bool alps = at >= 0 && r.region[at].kind == REGION_ALPS;
+					if (q->kind == F3DS_RAIL_WALL) {
+						++stone;
+						wallsInAlps += alps;
+						wallsElsewhere += !alps;
+					} else {
+						++steel;
+					}
+				}
+				for (int i = 0; i < sec.propCount; ++i)
+					if (sec.props[i].kind == F3DS_PROP_SIGN && sec.props[i].variant >= 4)
+						boards[sec.props[i].variant - 4]++;
+			}
+		s_world.regions = saved;
+		printf("  roadside with regions: %d steel rails, %d walls (%d in the Alps), boards %d+%d\n", steel, stone,
+			wallsInAlps, boards[0], boards[1]);
+		CHECKF(onRoad == 0, "%d rails on a road", onRoad);
+		CHECK(steel > 20 && boards[0] > 10 && boards[1] > 10);
+		CHECK(boards[0] * 2 > boards[1] && boards[1] * 2 > boards[0]);
+		CHECKF(stone > 20 && wallsInAlps * 10 > stone * 7, "%d walls, %d in the Alps", stone, wallsInAlps);
+		(void)wallsElsewhere;
+	}
 	bool kinds[REGION_KINDS] = { false };
 	for (int i = 0; i < r.count; ++i) {
 		CHECK(!strcmp(r.region[i].name, again.region[i].name) && r.region[i].kind == again.region[i].kind);

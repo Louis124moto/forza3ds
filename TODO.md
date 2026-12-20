@@ -727,3 +727,11 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Rendu de la ligne sur console (lisibilité, éblouissement de nuit) : à valider par Louis.
 - [x] Voix du copilote en français (speech.c : synthèse à formants, 17 mots : gauche/droite, 1–5, épingle, se ferme, s'ouvre, long, chicane, freine…) et logique d'annonce (copilot.c : appel ~5 s avant le virage, « freine » si trop vite, une seule fois par virage) ; testées PC (formants, durées, niveaux, spectrogramme). Interrupteur « Voix » sur la page Copilote.
 - [ ] Intelligibilité et niveau de la voix à l'oreille sur la vraie console : à valider par Louis (je ne peux pas l'écouter).
+
+## Routes : bords de route (20/12)
+- [x] Glissières en acier (bois dans les Alpes, blanches sur la côte) : ponts, grands dénivelés, extérieur des virages serrés (rayon < 70 m) avec dénivelé, bord de l'eau ; collision solide (déjà en place, étendue).
+- [x] Murets de pierre bas (collision pierre) : extérieur des virages serrés des routes des Alpes, villages au bord d'un dénivelé ou de l'eau ; testés avec régions (87 par île de test).
+- [x] Plaques à chevrons à l'extérieur des virages serrés, une par sens de conduite, flèche dans le bon sens ; panneaux de limite, danger, direction, virage déjà présents ; lignes de rive et ligne centrale déjà dans la texture des routes.
+- [ ] Lacets de montagne (épingles en pente) : à faire dans le générateur.
+- [ ] Ronds-points aux carrefours importants (graphe de routes, trafic, GPS) : à faire.
+- [ ] Rendu des chevrons et murets à valider sur console.

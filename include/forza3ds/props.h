@@ -31,7 +31,7 @@ typedef enum {
 	F3DS_PROP_OAK,
 	F3DS_PROP_GARAGE,     /* a garage of Progression; yaw faces the road */
 	F3DS_PROP_STATION,    /* a petrol station of Progression; yaw faces the road */
-	F3DS_PROP_SIGN,       /* road sign; yaw faces along the road; variant is its kind */
+	F3DS_PROP_SIGN,       /* road sign; yaw faces along the road; variant is its kind, 4 and 5 are bend boards */
 	F3DS_PROP_VENDING,    /* vending machine against a wall; yaw faces away from it */
 	F3DS_PROP_COUNT
 } F3DSPropKind;
@@ -48,7 +48,8 @@ typedef struct {
 	uint16_t flags;
 } F3DSProp;
 
-typedef struct { float ax, ay, az, bx, by, bz; } F3DSRail;
+enum { F3DS_RAIL_STEEL = 0, F3DS_RAIL_WALL };  /* a guard rail, or a low stone wall */
+typedef struct { float ax, ay, az, bx, by, bz; uint8_t kind; } F3DSRail;
 
 typedef struct {
 	int sx, sz;

@@ -1848,9 +1848,60 @@ static void pole_wires(Build *c, int k)
 	}
 }
 
+/* A low stone wall where a village road runs above a drop. */
+static void stone_wall(Build *c, const F3DSRail *r)
+{
+	const FVec3 a = local(c, r->ax, r->ay, r->az), e = local(c, r->bx, r->by, r->bz);
+	const float dx = e.x - a.x, dz = e.z - a.z, len = fmaxf(hypotf(dx, dz), 0.1f);
+	const float sx = -dz / len * 0.26f, sz = dx / len * 0.26f;
+	const F3DSColor stone = RGBF(0.63f, 0.60f, 0.55f), cap = RGBF(0.74f, 0.71f, 0.66f);
+	FVec3 k[8] = {
+		fvec3(a.x - sx, a.y - 0.4f, a.z - sz), fvec3(e.x - sx, e.y - 0.4f, e.z - sz),
+		fvec3(e.x + sx, e.y - 0.4f, e.z + sz), fvec3(a.x + sx, a.y - 0.4f, a.z + sz),
+		fvec3(a.x - sx, a.y + 0.78f, a.z - sz), fvec3(e.x - sx, e.y + 0.78f, e.z - sz),
+		fvec3(e.x + sx, e.y + 0.78f, e.z + sz), fvec3(a.x + sx, a.y + 0.78f, a.z + sz) };
+	mb_hexa(c->b, k, stone, MB_SOLID & ~MB_TOP);
+	for (int i = 4; i < 8; ++i) {
+		k[i].x += (k[i].x - (a.x + e.x) * 0.5f) * 0.12f;
+		k[i].z += (k[i].z - (a.z + e.z) * 0.5f) * 0.0f;
+		k[i].y += 0.07f;
+	}
+	mb_quad(c->b, k[4], k[5], k[6], k[7], fvec3(0.0f, 1.0f, 0.0f), cap);
+}
+
+/* A board with a chevron on the outside of a bend. The prop faces the way the
+ * driver travels; variant 4 points the arrow to the left, 5 to the right. */
+static void chevron_model(Build *c, const F3DSProp *p)
+{
+	const FVec3 o = local(c, p->x, p->y, p->z);
+	const FVec3 fwd = yaw_forward(p->yaw), back = fvec3_scale(fwd, -1.0f);
+	const FVec3 right = fvec3(-cosf(p->yaw), 0.0f, sinf(p->yaw));
+	const F3DSColor steel = RGBF(0.62f, 0.64f, 0.66f), yellow = RGBF(0.98f, 0.82f, 0.12f), black = RGBF(0.08f, 0.08f, 0.10f);
+	mb_cylinder(c->b, fvec3(o.x, o.y - 0.2f, o.z), 0.05f, 0.04f, 2.65f, 5, steel, true);
+	const float hc = 2.3f, hw = 0.62f, hh = 0.34f;
+#define PT(u, v, off) fvec3(o.x + right.x * (u) + back.x * (off), o.y + (v), o.z + right.z * (u) + back.z * (off))
+	mb_quad(c->b, PT(-hw, hc - hh, 0.06f), PT(hw, hc - hh, 0.06f), PT(hw, hc + hh, 0.06f), PT(-hw, hc + hh, 0.06f), back, yellow);
+	mb_quad(c->b, PT(-hw, hc - hh, 0.06f), PT(hw, hc - hh, 0.06f), PT(hw, hc + hh, 0.06f), PT(-hw, hc + hh, 0.06f), fwd, steel);
+	const float sg = p->variant == 4 ? 1.0f : -1.0f;
+	/* Two arms of a chevron: from the tail to the tip and back out. */
+	const float au = 0.20f * sg, tu = -0.20f * sg;
+	const float arm[2][4] = { { au, hc + 0.22f, tu, hc }, { tu, hc, au, hc - 0.22f } };
+	for (int i = 0; i < 2; ++i) {
+		const float ux = arm[i][2] - arm[i][0], uy = arm[i][3] - arm[i][1], l = hypotf(ux, uy);
+		const float nu = -uy / l * 0.045f, nv = ux / l * 0.045f;
+		mb_quad(c->b, PT(arm[i][0] + nu, arm[i][1] + nv, 0.075f), PT(arm[i][2] + nu, arm[i][3] + nv, 0.075f),
+			PT(arm[i][2] - nu, arm[i][3] - nv, 0.075f), PT(arm[i][0] - nu, arm[i][1] - nv, 0.075f), back, black);
+	}
+#undef PT
+}
+
 /* Road signs on a post: a limit disc, a warning triangle, a direction board, a diamond. */
 static void sign_model(Build *c, const F3DSProp *p)
 {
+	if (p->variant >= 4) {
+		chevron_model(c, p);
+		return;
+	}
 	F3DSBuilding at0 = { 0 };
 	at0.x = p->x;
 	at0.y = p->y;
@@ -2049,8 +2100,12 @@ static void part_solid(Build *c)
 	}
 	if (c->lod == SECTOR_LOD0)
 		for (int k = 0; k < c->props->railCount; ++k)
-			if (in_quad(c, c->props->rails[k].ax, c->props->rails[k].az))
-				rail(c, &c->props->rails[k]);
+			if (in_quad(c, c->props->rails[k].ax, c->props->rails[k].az)) {
+				if (c->props->rails[k].kind == F3DS_RAIL_WALL)
+					stone_wall(c, &c->props->rails[k]);
+				else
+					rail(c, &c->props->rails[k]);
+			}
 }
 
 /* -------------------------------------------------------------- shadows -- */
