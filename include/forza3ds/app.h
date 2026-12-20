@@ -23,6 +23,7 @@
 #include "lowerscreen.h"
 #include "pacenotes.h"
 #include "guideline.h"
+#include "copilot.h"
 #include "traffic.h"
 #include "others.h"
 #include "race.h"
@@ -95,7 +96,9 @@ typedef struct {
 	int noteCount;
 	int noteSource;            /* 0 none, 1 race, 2 navigation, 3 the road ahead */
 	float noteTimer;
-	float tripTime, tripDist, tripTop; /* since the island was entered: s, m, m/s */
+	float tripTime, tripDist, tripTop;
+	F3DSCopilot copilot;
+	int voiceWords[SPEECH_UTTERANCE_MAX], voiceCount; /* a call waiting for the speaker */ /* since the island was entered: s, m, m/s */
 	F3DSPhoto photo;           /* photo mode */
 	F3DSVehicleState photoCar; /* the car as posed for the picture */
 	bool photoPanel;           /* the panel is shown on the lower screen */
@@ -298,6 +301,8 @@ bool app_photo_request(F3DSApp *app, char *path, int size);
 void app_photo_done(F3DSApp *app, bool ok);
 void app_audio_params(F3DSApp *app, F3DSSynthParams *p);
 /* What is heard around the car; call after app_audio_params(). */
+/* A call of the co-driver waiting to be said: its words and the volume, once. */
+bool app_audio_voice(F3DSApp *app, int *words, int *count, float *volume);
 void app_audio_ambience(F3DSApp *app, const F3DSSynthParams *car, F3DSAmbienceParams *out);
 
 #endif

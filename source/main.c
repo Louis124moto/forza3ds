@@ -175,6 +175,10 @@ int main(void)
 		F3DSAmbienceParams around;
 		app_audio_ambience(&s_app, &sound, &around);
 		engine_audio_set(&sound, &around);
+		int callWords[SPEECH_UTTERANCE_MAX], callCount;
+		float callVolume;
+		if (app_audio_voice(&s_app, callWords, &callCount, &callVolume))
+			engine_audio_speak(callWords, callCount, callVolume);
 		engine_audio_pause(app_audio_paused(&s_app));
 		const float updateMs = ms_since(now);
 

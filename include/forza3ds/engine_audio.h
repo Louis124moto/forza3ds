@@ -9,6 +9,8 @@
 bool engine_audio_init(void);
 /* The car and its surroundings, as of now. */
 void engine_audio_set(const F3DSSynthParams *p, const F3DSAmbienceParams *a);
+/* The co-driver says these words (SPEECH_*), replacing a call still being said. */
+void engine_audio_speak(const int *words, int count, float volume);
 void engine_audio_pause(bool paused);
 void engine_audio_exit(void);
 

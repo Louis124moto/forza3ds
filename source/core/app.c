@@ -364,6 +364,8 @@ void app_init(F3DSApp *app, const char *dataDir)
 	place_car_at_start(app);
 	app->loadPending = true;
 	lowerscreen_init(&app->lower);
+	copilot_init(&app->copilot);
+	app->voiceCount = 0;
 	app->uiRevision = 1;
 }
 
@@ -2219,6 +2221,24 @@ static void update_lower_screen(F3DSApp *app, const F3DSRawInput *raw, float dt)
 		app->noteCount = n > 3 ? pacenotes_scan(ahead, n, 0.0f, 450.0f, app->notes, PACE_MAX) : 0;
 		app->noteSource = n > 3 ? 3 : 0;
 	}
+	/* The co-driver calls the bend coming up. */
+	const bool racing = !app->race.active || app->race.state == RACE_RUNNING;
+	if (ls->voice && racing && app->screen == F3DS_SCREEN_DRIVE && app->noteCount > 0 && app->voiceCount == 0)
+		app->voiceCount = copilot_update(&app->copilot, app->notes, app->noteCount, app->tripDist,
+			fabsf(app->car.speed), 0.25f, app->voiceWords);
+	else
+		copilot_update(&app->copilot, NULL, 0, app->tripDist, 0.0f, 0.25f, app->voiceWords);
+}
+
+bool app_audio_voice(F3DSApp *app, int *words, int *count, float *volume)
+{
+	if (app->voiceCount <= 0)
+		return false;
+	memcpy(words, app->voiceWords, sizeof(int) * (size_t)app->voiceCount);
+	*count = app->voiceCount;
+	*volume = app->settings.masterVolume;
+	app->voiceCount = 0;
+	return true;
 }
 
 void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)

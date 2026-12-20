@@ -33,6 +33,8 @@ void test_render(void);
 void test_cluster(void);
 void test_pacenotes(void);
 void test_guideline(void);
+void test_speech(void);
+void test_copilot(void);
 void test_lowerscreen(void);
 void test_weather(void);
 void test_season(void);

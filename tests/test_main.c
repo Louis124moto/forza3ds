@@ -31,6 +31,8 @@ int main(void)
 	test_cluster();
 	test_pacenotes();
 	test_guideline();
+	test_speech();
+	test_copilot();
 	test_lowerscreen();
 	test_weather();
 	test_season();

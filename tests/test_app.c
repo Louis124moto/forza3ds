@@ -424,6 +424,25 @@ static void flow(const char *dir)
 	CHECK(a.lower.page == LS_PAGE_COPILOT);
 	for (int i = 0; i < 20; ++i) frame(&a, 0, 0, 0.1f);
 	draw_checked(&a);
+	/* A touch on the page switches the voice of the co-driver. */
+	CHECK(a.lower.voice);
+	touch_tap(&a, 160, 100);
+	CHECK(!a.lower.voice);
+	draw_checked(&a);
+	{
+		int w[SPEECH_UTTERANCE_MAX], n = 0;
+		float vol = 0.0f;
+		for (int i = 0; i < 20; ++i) frame(&a, 0, 0, 0.1f);
+		CHECK(!app_audio_voice(&a, w, &n, &vol));   /* silent: nothing is said */
+		touch_tap(&a, 160, 100);
+		CHECK(a.lower.voice);
+		a.voiceWords[0] = SPEECH_GAUCHE;
+		a.voiceWords[1] = SPEECH_TROIS;
+		a.voiceCount = 2;
+		CHECK(app_audio_voice(&a, w, &n, &vol) && n == 2 && w[0] == SPEECH_GAUCHE && w[1] == SPEECH_TROIS);
+		CHECK(vol == a.settings.masterVolume && !app_audio_voice(&a, w, &n, &vol));
+	}
+	draw_checked(&a);
 	touch_tap(&a, 170, 232);
 	CHECK(a.lower.page == LS_PAGE_RACE);
 	draw_checked(&a);

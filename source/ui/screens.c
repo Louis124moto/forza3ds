@@ -1298,9 +1298,11 @@ static void pace_icon(F3DSCanvas *c, int x, int y, const F3DSPaceNote *n, uint16
 
 static void draw_copilot_page(F3DSCanvas *c, const F3DSApp *app)
 {
-	static const char *const sources[] = { "", "Parcours de la course", "Itinéraire GPS", "Route devant" };
+	static const char *const sources[] = { "", "Course", "Itinéraire", "Route devant" };
 	canvas_text(c, 8, 6, 1, C_CYAN, "COPILOTE");
 	canvas_text(c, 100, 6, 1, C_DIM, sources[app->noteSource]);
+	canvas_fill(c, 228, 2, 86, 14, app->lower.voice ? C_SELECT : C_ROW);
+	canvas_text(c, 234, 5, 1, app->lower.voice ? C_GREEN : C_DIM, app->lower.voice ? "Voix : oui" : "Voix : non");
 	if (app->noteCount == 0) {
 		canvas_text(c, 8, 60, 1, C_TEXT, app->noteSource ? "Route droite devant." : "Aucune route proche.");
 		canvas_text(c, 8, 76, 1, C_DIM, "Les virages à venir s'affichent");

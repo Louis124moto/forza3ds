@@ -717,7 +717,6 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Compteur complet : surface, humidité, pneus (glissement/dégâts), g lat/long, boost, essence ou heure.
 - [x] Page Course : position, temps, record, progression, écarts, classement, drift ; en balade : stats du trajet.
 - [x] Notes de pilotage (pacenotes.c) : virages Gauche/Droite 1–6, épingle, se ferme/s'ouvre, chicane, vitesse conseillée ; source course, GPS ou route devant.
-- [ ] Voix synthétisée du copilote (français) : non implémentée, donc bouton absent de l'écran.
 - [ ] Ligne de course 3D au sol, flèche + distance du point de passage : à faire.
 - [ ] Validation sur vraie console (tactile, lisibilité) : à faire par Louis.
 
@@ -726,4 +725,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Flèche + distance vers le prochain point sur la page Course (réglage Guidage : aucun / ligne / ligne + flèche, Conduite).
 - [x] Réglages version 16 avec migration depuis la 15.
 - [ ] Rendu de la ligne sur console (lisibilité, éblouissement de nuit) : à valider par Louis.
-- [ ] Annonces vocales du copilote : à faire.
+- [x] Voix du copilote en français (speech.c : synthèse à formants, 17 mots : gauche/droite, 1–5, épingle, se ferme, s'ouvre, long, chicane, freine…) et logique d'annonce (copilot.c : appel ~5 s avant le virage, « freine » si trop vite, une seule fois par virage) ; testées PC (formants, durées, niveaux, spectrogramme). Interrupteur « Voix » sur la page Copilote.
+- [ ] Intelligibilité et niveau de la voix à l'oreille sur la vraie console : à valider par Louis (je ne peux pas l'écouter).
