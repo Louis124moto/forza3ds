@@ -412,6 +412,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	}
 	app->world.vegetation = (uint8_t)app->settings.vegetation;
 	app->world.treeDetail = (uint8_t)app->settings.treeDetail;
+	app->world.grass = (uint8_t)app->settings.grass;
 	app->world.wrecks = app->career.active ? 1 : 0;
 	app->world.garageCount = 0;
 	app->world.stationCount = 0;
@@ -488,9 +489,10 @@ static void close_settings(F3DSApp *app)
 {
 	/* Growing the plants again is done once, on leaving. */
 	if (app->worldReady && (app->world.vegetation != app->settings.vegetation ||
-	    app->world.treeDetail != app->settings.treeDetail)) {
+	    app->world.treeDetail != app->settings.treeDetail || app->world.grass != app->settings.grass)) {
 		app->world.vegetation = (uint8_t)app->settings.vegetation;
 		app->world.treeDetail = (uint8_t)app->settings.treeDetail;
+		app->world.grass = (uint8_t)app->settings.grass;
 		app->worldRevision++;
 	}
 	autosave_settings(app);

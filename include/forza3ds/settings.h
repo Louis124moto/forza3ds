@@ -74,6 +74,8 @@ typedef struct {
 	int32_t lightning;     /* 0 none, 1 flashes and thunder in heavy rain */
 	/* Added in version 18. */
 	int32_t treeDetail;    /* 0 solid trees by the road only, 1 every tree solid near, 2 richer models */
+	/* Added in version 19. */
+	int32_t grass;         /* 0 none, 1 tufts of solid blades near the car, 2 dense */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };

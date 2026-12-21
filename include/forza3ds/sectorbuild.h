@@ -22,6 +22,7 @@ typedef struct {
 	float light[9][9], keep, solidFrac;
 	uint32_t foliageEnd;
 	uint32_t solidLeft;     /* vertices still to spend on solid trees */
+	uint32_t grassPool;     /* vertices the trees leave over, for the grass of the sector */
 	uint32_t detailLeft;    /* vertices still to spend on fine relief (per quadrant) */
 	/* Solid trees drawn near, for their ink: position, size, kind. */
 	struct { float x, y, z, w, h; int cell; uint8_t quad; } ink[40];

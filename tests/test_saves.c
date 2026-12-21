@@ -147,6 +147,22 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 18 files gain the grass. */
+	snprintf(path, sizeof(path), "%s/v18.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 88;
+	a.treeDetail = 0;
+	CHECK(save_write(path, 0x46334453u, 18u, &a, offsetof(F3DSSettings, grass), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 88 && b.treeDetail == 0 && b.grass == 1);
+	b.grass = 3;
+	CHECK(!settings_valid(&b));
+	settings_defaults(&a);
+	settings_apply_profile(&a, F3DS_PROFILE_MAXIMUM);
+	CHECK(a.grass == 2);
+	settings_apply_profile(&a, F3DS_PROFILE_PERFORMANCE);
+	CHECK(a.grass == 0 && a.treeDetail == 0);
+
 	/* Version 17 files gain the tree detail. */
 	snprintf(path, sizeof(path), "%s/v17.bin", dir);
 	settings_defaults(&a);

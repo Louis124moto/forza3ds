@@ -457,6 +457,27 @@ static void tree_detail(F3DSWorld *w)
 			}
 	}
 	w->treeDetail = before;
+	/* Grass: tufts of solid blades where the trees left room, never past the buffer. */
+	const uint8_t grassBefore = w->grass;
+	uint64_t grass[3] = { 0 };
+	for (int level = 0; level < 3; ++level) {
+		w->grass = (uint8_t)level;
+		for (int sz = 0; sz < w->sectors; ++sz)
+			for (int sx = 0; sx < w->sectors; ++sx) {
+				props_build(w, sx, sz, &props);
+				F3DSSectorMesh m;
+				failed += !sector_mesh_build(w, &props, sx, sz, SECTOR_LOD0, sun, out, SECTOR_LOD0_CAPACITY, &m);
+				CHECK(m.vertices <= SECTOR_LOD0_CAPACITY && m.vertices % 3 == 0);
+				grass[level] += m.vertices;
+				if (level == 0 || level == 1)
+					for (uint32_t v = 0; v < m.vertices; ++v)
+						CHECK(isfinite(out[v].x) && isfinite(out[v].y) && isfinite(out[v].z));
+			}
+	}
+	w->grass = grassBefore;
+	printf("  grass: sector vertices %llu / %llu / %llu\n", (unsigned long long)grass[0],
+		(unsigned long long)grass[1], (unsigned long long)grass[2]);
+	CHECK(grass[1] > grass[0] && grass[2] > grass[1]);
 	printf("  tree detail: sector vertices %llu / %llu / %llu, most %u / %u / %u\n", (unsigned long long)total[0],
 		(unsigned long long)total[1], (unsigned long long)total[2], most[0], most[1], most[2]);
 	CHECK(failed == 0);

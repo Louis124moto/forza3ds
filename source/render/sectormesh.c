@@ -1617,6 +1617,11 @@ static void foliage_prepare(Build *c)
 		c->keep = c->solidFrac >= 1.0f ? 1.0f :
 			clampf(left / (6.0f * (float)deep * (1.0f - c->solidFrac) + 1.0f), 0.0f, 1.0f);
 	}
+	/* What the trees cannot use is the grass's, shared out between the quadrants. */
+	const float solidNeed = fminf((float)c->solidLeft, nearCost + c->solidFrac * denseCost);
+	const float quadNeed = 6.0f * (float)deep * (c->solidFrac >= 1.0f ? 0.0f : (1.0f - c->solidFrac) * c->keep);
+	const float spare = room - solidNeed - quadNeed;
+	c->grassPool = c->lod == SECTOR_LOD0 && spare > 0.0f ? (uint32_t)spare : 0u;
 }
 
 /* Near the car every plant stands on its own. Deep in a wood one quad is
@@ -1704,12 +1709,107 @@ static void foliage_far(Build *c)
 	}
 }
 
+/* ---- grass: tufts of blades in real volume, on the verges and the meadows near the
+ * car (detail sectors only). Each blade is a narrow three-sided spike. ---- */
+
+#define GRASS_REACH 15.0f      /* m from the road edge at which the tufts thin out to nothing */
+
+static bool grass_ground(F3DSBiome b)
+{
+	switch (b) {
+	case F3DS_BIOME_COAST: case F3DS_BIOME_PLAIN: case F3DS_BIOME_FARM: case F3DS_BIOME_FOREST:
+	case F3DS_BIOME_HIGHLAND: case F3DS_BIOME_VILLAGE:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* One blade: a spike leaning by (lx, lz) at its tip. */
+static void grass_blade(Build *c, float x, float y, float z, float width, float height, float lx, float lz,
+	F3DSColor root, F3DSColor tip)
+{
+	const FVec3 apex = local(c, x + lx, y + height, z + lz);
+	FVec3 base[3];
+	for (int i = 0; i < 3; ++i) {
+		const float a = 2.0943951f * (float)i + 0.5f;
+		base[i] = local(c, x + cosf(a) * width, y, z + sinf(a) * width);
+	}
+	for (int i = 0; i < 3; ++i) {
+		const FVec3 a = base[i], b = base[(i + 1) % 3];
+		const FVec3 n = fvec3_normalize(fvec3_add(fvec3_sub(fvec3_scale(fvec3_add(a, b), 0.5f), local(c, x, y, z)),
+			fvec3(0.0f, 0.8f, 0.0f)));
+		solid_vertex(c, a, n, F3DS_LEAF_WOOD_BROAD, 0.0f, 0.0f, root);
+		solid_vertex(c, b, n, F3DS_LEAF_WOOD_BROAD, 1.0f, 0.0f, root);
+		solid_vertex(c, apex, n, F3DS_LEAF_WOOD_BROAD, 0.5f, 1.0f, tip);
+	}
+}
+
+static void grass_tufts(Build *c)
+{
+	const int level = c->w->grass;
+	if (level <= 0 || c->lod != SECTOR_LOD0)
+		return;
+	const F3DSWorld *w = c->w;
+	const float step = level >= 2 ? 1.7f : 2.6f;
+	const int blades = level >= 2 ? 5 : 3;
+	const uint32_t cost = 9u * (uint32_t)blades;
+	/* What trees left over, up to a ceiling: the trees come first. */
+	const uint32_t ceiling = level >= 2 ? 26000u : 16000u;
+	uint32_t room = c->foliageEnd > c->b->count ? c->foliageEnd - c->b->count : 0u;
+	const uint32_t share = c->grassPool / (uint32_t)(SECTOR_QUADS - c->quad);
+	if (room > share)
+		room = share;
+	if (room > ceiling / SECTOR_QUADS)
+		room = ceiling / SECTOR_QUADS;
+	const uint32_t allowed = room;
+	const float x0 = c->ox + (c->quad & 1) * HALF_SECTOR, z0 = c->oz + (c->quad >> 1) * HALF_SECTOR;
+	const int n = (int)(HALF_SECTOR / step);
+	for (int j = 0; j < n && room >= cost; ++j)
+		for (int i = 0; i < n && room >= cost; ++i) {
+			const uint32_t h = hash_2d(w->seed ^ 0x6A55u, (int)floorf((x0 + i * step) / step), (int)floorf((z0 + j * step) / step));
+			const float x = x0 + (i + (float)(h & 255u) / 255.0f) * step;
+			const float z = z0 + (j + (float)((h >> 8) & 255u) / 255.0f) * step;
+			if (!in_quad(c, x, z) || !grass_ground(world_biome(w, x, z)))
+				continue;
+			F3DSRoadHit hit;
+			float clear = GRASS_REACH;
+			if (world_road_nearest(w, x, z, GRASS_REACH + 4.0f, &hit))
+				clear = hit.distance - hit.half;
+			if (clear < 1.2f)
+				continue;
+			/* Thick by the road, thinning with the distance from it. */
+			const float chance = 0.85f * (1.0f - clampf((clear - 1.2f) / GRASS_REACH, 0.0f, 1.0f)) + 0.08f;
+			if ((float)((h >> 16) & 1023u) / 1023.0f >= chance)
+				continue;
+			const float y = world_terrain_height(w, x, z) - 0.04f;
+			const F3DSRegionStyle sty = style_at(c, x, z);
+			c->b->sun = foliage_sun(c, x, z);
+			const float tint = 0.80f + 0.30f * (float)((h >> 26) & 7u) / 7.0f;
+			const F3DSColor root = tinted(shade(WHITE, 0.55f * tint), sty.foliage);
+			const F3DSColor tip = tinted(shade(WHITE, fminf(1.05f * tint, 1.0f)), sty.foliage);
+			const float tall = 0.26f + 0.30f * (float)((h >> 20) & 15u) / 15.0f;
+			for (int k = 0; k < blades; ++k) {
+				const uint32_t g = hash_2d(h, k, 7);
+				const float a = (float)(g & 1023u) / 1023.0f * 6.2831853f;
+				const float r = 0.05f + 0.16f * (float)((g >> 10) & 255u) / 255.0f;
+				const float lean = 0.04f + 0.16f * (float)((g >> 18) & 255u) / 255.0f;
+				const float bh = tall * (0.7f + 0.5f * (float)((g >> 26) & 7u) / 7.0f);
+				grass_blade(c, x + cosf(a) * r, y, z + sinf(a) * r, 0.018f, bh, cosf(a) * lean, sinf(a) * lean, root, tip);
+			}
+			room -= cost;
+		}
+	c->grassPool -= allowed - room;
+}
+
 static void part_foliage(Build *c)
 {
-	if (c->lod == SECTOR_LOD0)
+	if (c->lod == SECTOR_LOD0) {
 		foliage_near(c);
-	else
+		grass_tufts(c);
+	} else {
 		foliage_far(c);
+	}
 }
 
 /* Texture coordinates of the ground detail used by plain solids. */
