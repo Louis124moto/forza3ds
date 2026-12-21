@@ -1,4 +1,5 @@
 #include "effects.h"
+#include "damage.h"
 #include <string.h>
 
 #define TRAIL_STEP 0.55f    /* m between two marks of a track */
@@ -354,6 +355,19 @@ void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicl
 			opacity = look->markRoll + look->markSlip * worn;
 		}
 		lay(fx, i, &src, surface, clampf(opacity, 0.0f, 0.85f), ground);
+	}
+
+	/* A crushed nose smokes: dark at first, whiter as it gets worse. */
+	const float smoke = damage_smoke_rate(car);
+	if (smoke > 0.0f && def) {
+		Source hood = { .look = &LOOK[F3DS_SURFACE_ASPHALT], .velocity = velocity, .speed = speed };
+		hood.forward = b.z;
+		hood.side = b.x;
+		hood.floor = floor_at(ground, car->pos.x, car->pos.z);
+		hood.point = fvec3_add(car->pos, fvec3_add(fvec3_scale(b.z, def->wheelBase * 0.35f),
+			fvec3_scale(b.y, 0.55f)));
+		hood.intensity = 0.8f;
+		emit(fx, &hood, F3DS_FX_SMOKE, &fx->engineSmoke, smoke, dt);
 	}
 
 	/* What the blow of the frame threw off, if there was one. */

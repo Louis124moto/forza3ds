@@ -557,7 +557,7 @@ static void struck(void)
 	/* Too light to bend anything, but it still marks the bodywork. */
 	Rig soft = rig(0);
 	F3DSHit small = hit;
-	small.speed = 3.0f;
+	small.speed = 2.5f;
 	collision_injure(&soft.def, &soft.car, &small);
 	CHECK(soft.car.dentCount > 0);
 	CHECK(front_damage(&soft) + rear_damage(&soft) == 0.0f);

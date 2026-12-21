@@ -18,6 +18,7 @@
  * interventions are the driving aids the driver switches on: ABS (brake
  * pressure), traction control and stability control (engine torque). */
 #include "physics.h"
+#include "damage.h"
 #include "engines.h"
 #include "catalog.h"
 #include "noise.h"
@@ -394,7 +395,7 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 
 	if (pedal > 0.0f)
 		out.torque = dir * vehicle_torque_boosted(d, s->rpm, s->boost) * ratio *
-			d->drivetrainEff * pedal * limiter;
+			d->drivetrainEff * pedal * limiter * damage_power(s);
 	if (locked) {
 		out.inertia = (0.08f + 0.035f * d->displacementLitres) * ratio * ratio;
 		/* Engine braking; strong when a downshift pushes past the rev limit. */

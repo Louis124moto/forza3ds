@@ -62,6 +62,7 @@ typedef struct {
 	int nextParticle, nextMark, markCount;
 	F3DSTrail trail[F3DS_WHEELS];
 	float pending[F3DS_WHEELS][2];  /* fractions of a cloud and of a chip */
+	float engineSmoke;              /* fraction of a puff from a hurt engine */
 	float air[F3DS_WHEELS];         /* wheelAir at the previous update */
 	F3DSRng rng;
 } F3DSEffects;

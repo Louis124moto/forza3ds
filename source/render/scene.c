@@ -1,5 +1,6 @@
 #include "engines.h"
 #include "bodydent.h"
+#include "damage.h"
 #include "scene.h"
 #include "season.h"
 #include "region.h"
@@ -667,9 +668,21 @@ static void add_car(Ctx *c, int flags)
 	tint3(rim, rgb);
 	const float night = v->garageScene ? 0.0f : c->day.night;
 	const float lampsOn = night > 0.3f ? 1.0f : 0.78f;
-	const float heads[4] = { lampsOn, lampsOn, lampsOn, 1.0f };
+	const F3DSVehicleState *hurt = v->showDamage && v->state && !v->garageScene ? v->state : NULL;
+	const float headOk = hurt ? damage_headlights(hurt) : 1.0f, tailOk = hurt ? damage_taillights(hurt) : 1.0f;
+	/* A broken lamp is dark glass, not a light. */
+	const float headLevel = lampsOn * (0.06f + 0.94f * headOk);
+	const float heads[4] = { headLevel, headLevel, headLevel, 1.0f };
 	const float rearLevel = v->braking ? 1.0f : night > 0.3f ? 0.75f : 0.45f;
-	const float tails[4] = { rearLevel, rearLevel, rearLevel, 1.0f };
+	const float tailLevel = rearLevel * (0.06f + 0.94f * tailOk);
+	const float tails[4] = { tailLevel, tailLevel, tailLevel, 1.0f };
+	/* Cracked glass turns milky. */
+	const float crack = hurt ? damage_glass(hurt) : 0.0f;
+	float cracked[4];
+	for (int i = 0; i < 3; ++i)
+		cracked[i] = 1.0f + 0.9f * crack; /* brighter than the clear glass */
+	cracked[3] = 1.0f;
+
 
 	/* Wheels and body share the rigid body's position and orientation. */
 	C3D_Mtx base;
@@ -727,7 +740,7 @@ static void add_car(Ctx *c, int flags)
 	add_bodykit(c, vis, v->def, paint_bodykit(v->paint), &body, paint, flags);
 	add_tuning_parts(c, vis, v->def, v->carId, paint_bodykit(v->paint), &body, paint, flags);
 	add_bodywork(c, F3DS_MAT_TRIM, cm->trim, &body, WHITE, flags, dents);
-	add_bodywork(c, F3DS_MAT_GLASS, cm->glass, &body, WHITE, flags, dents);
+	add_bodywork(c, F3DS_MAT_GLASS, cm->glass, &body, crack > 0.0f ? cracked : WHITE, flags, dents);
 	add_bodywork(c, F3DS_MAT_EMISSIVE, cm->heads, &body, heads, flags, dents);
 	add_bodywork(c, F3DS_MAT_EMISSIVE, cm->tails, &body, tails, flags, dents);
 

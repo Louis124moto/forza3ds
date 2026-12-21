@@ -733,5 +733,11 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Murets de pierre bas (collision pierre) : extérieur des virages serrés des routes des Alpes, villages au bord d'un dénivelé ou de l'eau ; testés avec régions (87 par île de test).
 - [x] Plaques à chevrons à l'extérieur des virages serrés, une par sens de conduite, flèche dans le bon sens ; panneaux de limite, danger, direction, virage déjà présents ; lignes de rive et ligne centrale déjà dans la texture des routes.
 - [x] Routes sinueuses (gen_roads.c, meander) : balancement latéral lissé des routes principales/secondaires/chemins, plus fort en altitude, nul près de l'eau, en tunnel, en ville et aux extrémités ; île 6 km : virages < 30 m 5 % → 7,7 % en altitude ; aucune pente ni route mouillée en plus (4 îles). Vraies épingles (180°) pas faites : le réseau est sur un quadrillage de 32 m.
-- [ ] Ronds-points aux carrefours importants (graphe de routes, trafic, GPS) : à faire.
+- [x] Ronds-points : annulés par Louis (21/12). Vraies épingles : non plus, les routes sinueuses suffisent.
 - [ ] Rendu des chevrons et murets à valider sur console.
+
+## Dégâts visibles
+- [x] Puissance moteur réduite par le nez enfoncé, phares/feux arrière éteints par coin cassé, vitres blanchies, fumée moteur (damage.c, 14 tests)
+- [x] Collisions voiture-voiture 1,8x plus destructrices
+- [ ] Pièces qui se détachent (pare-chocs, capot) en débris 3D : seulement étincelles/éclats pour l'instant
+- [ ] Validation sur console

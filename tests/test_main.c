@@ -39,6 +39,7 @@ int main(void)
 	test_ambience();
 	test_camera_feel();
 	test_bodydent();
+	test_bodyhealth();
 	test_engines();
 	test_photo();
 	test_roadnet();

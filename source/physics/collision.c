@@ -14,6 +14,7 @@
  * car cannot step over a thin trunk between two simulation steps, and a real
  * closing speed stops the advance where the obstacle stands. */
 #include "bodydent.h"
+#include "damage.h"
 #include "catalog.h"
 #include "physics.h"
 
@@ -355,7 +356,7 @@ static float respond(Body *b, float px, float pz, float nx, float nz, float dept
 	const FVec3 at = basis_to_body(&b->basis, fvec3(px + nx * depth - car->pos.x, 0.0f,
 		pz + nz * depth - car->pos.z));
 	const FVec3 push = basis_to_body(&b->basis, fvec3(nx, 0.0f, nz));
-	bend(car, b, at.x, at.z, push.x, push.z, closing);
+	bend(car, b, at.x, at.z, push.x, push.z, other ? closing * F3DS_PAIR_HARSHNESS : closing);
 
 	/* Grinding along the surface tears the bodywork too, in proportion to
 	 * the friction that rubs it, and shakes the car while it lasts. */
@@ -517,7 +518,7 @@ void collision_injure(const F3DSVehicleDef *def, F3DSVehicleState *car, const F3
 	const FVec3 at = basis_to_body(&b.basis,
 		fvec3(hit->px - car->pos.x, 0.0f, hit->pz - car->pos.z));
 	const FVec3 push = basis_to_body(&b.basis, fvec3(hit->nx, 0.0f, hit->nz));
-	bend(car, &b, at.x, at.z, push.x, push.z, hit->speed);
+	bend(car, &b, at.x, at.z, push.x, push.z, hit->speed * F3DS_PAIR_HARSHNESS);
 	car->impact = fmaxf(car->impact, hit->speed);
 	/* The strongest contact of the frame is what the sparks read. */
 	if (hit->speed + hit->slide > car->hit.speed + car->hit.slide)
