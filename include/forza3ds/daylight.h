@@ -25,5 +25,7 @@ void daylight_compute(float hour, F3DSDaylight *out);
 /* Overcast sky: greyer and darker sky, weaker sun and shadows. cloud and rain
  * are 0..1; both 0 leaves the clear sky untouched. */
 void daylight_weather(F3DSDaylight *d, float cloud, float rain);
+/* A flash of lightning lights the whole sky and the scene for a moment, 0..1. */
+void daylight_flash(F3DSDaylight *d, float flash);
 
 #endif

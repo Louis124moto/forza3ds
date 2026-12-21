@@ -70,6 +70,8 @@ typedef struct {
 	int32_t textureSharpness; /* 0 soft, 1 normal, 2 sharp: which mipmap level the GPU picks */
 	/* Added in version 16. */
 	int32_t guidance;      /* 0 none, 1 racing line on the road, 2 line and checkpoint arrow */
+	/* Added in version 17. */
+	int32_t lightning;     /* 0 none, 1 flashes and thunder in heavy rain */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };

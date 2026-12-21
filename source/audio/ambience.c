@@ -213,6 +213,18 @@ void ambience_render(F3DSAmbience *a, const F3DSAmbienceParams *p, const int16_t
 			sendAmbient += (l + r) * 0.1f;
 		}
 
+		/* Thunder: a deep rolling, slow filtered noise, wider than the rain. */
+		const float thunderNow = step(&a->thunderGate, clampf(p->thunder, 0.0f, 1.0f), 0.004f);
+		if (thunderNow > 0.0005f) {
+			for (int ch = 0; ch < 2; ++ch) {
+				a->thunderLow[ch] += 0.012f * (noise(a) - a->thunderLow[ch]);
+				a->thunderRumble[ch] += 0.12f * (a->thunderLow[ch] * 9.0f - a->thunderRumble[ch]);
+				float v = a->thunderRumble[ch] * thunderNow * rainVolume * 1.6f * cabin;
+				v = clampf(v, -0.9f, 0.9f);
+				if (ch == 0) l += v; else r += v;
+			}
+		}
+
 		const float dry = car ? (float)car[i] * (1.0f / 32768.0f) : 0.0f;
 		/* Echo of the car and the rain, not of the birds. */
 		step(&a->wet, roomWet, 0.0002f);

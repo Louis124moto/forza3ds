@@ -147,6 +147,16 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 16 files gain the lightning. */
+	snprintf(path, sizeof(path), "%s/v16.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 55;
+	CHECK(save_write(path, 0x46334453u, 16u, &a, offsetof(F3DSSettings, lightning), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 55 && b.lightning == 1 && b.guidance == a.guidance);
+	b.lightning = 2;
+	CHECK(!settings_valid(&b));
+
 	/* Version 15 files gain the guidance. */
 	snprintf(path, sizeof(path), "%s/v15.bin", dir);
 	settings_defaults(&a);

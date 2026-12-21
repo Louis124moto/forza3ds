@@ -1407,6 +1407,8 @@ void scene_build(F3DSScene *s, const F3DSMeshes *m, const F3DSStream *stream, co
 	if (!v->garageScene)
 		daylight_weather(&c.day, fmaxf(v->cloud, 0.6f * v->fog), v->rain);
 	if (!v->garageScene)
+		daylight_flash(&c.day, v->flash);
+	if (!v->garageScene)
 		season_apply_daylight(&v->season, &c.day);
 	c.light = v->garageScene ? fvec3_normalize(fvec3(0.35f, 0.82f, 0.45f)) : c.day.light;
 

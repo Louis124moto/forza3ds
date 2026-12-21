@@ -103,3 +103,17 @@ void daylight_weather(F3DSDaylight *d, float cloud, float rain)
 	for (int i = 0; i < 3; ++i)
 		d->env[i] = clampf(lerpf(d->horizon[i], d->zenith[i], 0.35f) * 1.25f + 0.06f, 0.0f, 1.0f);
 }
+
+void daylight_flash(F3DSDaylight *d, float flash)
+{
+	const float k = clampf(flash, 0.0f, 1.0f);
+	if (k <= 0.001f)
+		return;
+	static const float bolt[3] = { 0.86f, 0.90f, 1.0f };
+	for (int i = 0; i < 3; ++i) {
+		d->zenith[i] = lerpf(d->zenith[i], bolt[i], 0.55f * k);
+		d->horizon[i] = lerpf(d->horizon[i], bolt[i], 0.70f * k);
+		d->ambient[i] = clampf(d->ambient[i] + 0.35f * k * bolt[i], 0.0f, 1.0f);
+		d->env[i] = clampf(d->env[i] + 0.45f * k * bolt[i], 0.0f, 1.0f);
+	}
+}

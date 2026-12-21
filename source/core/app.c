@@ -439,6 +439,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	app->worldReady = true;
 	app->worldRevision++;
 	weather_reset(&app->weather);
+	lightning_reset(&app->lightning, (uint32_t)app->world.seed);
 	season_neutral(&app->season);
 	place_car_at_start(app);
 	app->garageAt = -1;
@@ -909,6 +910,8 @@ static void gps_tick(F3DSApp *app, float dt)
 }
 
 /* The season of the calendar: only a career has one. It sets the look and the climate. */
+static bool in_garage(const F3DSApp *app);
+
 static void update_season(F3DSApp *app)
 {
 	if (app->career.active) {
@@ -2093,6 +2096,8 @@ static void update_drive(F3DSApp *app, int steps)
 	update_season(app);
 	weather_update(&app->weather, app->eventWeather >= 0 ? app->eventWeather : app->settings.weather, (uint32_t)app->world.seed,
 		steps * app->loop.dt);
+	lightning_update(&app->lightning, app->weather.rain, app->settings.lightning != 0 && !in_garage(app),
+		steps * app->loop.dt);
 }
 
 /* Stationary engine preview in the garage; holding R revs it. */
@@ -2412,6 +2417,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->atmosphere = app->settings.atmosphere;
 	v->rain = app->weather.rain;
 	v->cloud = app->weather.cloud;
+	v->flash = in_garage(app) || app->settings.lightning == 0 ? 0.0f : app->lightning.flash;
 	v->wet = app->weather.wet;
 	v->fog = app->weather.fog;
 	v->season = app->season;
@@ -2592,6 +2598,7 @@ void app_audio_ambience(F3DSApp *app, const F3DSSynthParams *car, F3DSAmbiencePa
 	a->active = car->active;
 	a->night = in_garage(app) ? 0.0f : day.night;
 	a->rain = in_garage(app) ? 0.0f : app->weather.rain;
+	a->thunder = in_garage(app) || app->settings.lightning == 0 ? 0.0f : lightning_thunder(&app->lightning);
 	a->speed = car->speed;
 	const float range = fmaxf(car->maxRpm - car->idleRpm, 1.0f);
 	a->engine = clampf(0.6f * car->load + 0.5f * (car->rpm - car->idleRpm) / range, 0.0f, 1.0f);

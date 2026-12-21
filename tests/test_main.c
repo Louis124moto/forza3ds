@@ -40,6 +40,7 @@ int main(void)
 	test_camera_feel();
 	test_bodydent();
 	test_bodyhealth();
+	test_lightning();
 	test_engines();
 	test_photo();
 	test_roadnet();

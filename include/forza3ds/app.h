@@ -10,6 +10,7 @@
 #include "mapimage.h"
 #include "settings.h"
 #include "weather.h"
+#include "lightning.h"
 #include "season.h"
 #include "region.h"
 #include "ambience.h"
@@ -187,6 +188,7 @@ typedef struct {
 	bool sizeReduced;          /* the last load had to make a smaller island */
 	float hour;                /* time of day, 0..24 */
 	F3DSWeather weather;
+	F3DSLightning lightning;
 	F3DSSeasonLook season; /* the look of the calendar's season (neutral without a career) */
 	F3DSAmbienceParams around; /* the surroundings, surveyed now and then */
 	int aroundTicks;
@@ -233,6 +235,7 @@ typedef struct {
 	int atmosphere;                   /* 0 plain, 1 rich, 2 full */
 	float hour, time;
 	float rain, cloud, wet, fog; /* weather: 0..1 each */
+	float flash;                 /* lightning: brightness of the sky now, 0..1 */
 	bool braking;
 	const F3DSObjModel *const *customModels; /* F3DS_CAR_COUNT entries */
 	uint32_t customRevision;

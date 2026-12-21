@@ -24,6 +24,7 @@ typedef struct {
 	float stream, streamPan;
 	float night;        /* 0 day .. 1 night */
 	float rain;         /* 0..1 */
+	float thunder;      /* 0..1 rumble of a storm far or near */
 	float speed;        /* m/s: the car covers the quiet sounds */
 	float engine;       /* 0..1 how loud the engine is: it has priority */
 	int reverb;         /* F3DSReverb */
@@ -51,6 +52,7 @@ typedef struct {
 	float gain[F3DS_AMB_LOOPS], pan[F3DS_AMB_LOOPS];
 	float master, hum, humSlow, humPhase, humPhase2;
 	float city[2], rainLow[2], rainHigh[2], rainGate[2], dull[2];
+	float thunderLow[2], thunderRumble[2], thunderGate;
 	float wet, feedback, dampness, tunnelCover;
 	F3DSReverbLine line[2];     /* left and right */
 	uint32_t rng;

@@ -749,4 +749,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 
 ## Graphismes (21/12)
 - [x] Carrosseries lissées (cubique monotone entre sections, 3 subdivisions), budget maillages fixes 170000 sommets (136863 avant, 160947 après) ; rendu à valider sur console
-- [ ] Éclairs/orage, détails voitures/végétation supplémentaires
+- [x] Éclairs/orage : flash double + tonnerre retardé (lightning.c, option Orages, settings v17), 79 209 checks ; rendu et son à valider sur console
+- [ ] Détails voitures/végétation supplémentaires
