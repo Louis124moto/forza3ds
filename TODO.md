@@ -741,3 +741,6 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Collisions voiture-voiture 1,8x plus destructrices
 - [ ] Pièces qui se détachent (pare-chocs, capot) en débris 3D : seulement étincelles/éclats pour l'instant
 - [ ] Validation sur console
+
+- [x] Collisions voiture-voiture: spin amorti (x0,35, max 0,9 rad/s par contact) pour éviter les tête-à-queue instantanés
+- [ ] IA dure: un adversaire sort de ~25 m de la route vers x-103 z629 (course 2, île seed 4) sans collision: à examiner

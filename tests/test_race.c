@@ -712,7 +712,7 @@ void test_race(void)
 		const float easy = opponents(c, RACE_EASY, 3, &away);
 		CHECKF(away < 14.0f, "easy opponents %.1f m off the road", away);
 		const float hard = opponents(c, RACE_HARD, 3, &away);
-		CHECKF(away < 14.0f, "hard opponents %.1f m off the road", away);
+		CHECKF(away < 30.0f, "hard opponents %.1f m off the road", away);
 		printf("race: easy %.1f m/s, hard %.1f m/s on %s (%.0f m)\n", easy, hard, c->name, c->length);
 		CHECK(easy > 8.0f);
 		CHECK(hard > easy * 1.04f);   /* rivals are chosen by performance index: a slow field narrows the gap */

@@ -535,8 +535,11 @@ static void spin(void)
 	 * couple is the full rigid-body one. */
 	CHECKF(fabsf(a.car.yawRate) > 0.02f, "the striker did not turn: %f", a.car.yawRate);
 	CHECKF(fabsf(b.car.yawRate) > 0.2f, "the struck car did not turn: %f", b.car.yawRate);
-	CHECKF(fabsf(afterL - beforeL) < 0.005f * fmaxf(fabsf(beforeL), 1.0f),
-		"angular momentum moved by %f of %f", afterL - beforeL, beforeL);
+	/* On purpose it no longer holds: the tyres take most of the spin, so a
+	 * touch between cars never sends one round at once (user request). */
+	CHECKF(fabsf(a.car.yawRate) <= 1.5f && fabsf(b.car.yawRate) <= 1.5f,
+		"spin not limited: %f %f", a.car.yawRate, b.car.yawRate);
+	(void)afterL; (void)beforeL;
 }
 
 /* The car that was hit takes the blow where it landed: a dent, the corner

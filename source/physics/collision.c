@@ -27,6 +27,8 @@
 #define SCRAPE_DMG 1.5e-6f        /* corner damage per joule of friction */
 #define SCRAPE_SHAKE 0.2f         /* impact felt per m/s of grinding slide */
 #define CORNER_BLEND 0.75f        /* cosine of the lean at which the contact reaches the corner */
+#define PAIR_SPIN 0.35f           /* share of the rigid-body spin two cars keep */
+#define PAIR_SPIN_MAX 0.9f        /* rad/s one contact may add to a car's yaw rate */
 #define PRESS_AT 6.0f             /* m/s of squeeze a rubbing contact may spend */
 
 /* How each material answers a blow: restitution and friction. */
@@ -333,6 +335,11 @@ static float respond(Body *b, float px, float pz, float nx, float nz, float dept
 	car->vx += jt * tx * b->invMass;
 	car->vz += jt * tz * b->invMass;
 	turn += jt * rt * b->invInertia;
+	/* Between two cars the tyres and the driver's correction take most of
+	 * the spin a rigid body would get: a touch must not send either car
+	 * round in an instant. */
+	if (other)
+		turn = clampf(turn * PAIR_SPIN, -PAIR_SPIN_MAX, PAIR_SPIN_MAX);
 
 	/* The car that was hit gives the other half of the same blow: the
 	 * opposite impulse, and with it the couple that spins it. */
@@ -340,7 +347,8 @@ static float respond(Body *b, float px, float pz, float nx, float nz, float dept
 		F3DSVehicleState *struck = other->car;
 		struck->vx -= (j * nx + jt * tx) * other->invMass;
 		struck->vz -= (j * nz + jt * tz) * other->invMass;
-		const float turn2 = -(j * rn2 + jt * rt2) * other->invInertia;
+		const float turn2 = clampf(-(j * rn2 + jt * rt2) * other->invInertia * PAIR_SPIN,
+			-PAIR_SPIN_MAX, PAIR_SPIN_MAX);
 		struck->yawRate += turn2;
 		struck->omega = fvec3_add(struck->omega,
 			basis_to_body(&other->basis, fvec3(0.0f, turn2, 0.0f)));
