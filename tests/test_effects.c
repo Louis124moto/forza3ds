@@ -281,6 +281,39 @@ static void blow(void)
 	CHECKF(lit >= sparks - 2, "%d of %d lit", lit, sparks);
 	CHECKF(thrown == sparks, "%d of %d at the contact", thrown, sparks);
 
+	/* A hard blow also tears pieces off the bodywork: they tumble, bounce and come to rest. */
+	CHECKF(effects_debris_count(&s_fx) >= 2 && effects_debris_count(&s_fx) <= 4, "%d pieces", effects_debris_count(&s_fx));
+	bool rested = false, sane = true;
+	r.car.hit = (F3DSHit){ 0 };
+	for (int i = 0; i < 60 * 8; ++i) {
+		effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+		for (int k = 0; k < F3DS_DEBRIS; ++k) {
+			const F3DSDebris *d = &s_fx.debris[k];
+			if (d->age >= d->life)
+				continue;
+			sane = sane && isfinite(d->pos.x) && isfinite(d->pos.y) && isfinite(d->pos.z) && d->pos.y >= -0.01f;
+			rested = rested || d->rest;
+		}
+	}
+	CHECK(sane && rested && effects_debris_count(&s_fx) > 0);
+	/* They are drawn as boxes of 36 vertices, and gone after their time. */
+	static F3DSVertex dv[2000];
+	F3DSBuilder db;
+	mb_init(&db, dv, 2000);
+	const F3DSRange drawn = effects_mesh_particles(&s_fx, &db, fvec3(0.0f, 1.5f, 0.0f), fvec3(1, 0, 0), fvec3(0, 1, 0));
+	CHECK(drawn.count >= 36 && drawn.count % 36 == 0);
+	for (int i = 0; i < 60 * 30; ++i)
+		effects_update(&s_fx, &r.def, &r.car, &r.ground, DT);
+	CHECK(effects_debris_count(&s_fx) == 0);
+	/* A light knock tears nothing off. */
+	{
+		Rig q;
+		start(&q, F3DS_SURFACE_ASPHALT, 0.0f);
+		q.car.hit = (F3DSHit){ 6.0f, 0.0f, 900.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_METAL };
+		effects_update(&s_fx, &q.def, &q.car, &q.ground, DT);
+		CHECK(effects_debris_count(&s_fx) == 0);
+	}
+
 	/* Concrete takes a hard hit in chips, a light one in dust. */
 	start(&r, F3DS_SURFACE_ASPHALT, 0.0f);
 	r.car.hit = (F3DSHit){ 22.0f, 0.0f, 4000.0f, 1.5f, 0.5f, 2.0f, 1.0f, 0.0f, F3DS_MATTER_WALL };

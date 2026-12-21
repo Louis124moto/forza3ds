@@ -20,7 +20,10 @@
 #define F3DS_LIGHT_VERTICES 400
 #define F3DS_GATE_VERTICES 160
 #define F3DS_GUIDE_VERTICES 300
-#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS + F3DS_SPEED_LINES) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES + F3DS_GATE_VERTICES + F3DS_GUIDE_VERTICES)
+/* Bits of bodywork torn off by a hard blow: little boxes that tumble and lie on the road. */
+#define F3DS_DEBRIS 10
+#define F3DS_DEBRIS_VERTICES (F3DS_DEBRIS * 36)
+#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS + F3DS_SPEED_LINES) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES + F3DS_GATE_VERTICES + F3DS_GUIDE_VERTICES + F3DS_DEBRIS_VERTICES)
 #define F3DS_FX_PARTICLE_RANGE 90.0f
 #define F3DS_FX_MARK_RANGE 130.0f
 
@@ -44,6 +47,17 @@ typedef struct {
 /* One stretch of the track of a tire: left and right edge at its start, then
  * right and left edge at its end. */
 typedef struct {
+	FVec3 pos, vel;
+	float yaw, pitch, roll;       /* orientation, rad */
+	float wYaw, wPitch, wRoll;    /* spin, rad/s */
+	float hx, hy, hz;             /* half sizes, m */
+	float age, life;              /* s; age >= life is free */
+	float floor;                  /* ground height under it */
+	bool rest;
+	F3DSColor colour;
+} F3DSDebris;
+
+typedef struct {
 	FVec3 corner[4];
 	float alpha[2];       /* start, end */
 	uint8_t surface;
@@ -60,6 +74,8 @@ typedef struct {
 	F3DSParticle particle[F3DS_FX_PARTICLES];
 	F3DSMark mark[F3DS_FX_MARKS];
 	int nextParticle, nextMark, markCount;
+	F3DSDebris debris[F3DS_DEBRIS];
+	int nextDebris;
 	F3DSTrail trail[F3DS_WHEELS];
 	float pending[F3DS_WHEELS][2];  /* fractions of a cloud and of a chip */
 	float engineSmoke;              /* fraction of a puff from a hurt engine */
@@ -84,6 +100,8 @@ F3DSRange effects_mesh_speedlines(F3DSBuilder *b, FVec3 eye, FVec3 forward, FVec
 /* Snowflakes: the same box of air, bigger and white, falling slowly and drifting. */
 F3DSRange effects_mesh_snow(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, float intensity);
 int effects_particle_count(const F3DSEffects *fx);
+/* Pieces of bodywork lying about or tumbling. */
+int effects_debris_count(const F3DSEffects *fx);
 
 /* Append the visible geometry, positioned relative to the eye. Texture
  * coordinates address the soft disc of the sprite atlas. */

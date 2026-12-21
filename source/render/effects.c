@@ -36,6 +36,14 @@ void effects_reset(F3DSEffects *fx, uint32_t seed)
 	fx->rng = rng_make(seed);
 }
 
+int effects_debris_count(const F3DSEffects *fx)
+{
+	int count = 0;
+	for (int i = 0; i < F3DS_DEBRIS; ++i)
+		count += fx->debris[i].age < fx->debris[i].life ? 1 : 0;
+	return count;
+}
+
 int effects_particle_count(const F3DSEffects *fx)
 {
 	int count = 0;
@@ -262,6 +270,80 @@ static void impact_burst(F3DSEffects *fx, const F3DSVehicleState *car,
 	}
 }
 
+/* A hard blow tears bits off the bodywork: bumper pieces, a mirror, a lamp lens. */
+static void debris_spawn(F3DSEffects *fx, const F3DSVehicleState *car, const F3DSGround *ground, const F3DSHit *hit)
+{
+	const float force = hit->speed + 0.3f * hit->slide;
+	if (force < 9.0f)
+		return;
+	F3DSRng *r = &fx->rng;
+	const int count = 1 + (force > 14.0f) + (force > 20.0f) + (force > 28.0f);
+	/* What the car was doing becomes the pieces' own speed, partly. */
+	static const F3DSColor look[4] = { { 0.07f, 0.07f, 0.08f }, { 0.45f, 0.46f, 0.50f },
+		{ 0.62f, 0.64f, 0.68f }, { 0.80f, 0.12f, 0.10f } };
+	static const float size[4][3] = { { 0.20f, 0.04f, 0.07f }, { 0.12f, 0.05f, 0.09f },
+		{ 0.06f, 0.05f, 0.05f }, { 0.07f, 0.03f, 0.05f } };
+	for (int k = 0; k < count; ++k) {
+		F3DSDebris *d = &fx->debris[fx->nextDebris];
+		fx->nextDebris = (fx->nextDebris + 1) % F3DS_DEBRIS;
+		memset(d, 0, sizeof(*d));
+		const int kind = (int)(rng_float(r) * 3.999f);
+		d->hx = size[kind][0] * rng_range(r, 0.8f, 1.5f);
+		d->hy = size[kind][1] * rng_range(r, 0.8f, 1.5f);
+		d->hz = size[kind][2] * rng_range(r, 0.8f, 1.5f);
+		d->colour = look[kind];
+		d->pos = fvec3(hit->px + rng_range(r, -0.2f, 0.2f), hit->py + rng_range(r, 0.0f, 0.2f),
+			hit->pz + rng_range(r, -0.2f, 0.2f));
+		const float out = rng_range(r, 2.0f, 4.5f) * (0.5f + force / 30.0f);
+		d->vel = fvec3(hit->nx * out + car->vx * 0.6f + rng_range(r, -1.5f, 1.5f),
+			rng_range(r, 2.0f, 4.5f), hit->nz * out + car->vz * 0.6f + rng_range(r, -1.5f, 1.5f));
+		d->yaw = rng_range(r, 0.0f, 6.28f);
+		d->pitch = rng_range(r, 0.0f, 6.28f);
+		d->roll = rng_range(r, 0.0f, 6.28f);
+		d->wYaw = rng_range(r, -9.0f, 9.0f);
+		d->wPitch = rng_range(r, -9.0f, 9.0f);
+		d->wRoll = rng_range(r, -9.0f, 9.0f);
+		d->life = 24.0f;
+		d->floor = floor_at(ground, d->pos.x, d->pos.z);
+	}
+}
+
+static void debris_advance(F3DSEffects *fx, const F3DSGround *ground, float dt)
+{
+	for (int i = 0; i < F3DS_DEBRIS; ++i) {
+		F3DSDebris *d = &fx->debris[i];
+		if (d->age >= d->life)
+			continue;
+		d->age += dt;
+		if (d->rest)
+			continue;
+		d->vel.y -= F3DS_GRAVITY * dt;
+		d->pos = fvec3_add(d->pos, fvec3_scale(d->vel, dt));
+		d->yaw += d->wYaw * dt;
+		d->pitch += d->wPitch * dt;
+		d->roll += d->wRoll * dt;
+		d->floor = floor_at(ground, d->pos.x, d->pos.z);
+		const float rest = d->floor + fmaxf(d->hy, fmaxf(d->hx * 0.0f, 0.03f));
+		if (d->pos.y < rest) {
+			d->pos.y = rest;
+			if (d->vel.y < 0.0f)
+				d->vel.y = -d->vel.y * 0.32f;
+			d->vel.x *= 0.72f;
+			d->vel.z *= 0.72f;
+			d->wYaw *= 0.6f;
+			d->wPitch *= 0.6f;
+			d->wRoll *= 0.6f;
+			if (fabsf(d->vel.y) < 0.6f && fabsf(d->vel.x) + fabsf(d->vel.z) < 0.5f) {
+				/* Lies flat. */
+				d->rest = true;
+				d->pitch = 0.0f;
+				d->roll = 0.0f;
+				d->vel = fvec3(0.0f, 0.0f, 0.0f);
+			}
+		}
+	}
+}
+
 static void advance(F3DSParticle *p, float dt)
 {
 	if (p->age >= p->life)
@@ -292,6 +374,7 @@ void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicl
 	dt = fminf(dt, 0.1f);
 	for (int i = 0; i < F3DS_FX_PARTICLES; ++i)
 		advance(&fx->particle[i], dt);
+	debris_advance(fx, ground, dt);
 
 	const F3DSBasis b = quat_basis(car->orient);
 	const FVec3 velocity = fvec3(car->vx, 0.0f, car->vz);
@@ -371,8 +454,10 @@ void effects_update(F3DSEffects *fx, const F3DSVehicleDef *def, const F3DSVehicl
 	}
 
 	/* What the blow of the frame threw off, if there was one. */
-	if (car->hit.speed + car->hit.slide > 0.0f)
+	if (car->hit.speed + car->hit.slide > 0.0f) {
 		impact_burst(fx, car, ground, &car->hit);
+		debris_spawn(fx, car, ground, &car->hit);
+	}
 }
 
 /* --------------------------------------------------------------- geometry -- */
@@ -401,10 +486,48 @@ F3DSRange effects_mesh_marks(const F3DSEffects *fx, F3DSBuilder *b, FVec3 eye)
 	return mb_since(b, start);
 }
 
+/* The box of a piece of debris, turned by its angles. */
+static void debris_box(F3DSBuilder *b, const F3DSDebris *d, FVec3 eye, float shrink)
+{
+	const float cy = cosf(d->yaw), sy = sinf(d->yaw), cp = cosf(d->pitch), sp = sinf(d->pitch),
+		cr = cosf(d->roll), sr = sinf(d->roll);
+	/* R = Ry * Rx * Rz applied to a local point. */
+	const FVec3 ax = fvec3(cy * cr + sy * sp * sr, cp * sr, -sy * cr + cy * sp * sr);
+	const FVec3 ay = fvec3(-cy * sr + sy * sp * cr, cp * cr, sy * sr + cy * sp * cr);
+	const FVec3 az = fvec3(sy * cp, -sp, cy * cp);
+	const FVec3 c = fvec3_sub(d->pos, eye);
+	FVec3 v[8];
+	for (int i = 0; i < 8; ++i) {
+		const float sx = (i & 1) ? d->hx : -d->hx, syy = (i & 2) ? d->hy : -d->hy, sz = (i & 4) ? d->hz : -d->hz;
+		v[i] = fvec3_add(c, fvec3_add(fvec3_scale(ax, sx * shrink), fvec3_add(fvec3_scale(ay, syy * shrink),
+			fvec3_scale(az, sz * shrink))));
+	}
+	static const int face[6][4] = { { 0, 1, 3, 2 }, { 4, 6, 7, 5 }, { 0, 2, 6, 4 }, { 1, 5, 7, 3 },
+		{ 0, 4, 5, 1 }, { 2, 3, 7, 6 } };
+	const FVec3 normal[6] = { fvec3_scale(az, -1.0f), az, fvec3_scale(ax, -1.0f), ax, fvec3_scale(ay, -1.0f), ay };
+	for (int f = 0; f < 6; ++f) {
+		const FVec3 out = normal[f];
+		const float lit = 0.75f + 0.25f * clampf(out.y, -1.0f, 1.0f);
+		const F3DSColor col = { d->colour.r * lit, d->colour.g * lit, d->colour.b * lit };
+		mb_quad_uv(b, v[face[f][0]], v[face[f][1]], v[face[f][2]], v[face[f][3]], 0.25f, 0.5f, 0.25f, 0.5f, out, col);
+	}
+}
+
 F3DSRange effects_mesh_particles(const F3DSEffects *fx, F3DSBuilder *b, FVec3 eye, FVec3 right,
 	FVec3 up)
 {
 	const uint32_t start = b->count;
+	b->factor = 1.0f;
+	for (int i = 0; i < F3DS_DEBRIS; ++i) {
+		const F3DSDebris *d = &fx->debris[i];
+		if (d->age >= d->life || b->count + 36 > b->capacity)
+			continue;
+		const FVec3 c = fvec3_sub(d->pos, eye);
+		if (fvec3_dot(c, c) > F3DS_FX_PARTICLE_RANGE * F3DS_FX_PARTICLE_RANGE)
+			continue;
+		/* They shrink away in the last seconds. */
+		debris_box(b, d, eye, clampf((d->life - d->age) / 3.0f, 0.0f, 1.0f));
+	}
 	for (int i = 0; i < F3DS_FX_PARTICLES; ++i) {
 		const F3DSParticle *p = &fx->particle[i];
 		if (p->age >= p->life || b->count + 6 > b->capacity)

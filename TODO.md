@@ -739,7 +739,7 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 ## Dégâts visibles
 - [x] Puissance moteur réduite par le nez enfoncé, phares/feux arrière éteints par coin cassé, vitres blanchies, fumée moteur (damage.c, 14 tests)
 - [x] Collisions voiture-voiture 1,8x plus destructrices
-- [ ] Pièces qui se détachent (pare-chocs, capot) en débris 3D : seulement étincelles/éclats pour l'instant
+- [x] Pièces détachées : morceaux de pare-chocs/rétro/lentille en boîtes 3D qui rebondissent et restent au sol 24 s (effects.c, 10 pièces max) ; la carrosserie elle-même n'est pas découpée (la pièce arrachée n'a pas de trou visible)
 - [ ] Validation sur console
 
 - [x] Collisions voiture-voiture: spin amorti (x0,35, max 0,9 rad/s par contact) pour éviter les tête-à-queue instantanés
