@@ -1410,16 +1410,32 @@ static void bare_tree(Build *c, float x, float y, float z, float w, float h, flo
 	}
 }
 
-/* Vertices a solid tree takes, for the budget. */
-static uint32_t solid_cost(const Tree *t)
+/* How finely one solid tree is built: stacked cones and their sides, lumps
+ * of crown and their slices. Roadside trees follow the "tree detail" setting;
+ * with it on, the trees inside a wood are solid too, in a lighter model. */
+typedef struct { int stack, sides, blobs, seg; } Shape;
+
+static Shape tree_shape(const Build *c, bool dense)
 {
+	const int detail = c->w->treeDetail;
+	if (detail >= 2 && !dense)
+		return (Shape){ 6, 9, 4, 8 };
+	if (dense)
+		return detail >= 2 ? (Shape){ 3, 6, 2, 6 } : (Shape){ 2, 5, 1, 5 };
+	return (Shape){ 4, 7, 3, 6 };
+}
+
+/* Vertices a solid tree takes, for the budget. */
+static uint32_t solid_cost(const Tree *t, const Shape *s)
+{
+	const uint32_t cone = 6u * (uint32_t)s->sides, blob = 18u * (uint32_t)s->seg, trunk = 36u;
 	switch (t->cell) {
-	case F3DS_LEAF_PINE: case F3DS_LEAF_SNOWPINE: return 6u * 7u * 4u + 6u * 6u;
-	case F3DS_LEAF_CEDAR: return 6u * 7u * 5u + 6u * 6u;
-	case F3DS_LEAF_OAK: case F3DS_LEAF_MAPLE: case F3DS_LEAF_SAKURA: return 6u * 6u * 4u * 3u + 6u * 6u;
-	case F3DS_LEAF_BAMBOO: return 3u * 6u * 5u + 6u * 6u * 3u;
-	case F3DS_LEAF_PALM: return 6u * 6u * 2u + 12u;
-	case F3DS_LEAF_BUSH: return 6u * 6u * 3u;
+	case F3DS_LEAF_PINE: case F3DS_LEAF_SNOWPINE: return cone * (uint32_t)s->stack + trunk;
+	case F3DS_LEAF_CEDAR: return cone * (uint32_t)(s->stack + 1) + trunk;
+	case F3DS_LEAF_OAK: case F3DS_LEAF_MAPLE: case F3DS_LEAF_SAKURA: return blob * (uint32_t)s->blobs + trunk;
+	case F3DS_LEAF_BAMBOO: return 3u * (30u + blob);
+	case F3DS_LEAF_PALM: return trunk * 2u + 18u;
+	case F3DS_LEAF_BUSH: return blob;
 	default: return 0u;
 	}
 }
@@ -1442,7 +1458,9 @@ static void ink_note(Build *c, float x, float y, float z, float w, float h, int 
 
 static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 {
-	const uint32_t cost = solid_cost(t);
+	const bool dense = (p->flags & F3DS_PROP_DENSE) != 0;
+	const Shape sh = tree_shape(c, dense);
+	const uint32_t cost = solid_cost(t, &sh);
 	if (cost == 0u || cost > c->solidLeft || c->b->count + cost + 12u > c->foliageEnd)
 		return false;
 	c->solidLeft -= cost;
@@ -1459,21 +1477,25 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 		ink_note(c, x, y, z, w, h, F3DS_LEAF_PINE);
 		const int cell = t->cell == F3DS_LEAF_SNOWPINE ? F3DS_LEAF_WOOD_SNOW : F3DS_LEAF_WOOD_PINE;
 		solid_prism(c, x, y, z, 0.13f * w, 0.09f * w, h * 0.3f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
-		for (int k = 0; k < 4; ++k) {
-			const float f = (float)k / 4.0f;
-			const float r = w * (1.0f - 0.72f * f), base = h * (0.16f + 0.2f * (float)k);
+		for (int k = 0; k < sh.stack; ++k) {
+			const float f = (float)k / (float)sh.stack;
+			const float step = 0.8f / (float)sh.stack;
+			const float r = w * (1.0f - 0.72f * f), base = h * (0.16f + step * (float)k);
 			/* A cone: a prism that closes to a point. */
-			solid_prism(c, x, y + base, z, r, 0.04f * w, h * 0.34f, 7, cell, k >= 2 ? lit : leaf);
+			solid_prism(c, x, y + base, z, r, 0.04f * w, h * (step + 0.14f), sh.sides, cell,
+				k * 2 >= sh.stack ? lit : leaf);
 		}
 		break;
 	}
 	case F3DS_LEAF_CEDAR: {
 		ink_note(c, x, y, z, w, h, F3DS_LEAF_CEDAR);
 		solid_prism(c, x, y, z, 0.15f * w, 0.10f * w, h * 0.28f, 6, F3DS_LEAF_WOOD_SAKURA, bark);
-		for (int k = 0; k < 5; ++k) {
-			const float f = (float)k / 5.0f;
-			solid_prism(c, x, y + h * (0.12f + 0.16f * (float)k), z, w * (0.95f - 0.7f * f), 0.04f * w, h * 0.26f, 7,
-				F3DS_LEAF_WOOD_CEDAR, k >= 3 ? lit : leaf);
+		const int cones = sh.stack + 1;
+		for (int k = 0; k < cones; ++k) {
+			const float f = (float)k / (float)cones;
+			const float step = 0.8f / (float)cones;
+			solid_prism(c, x, y + h * (0.12f + step * (float)k), z, w * (0.95f - 0.7f * f), 0.04f * w,
+				h * (step + 0.10f), sh.sides, F3DS_LEAF_WOOD_CEDAR, k * 5 >= cones * 3 ? lit : leaf);
 		}
 		break;
 	}
@@ -1497,17 +1519,26 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 			crown = tinted(shade(WHITE, 0.92f * tint), bl);
 			crownTop = tinted(shade(WHITE, fminf(1.1f * tint, 1.0f)), bl);
 		}
-		solid_blob(c, x, y + h * 0.68f, z, w * 0.62f, h * 0.30f, w * 0.62f, 6, cell, crown, crownTop);
-		solid_blob(c, x + ox, y + h * 0.58f, z + oz, w * 0.46f, h * 0.22f, w * 0.46f, 6, cell, crown, crownTop);
-		solid_blob(c, x - ox, y + h * 0.62f, z - oz, w * 0.44f, h * 0.20f, w * 0.44f, 6, cell, crown, crownTop);
+		if (sh.blobs == 1) {
+			solid_blob(c, x, y + h * 0.66f, z, w * 0.78f, h * 0.34f, w * 0.78f, sh.seg, cell, crown, crownTop);
+		} else {
+			solid_blob(c, x, y + h * 0.68f, z, w * 0.62f, h * 0.30f, w * 0.62f, sh.seg, cell, crown, crownTop);
+			solid_blob(c, x + ox, y + h * 0.58f, z + oz, w * 0.46f, h * 0.22f, w * 0.46f, sh.seg, cell, crown, crownTop);
+			if (sh.blobs >= 3)
+				solid_blob(c, x - ox, y + h * 0.62f, z - oz, w * 0.44f, h * 0.20f, w * 0.44f, sh.seg, cell, crown,
+					crownTop);
+			if (sh.blobs >= 4)
+				solid_blob(c, x - oz * 0.4f, y + h * 0.82f, z + ox * 0.4f, w * 0.34f, h * 0.16f, w * 0.34f, sh.seg, cell,
+					crown, crownTop);
+		}
 		break;
 	}
 	case F3DS_LEAF_BAMBOO:
 		for (int k = 0; k < 3; ++k) {
 			const float a = yaw + 2.0944f * (float)k;
-			const float sx = x + cosf(a) * w * 0.28f, sz = z + sinf(a) * w * 0.28f, sh = h * (0.85f + 0.1f * (float)k);
-			solid_prism(c, sx, y, sz, 0.05f * w + 0.03f, 0.03f * w + 0.02f, sh, 5, F3DS_LEAF_WOOD_BAMBOO, lit);
-			solid_blob(c, sx, y + sh, sz, w * 0.28f, h * 0.07f, w * 0.28f, 6, F3DS_LEAF_WOOD_BAMBOO, leaf, lit);
+			const float sx = x + cosf(a) * w * 0.28f, sz = z + sinf(a) * w * 0.28f, stem = h * (0.85f + 0.1f * (float)k);
+			solid_prism(c, sx, y, sz, 0.05f * w + 0.03f, 0.03f * w + 0.02f, stem, 5, F3DS_LEAF_WOOD_BAMBOO, lit);
+			solid_blob(c, sx, y + stem, sz, w * 0.28f, h * 0.07f, w * 0.28f, sh.seg, F3DS_LEAF_WOOD_BAMBOO, leaf, lit);
 		}
 		break;
 	case F3DS_LEAF_PALM: {
@@ -1521,7 +1552,7 @@ static bool solid_tree(Build *c, const F3DSProp *p, const Tree *t, float tint)
 	}
 	default:   /* bush */
 		ink_note(c, x, y, z, w, h, F3DS_LEAF_BUSH);
-		solid_blob(c, x, y + h * 0.35f, z, w * 0.9f, h * 0.38f, w * 0.9f, 6, F3DS_LEAF_WOOD_BROAD, leaf, lit);
+		solid_blob(c, x, y + h * 0.35f, z, w * 0.9f, h * 0.38f, w * 0.9f, sh.seg, F3DS_LEAF_WOOD_BROAD, leaf, lit);
 		break;
 	}
 	return true;
@@ -1542,15 +1573,20 @@ static void foliage_prepare(Build *c)
 	const int per = (int)(WORLD_SECTOR / WORLD_BIOME_CELL);
 	uint32_t after = (uint32_t)(per * per) * 6u;
 	uint32_t deep = 0, near = 0;
+	float nearCost = 0.0f, denseCost = 0.0f;   /* what solid models of every tree would take */
+	const Shape nearShape = tree_shape(c, false), denseShape = tree_shape(c, true);
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
 		Tree t;
 		const bool tree = tree_of(p, &t);
 		if (tree) {
-			if (p->flags & F3DS_PROP_DENSE)
+			if (p->flags & F3DS_PROP_DENSE) {
 				++deep;
-			else
+				denseCost += (float)solid_cost(&t, &denseShape);
+			} else {
 				++near;
+				nearCost += (float)solid_cost(&t, &nearShape);
+			}
 		}
 		if (c->lod != SECTOR_LOD0)
 			continue;
@@ -1568,8 +1604,19 @@ static void foliage_prepare(Build *c)
 	c->foliageEnd = c->b->capacity > c->b->count + after ? c->b->capacity - after : c->b->count;
 	const float room = (float)(c->foliageEnd - c->b->count) - 12.0f * near;
 	/* A share of the room goes to solid trees, the rest stays for the forest. */
-	c->solidLeft = c->lod == SECTOR_LOD0 && room > 0.0f ? (uint32_t)(room * (deep ? 0.30f : 0.60f)) : 0u;
+	const float share = c->w->treeDetail ? 0.92f : deep ? 0.30f : 0.60f;
+	c->solidLeft = c->lod == SECTOR_LOD0 && room > 0.0f ? (uint32_t)(room * share) : 0u;
 	c->keep = deep ? clampf((room - (float)c->solidLeft) / (6.0f * deep), 0.0f, 1.0f) : 1.0f;
+	c->solidFrac = 0.0f;
+	if (c->w->treeDetail && c->lod == SECTOR_LOD0 && deep) {
+		/* Forest trees are solid in an even share, as far as the room allows; the
+		 * others stay single quads, thinned out if even those do not fit. */
+		const float budget = fmaxf(room * share - nearCost, 0.0f);
+		c->solidFrac = denseCost > 0.0f ? clampf(budget / denseCost, 0.0f, 1.0f) : 1.0f;
+		const float left = room - fminf(nearCost, room * share) - c->solidFrac * denseCost;
+		c->keep = c->solidFrac >= 1.0f ? 1.0f :
+			clampf(left / (6.0f * (float)deep * (1.0f - c->solidFrac) + 1.0f), 0.0f, 1.0f);
+	}
 }
 
 /* Near the car every plant stands on its own. Deep in a wood one quad is
@@ -1582,11 +1629,15 @@ static void foliage_near(Build *c)
 		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z))
 			continue;
 		const bool deep = p->flags & F3DS_PROP_DENSE;
-		/* An even share is left out when a sector holds too much. */
-		const float order = k * 0.6180339f;
-		if (deep && order - floorf(order) >= c->keep)
-			continue;
+		const float order = k * 0.6180339f, spread = order - floorf(order);
 		if (!deep && solid_tree(c, p, &t, leaf_tint(k)))
+			continue;
+		/* Forest trees: an even share of them is solid, the rest quads. */
+		if (deep && spread < c->solidFrac && solid_tree(c, p, &t, leaf_tint(k)))
+			continue;
+		/* An even share is left out when a sector holds too much. */
+		const float rest = c->solidFrac < 1.0f ? (spread - c->solidFrac) / (1.0f - c->solidFrac) : 0.0f;
+		if (deep && rest >= c->keep)
 			continue;
 		leaves(c, p->x, p->y, p->z, p->yaw, &t, deep ? 1 : 2, deep ? 0.52f : 0.68f, leaf_tint(k));
 	}

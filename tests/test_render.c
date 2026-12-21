@@ -433,6 +433,36 @@ static void season_baked(const F3DSWorld *w)
 	CHECK(a.vertices == b.vertices && memcmp(out, other, a.vertices * sizeof(F3DSVertex)) == 0);
 }
 
+/* Solid trees: with the setting on, the forest trees come as volumes too, within the room of the buffer. */
+static void tree_detail(F3DSWorld *w)
+{
+	static F3DSSector props;
+	static F3DSVertex out[SECTOR_LOD0_CAPACITY];
+	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
+	const uint8_t before = w->treeDetail;
+	uint64_t total[3] = { 0 };
+	uint32_t most[3] = { 0 };
+	int failed = 0;
+	for (int detail = 0; detail < 3; ++detail) {
+		w->treeDetail = (uint8_t)detail;
+		for (int sz = 0; sz < w->sectors; ++sz)
+			for (int sx = 0; sx < w->sectors; ++sx) {
+				props_build(w, sx, sz, &props);
+				F3DSSectorMesh m;
+				failed += !sector_mesh_build(w, &props, sx, sz, SECTOR_LOD0, sun, out, SECTOR_LOD0_CAPACITY, &m);
+				CHECK(m.vertices <= SECTOR_LOD0_CAPACITY);
+				total[detail] += m.vertices;
+				if (m.vertices > most[detail])
+					most[detail] = m.vertices;
+			}
+	}
+	w->treeDetail = before;
+	printf("  tree detail: sector vertices %llu / %llu / %llu, most %u / %u / %u\n", (unsigned long long)total[0],
+		(unsigned long long)total[1], (unsigned long long)total[2], most[0], most[1], most[2]);
+	CHECK(failed == 0);
+	CHECK(total[1] > total[0]);   /* the forest trees became volumes */
+}
+
 static void sectors(const F3DSWorld *w)
 {
 	static F3DSSector props;
@@ -1023,6 +1053,7 @@ void test_render(void)
 		road_far();
 		cel_look();
 		sectors(&s_app.world);
+		tree_detail(&s_app.world);
 		models(&s_app.world);
 		season_baked(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,

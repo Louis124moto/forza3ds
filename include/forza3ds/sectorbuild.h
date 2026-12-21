@@ -19,7 +19,7 @@ typedef struct {
 	float seasonLeafless, seasonBlossom;   /* trees without leaves, cherry trees in flower */
 	/* Foliage: sun on a 32 m grid, share of the deep wood that fits in the
 	 * buffer, and the vertex where the foliage has to stop. */
-	float light[9][9], keep;
+	float light[9][9], keep, solidFrac;
 	uint32_t foliageEnd;
 	uint32_t solidLeft;     /* vertices still to spend on solid trees */
 	uint32_t detailLeft;    /* vertices still to spend on fine relief (per quadrant) */

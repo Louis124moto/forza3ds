@@ -147,6 +147,19 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 17 files gain the tree detail. */
+	snprintf(path, sizeof(path), "%s/v17.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 66;
+	CHECK(save_write(path, 0x46334453u, 17u, &a, offsetof(F3DSSettings, treeDetail), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 66 && b.treeDetail == 1 && b.lightning == a.lightning);
+	b.treeDetail = 3;
+	CHECK(!settings_valid(&b));
+	settings_defaults(&a);
+	settings_apply_profile(&a, F3DS_PROFILE_MAXIMUM);
+	CHECK(a.treeDetail == 2);
+
 	/* Version 16 files gain the lightning. */
 	snprintf(path, sizeof(path), "%s/v16.bin", dir);
 	settings_defaults(&a);

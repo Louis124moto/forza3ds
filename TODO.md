@@ -751,3 +751,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Carrosseries lissées (cubique monotone entre sections, 3 subdivisions), budget maillages fixes 170000 sommets (136863 avant, 160947 après) ; rendu à valider sur console
 - [x] Éclairs/orage : flash double + tonnerre retardé (lightning.c, option Orages, settings v17), 79 209 checks ; rendu et son à valider sur console
 - [ ] Détails voitures/végétation supplémentaires
+- [x] Arbres 3D partout (forêt incluse) : modèles allégés pour les arbres de forêt, réglage Arbres 3D route/tous/riches (settings v18, profil Maximum = riches), distance = Détail proche ; limité par les 34000 sommets par secteur (forêts denses : mélange volumes/plans) ; à valider sur console
+- [ ] Herbe en volume (aucune herbe n existe encore : à créer)
