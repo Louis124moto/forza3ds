@@ -301,7 +301,11 @@ static void profiles(void)
 	settings_apply_profile(&s, F3DS_PROFILE_PERFORMANCE);
 	CHECK(settings_valid(&s) && settings_profile(&s) == F3DS_PROFILE_PERFORMANCE);
 	CHECK(s.viewDistance < qView && !s.shadows);
-	s.lodNear += 10;
+	settings_apply_profile(&s, F3DS_PROFILE_MAXIMUM);
+	CHECK(settings_valid(&s) && settings_profile(&s) == F3DS_PROFILE_MAXIMUM);
+	CHECK(s.viewDistance > qView && s.antiAlias == F3DS_AA_X4 && s.clouds == 2 && s.dynamicLight == 2 &&
+		s.textureSharpness == F3DS_TEXSHARP_COUNT - 1);
+	s.lodNear -= 10;
 	CHECK(settings_profile(&s) == F3DS_PROFILE_CUSTOM);
 	settings_apply_profile(&s, 7); /* unknown: nothing changes */
 	CHECK(settings_profile(&s) == F3DS_PROFILE_CUSTOM);

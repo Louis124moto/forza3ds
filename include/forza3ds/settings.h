@@ -115,7 +115,8 @@ enum { F3DS_AA_OFF = 0, F3DS_AA_X2, F3DS_AA_X4, F3DS_AA_COUNT };
 /* The driving aids, each switched on its own. */
 enum { F3DS_AID_ABS = 0, F3DS_AID_TCS, F3DS_AID_ESC, F3DS_AID_COUNT };
 
-enum { F3DS_PROFILE_QUALITY = 0, F3DS_PROFILE_PERFORMANCE, F3DS_PROFILE_CUSTOM, F3DS_PROFILE_COUNT };
+/* MAXIMUM: every distance and effect at its top, whatever the frame rate. */
+enum { F3DS_PROFILE_QUALITY = 0, F3DS_PROFILE_PERFORMANCE, F3DS_PROFILE_MAXIMUM, F3DS_PROFILE_CUSTOM, F3DS_PROFILE_COUNT };
 
 /* Graphics profiles: a preset of the display settings; "custom" is any other mix. */
 int settings_profile(const F3DSSettings *s);

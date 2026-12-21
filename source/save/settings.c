@@ -556,7 +556,7 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 	case ITEM_FPS: snprintf(out, size, "Compteur FPS : %s", yes_no(s->showFps)); break;
 	case ITEM_HUD: snprintf(out, size, "HUD : %s", s->showHud ? "visible" : "masqué"); break;
 	case ITEM_PROFILE: {
-		static const char *const names[F3DS_PROFILE_COUNT] = { "qualité", "performances", "personnalisé" };
+		static const char *const names[F3DS_PROFILE_COUNT] = { "qualité", "performances", "maximum", "personnalisé" };
 		snprintf(out, size, "Profil graphique : %s", names[settings_profile(s)]);
 		break;
 	}
@@ -682,9 +682,14 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_HUD: s->showHud = !s->showHud; break;
 	case ITEM_PROFILE: {
 		const int now = settings_profile(s);
-		/* From a custom mix, either way starts from a clean preset. */
-		settings_apply_profile(s, now == F3DS_PROFILE_CUSTOM ? (dir > 0 ? F3DS_PROFILE_QUALITY : F3DS_PROFILE_PERFORMANCE) :
-			(now == F3DS_PROFILE_QUALITY ? F3DS_PROFILE_PERFORMANCE : F3DS_PROFILE_QUALITY));
+		/* Performance, quality, maximum, round again; a custom mix starts from a clean preset. */
+		static const int order[3] = { F3DS_PROFILE_PERFORMANCE, F3DS_PROFILE_QUALITY, F3DS_PROFILE_MAXIMUM };
+		int at = -1;
+		for (int k = 0; k < 3; ++k)
+			if (order[k] == now)
+				at = k;
+		settings_apply_profile(s, at < 0 ? (dir > 0 ? F3DS_PROFILE_QUALITY : F3DS_PROFILE_PERFORMANCE) :
+			order[(at + dir + 3) % 3]);
 		break;
 	}
 	case ITEM_CAMFX: s->cameraEffects = (s->cameraEffects + dir + 3) % 3; break;
@@ -773,14 +778,15 @@ bool settings_aid_toggle(F3DSSettings *s, int aid)
 /* The display settings of each profile; the rest is the player's. */
 static const struct {
 	int lodNear, lodMid, view, vegetation, shadows, antiAlias, outlines;
-} PRESET[2] = {
+} PRESET[3] = {
 	{ 250, 800, 3500, 100, 1, F3DS_AA_X2, 1 },  /* quality */
 	{ 120, 350, 1600, 50, 0, F3DS_AA_OFF, 1 },  /* performance */
+	{ F3DS_LOD_NEAR_MAX, F3DS_LOD_MID_MAX, F3DS_VIEW_MAX, 100, 1, F3DS_AA_X4, 1 },  /* maximum */
 };
 
 int settings_profile(const F3DSSettings *s)
 {
-	for (int p = 0; p < 2; ++p)
+	for (int p = 0; p < 3; ++p)
 		if (s->lodNear == PRESET[p].lodNear && s->lodMid == PRESET[p].lodMid &&
 			s->viewDistance == PRESET[p].view && s->vegetation == PRESET[p].vegetation &&
 			s->shadows == PRESET[p].shadows && s->antiAlias == PRESET[p].antiAlias &&
@@ -791,7 +797,7 @@ int settings_profile(const F3DSSettings *s)
 
 void settings_apply_profile(F3DSSettings *s, int profile)
 {
-	if (profile < 0 || profile > 1)
+	if (profile < 0 || profile > 2)
 		return;
 	s->lodNear = PRESET[profile].lodNear;
 	s->lodMid = PRESET[profile].lodMid;
@@ -800,6 +806,17 @@ void settings_apply_profile(F3DSSettings *s, int profile)
 	s->shadows = PRESET[profile].shadows;
 	s->antiAlias = PRESET[profile].antiAlias;
 	s->outlines = PRESET[profile].outlines;
+	if (profile == F3DS_PROFILE_MAXIMUM) {
+		/* Quality over a steady frame rate: all the fine detail on. */
+		s->textureSharpness = F3DS_TEXSHARP_COUNT - 1;
+		s->reflections = 1;
+		s->clouds = 2;
+		s->dynamicLight = 2;
+		s->atmosphere = 2;
+		s->haze = 2;
+		s->audioQuality = 1;
+		s->fpsLimit = 30;
+	}
 }
 
 float settings_camera_strength(const F3DSSettings *s)
