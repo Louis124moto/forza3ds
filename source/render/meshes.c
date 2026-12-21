@@ -68,6 +68,63 @@ static void body_rings(const Slice *s, float y[RINGS], float x[RINGS])
 	y[4] = s->yTop;                          x[4] = s->wTop * 0.80f;
 }
 
+/* The body is built from eight stations; between two of them it is smoothed
+ * with a monotone cubic (no overshoot at the short end segments), so the
+ * hood, roof and tail curve instead of running in straight facets. */
+#define BODY_SUBDIV 3
+
+static float monotone(const float *v, const float *z, int i, float t)
+{
+	const int last = SLICES - 1;
+	const float h = z[i + 1] - z[i];
+	const float d = (v[i + 1] - v[i]) / h;
+	float m0, m1;
+	if (i == 0)
+		m0 = d;
+	else {
+		const float dp = (v[i] - v[i - 1]) / (z[i] - z[i - 1]);
+		m0 = dp * d <= 0.0f ? 0.0f : 0.5f * (dp + d);
+	}
+	if (i + 1 == last)
+		m1 = d;
+	else {
+		const float dn = (v[i + 2] - v[i + 1]) / (z[i + 2] - z[i + 1]);
+		m1 = dn * d <= 0.0f ? 0.0f : 0.5f * (d + dn);
+	}
+	/* Keep the tangents inside the monotone zone. */
+	if (d != 0.0f) {
+		const float a = m0 / d, c = m1 / d;
+		const float s = a * a + c * c;
+		if (s > 9.0f) {
+			const float k = 3.0f / sqrtf(s);
+			m0 *= k;
+			m1 *= k;
+		}
+	}
+	const float t2 = t * t, t3 = t2 * t;
+	return (2 * t3 - 3 * t2 + 1) * v[i] + (t3 - 2 * t2 + t) * h * m0 +
+		(-2 * t3 + 3 * t2) * v[i + 1] + (t3 - t2) * h * m1;
+}
+
+/* Slice at fraction t of segment i. */
+static Slice slice_between(const Slice *s, int i, float t)
+{
+	float z[SLICES], a[SLICES], b[SLICES], c[SLICES], d[SLICES], e[SLICES];
+	for (int k = 0; k < SLICES; ++k) {
+		z[k] = s[k].z; a[k] = s[k].yBottom; b[k] = s[k].yTop;
+		c[k] = s[k].wWaist; d[k] = s[k].wBottom; e[k] = s[k].wTop;
+	}
+	Slice r;
+	r.z = lerpf(s[i].z, s[i + 1].z, t);
+	r.yBottom = monotone(a, z, i, t);
+	r.yTop = monotone(b, z, i, t);
+	r.yWaist = lerpf(r.yBottom, r.yTop, 0.62f);
+	r.wWaist = monotone(c, z, i, t);
+	r.wBottom = monotone(d, z, i, t);
+	r.wTop = monotone(e, z, i, t);
+	return r;
+}
+
 /* The lower body: sides, underside and both ends. With "lower" the band below
  * the waist is built, otherwise everything above, deck included. */
 static void body_shell(F3DSBuilder *b, const F3DSCarVisual *v, bool lower, F3DSColor c)
@@ -76,25 +133,29 @@ static void body_shell(F3DSBuilder *b, const F3DSCarVisual *v, bool lower, F3DSC
 	body_slices(v, s);
 	const int from = lower ? 0 : 1, to = lower ? 1 : RINGS - 1;
 	static const float lean[RINGS] = { -0.2f, 0.1f, 0.35f, 0.9f, 1.6f };
-	for (int i = 0; i + 1 < SLICES; ++i) {
-		const Slice *a = &s[i], *e = &s[i + 1];
-		if (e->z - a->z < 0.01f)
+	for (int seg = 0; seg + 1 < SLICES; ++seg) {
+		if (s[seg + 1].z - s[seg].z < 0.01f)
 			continue;
-		float ya[RINGS], xa[RINGS], ye[RINGS], xe[RINGS];
-		body_rings(a, ya, xa);
-		body_rings(e, ye, xe);
-		for (int side = -1; side <= 1; side += 2) {
-			const float k = (float)side;
-			for (int r = from; r < to; ++r)
-				mb_quad(b, V3(k * xa[r], ya[r], a->z), V3(k * xe[r], ye[r], e->z),
-					V3(k * xe[r + 1], ye[r + 1], e->z), V3(k * xa[r + 1], ya[r + 1], a->z),
-					V3(k, lean[r + 1], 0), c);
+		for (int sub = 0; sub < BODY_SUBDIV; ++sub) {
+			const Slice sa = slice_between(s, seg, (float)sub / BODY_SUBDIV);
+			const Slice se = slice_between(s, seg, (float)(sub + 1) / BODY_SUBDIV);
+			const Slice *a = &sa, *e = &se;
+			const bool bed = v->style == F3DS_BODY_PICKUP && seg < 3;
+			float ya[RINGS], xa[RINGS], ye[RINGS], xe[RINGS];
+			body_rings(a, ya, xa);
+			body_rings(e, ye, xe);
+			for (int side = -1; side <= 1; side += 2) {
+				const float k = (float)side;
+				for (int r = from; r < to; ++r)
+					mb_quad(b, V3(k * xa[r], ya[r], a->z), V3(k * xe[r], ye[r], e->z),
+						V3(k * xe[r + 1], ye[r + 1], e->z), V3(k * xa[r + 1], ya[r + 1], a->z),
+						V3(k, lean[r + 1], 0), c);
+			}
+			/* A pickup bed is left open; a cabin floor closes everything else. */
+			if (!lower && !bed)
+				mb_quad(b, V3(-xa[RINGS - 1], a->yTop, a->z), V3(xa[RINGS - 1], a->yTop, a->z),
+					V3(xe[RINGS - 1], e->yTop, e->z), V3(-xe[RINGS - 1], e->yTop, e->z), F3DS_UP, c);
 		}
-		/* A pickup bed is left open; a cabin floor closes everything else. */
-		const bool bed = v->style == F3DS_BODY_PICKUP && i < 3;
-		if (!lower && !bed)
-			mb_quad(b, V3(-xa[RINGS - 1], a->yTop, a->z), V3(xa[RINGS - 1], a->yTop, a->z),
-				V3(xe[RINGS - 1], e->yTop, e->z), V3(-xe[RINGS - 1], e->yTop, e->z), F3DS_UP, c);
 	}
 	for (int end = 0; end < 2; ++end) {
 		const Slice *a = &s[end ? SLICES - 1 : 0];
@@ -112,9 +173,12 @@ static float deck_height(const F3DSCarVisual *v, float z)
 	Slice s[SLICES];
 	body_slices(v, s);
 	for (int i = 0; i + 1 < SLICES; ++i)
-		if (z <= s[i + 1].z)
-			return lerpf(s[i].yTop, s[i + 1].yTop,
-				clampf((z - s[i].z) / fmaxf(s[i + 1].z - s[i].z, 0.01f), 0.0f, 1.0f));
+		if (z <= s[i + 1].z) {
+			/* Same curve as the shell, so what sits on the deck sits on the metal. */
+			const float u = clampf((z - s[i].z) / fmaxf(s[i + 1].z - s[i].z, 0.01f), 0.0f, 1.0f);
+			return s[i + 1].z - s[i].z < 0.01f ? lerpf(s[i].yTop, s[i + 1].yTop, u) :
+				slice_between(s, i, u).yTop;
+		}
 	return s[SLICES - 1].yTop;
 }
 

@@ -746,3 +746,7 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] IA dure sortie à ~25 m (x-103 z629): examinée, c'est une faute volontaire (mistake 1,2 s) dans un virage serré à 80 % d'adhérence suivie d'une récupération par l'herbe ; comportement voulu, seuil du test à 30 m
 
 - [x] Profil graphique Maximum (LOD/vue 4500 m, AA x4, textures nettes, nuages 2, lumière dynamique 2, atmosphère 2, 30 FPS), testé sur PC ; rendu et fluidité à valider sur console
+
+## Graphismes (21/12)
+- [x] Carrosseries lissées (cubique monotone entre sections, 3 subdivisions), budget maillages fixes 170000 sommets (136863 avant, 160947 après) ; rendu à valider sur console
+- [ ] Éclairs/orage, détails voitures/végétation supplémentaires
