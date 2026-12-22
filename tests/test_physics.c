@@ -3,6 +3,7 @@
 #include <string.h>
 #include "catalog.h"
 #include "physics.h"
+#include "aero.h"
 
 #define DT (1.0f / 60.0f)
 
@@ -216,6 +217,8 @@ static void braking_and_surfaces(void)
 		Rig r = rig(0);
 		r.def.tireType = (F3DSTireType)t;
 		r.def.brakeForce = 30000.0f;
+		for (int w = 0; w < 4; ++w) /* ready for use: at their working temperature */
+			r.car.tireTemp[w] = aero_tire_optimum((F3DSTireType)t);
 		dist[t] = braking_distance(&r, 30.0f);
 	}
 	CHECK(dist[F3DS_TIRE_SLICK] < dist[F3DS_TIRE_SEMISLICK]);

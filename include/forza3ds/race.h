@@ -191,6 +191,9 @@ void race_player_start(const F3DSRace *r, float *x, float *z, float *yaw);
 void race_player_reset(const F3DSRace *r, float *x, float *z, float *yaw);
 /* The input the player may give: frozen during the countdown. */
 void race_player_input(const F3DSRace *r, F3DSInputState *in);
+/* Slipstream (0..1) of a car among the racers and the player: skip is the
+ * racer's own index, or -1 for the player. */
+float race_draft(const F3DSRace *r, const F3DSVehicleState *player, const F3DSVehicleState *self, int skip);
 /* One step. The player's own step has been taken by the caller. Scenery may be
  * NULL. Records are updated when the player finishes. */
 void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *playerDef, F3DSVehicleState *player,

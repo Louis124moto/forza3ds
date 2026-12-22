@@ -49,6 +49,7 @@ typedef struct {
 	float drag, rollResist;
 	float downforce;          /* N of load per (m/s)^2, pressed onto both axles */
 	float aeroBalance;        /* 0..1 share of the downforce on the front axle */
+	float lift;               /* N of lift per (m/s)^2: the body's own, taken off the downforce */
 
 	/* Brakes (tunable). */
 	float brakeForce, brakeBiasFront, handbrakeForce;
@@ -138,6 +139,9 @@ typedef struct {
 	float escCut;              /* torque removed by stability control, 0..1 */
 	float dig[4];              /* 0..1 how far a spinning wheel has dug in */
 	float damage[4];           /* 0..1 corner bent by hard landings */
+	float tireTemp[4];         /* degrees C, tread */
+	float brakeTemp[4];        /* degrees C, discs */
+	float draft;               /* 0..1 slipstream, set by whoever knows the other cars */
 	float wheelAir[4];         /* s each wheel has been off the ground */
 	float flipTimer;           /* s spent on the side or roof, nearly still */
 	float submerged;           /* s spent too deep in water */

@@ -2036,6 +2036,7 @@ static void update_drive(F3DSApp *app, int steps)
 		app->prevYaw = app->car.yaw;
 		app->prevOrient = app->car.orient;
 		app->ground.y = app->car.pos.y + BODY_HEIGHT;
+		app->car.draft = app->race.active ? race_draft(&app->race, &app->car, &app->car, -1) : 0.0f;
 		physics_step(current_def(app), &app->car, &step, &ground, app->loop.dt);
 		collision_resolve_swept(current_def(app), &app->car, near, obstacles, app->prevPos,
 			app->loop.dt);

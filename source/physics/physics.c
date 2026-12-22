@@ -19,6 +19,7 @@
  * pressure), traction control and stability control (engine torque). */
 #include "physics.h"
 #include "damage.h"
+#include "aero.h"
 #include "engines.h"
 #include "catalog.h"
 #include "noise.h"
@@ -309,7 +310,16 @@ static void transmission(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3D
 	const float downAt = d->idleRpm + (d->maxRpm - d->idleRpm) * (0.14f + 0.22f * in->throttle);
 	/* Wheels spinning far past the ground speed must not hide a full engine. */
 	const bool screaming = s->rpm > d->maxRpm * 0.985f && rpm > upAt * 0.8f;
-	if (s->gear < d->gearCount && ((rpm >= upAt && s->wheelSpin < 0.3f) || screaming)) {
+	/* Flat out and no longer gaining speed near the shift point: the next
+	 * gear takes it further only if it pulls harder at that speed. */
+	bool toppedOut = false;
+	if (s->gear < d->gearCount && in->throttle > 0.9f && rpm >= upAt * 0.9f && s->accelLong < 0.5f) {
+		const float next = wheel_rpm(d, u, s->gear + 1);
+		toppedOut = next > d->idleRpm &&
+			vehicle_engine_torque(d, next) * gear_ratio(d, s->gear + 1) >
+			1.02f * vehicle_engine_torque(d, rpm) * gear_ratio(d, s->gear);
+	}
+	if (s->gear < d->gearCount && ((rpm >= upAt && s->wheelSpin < 0.3f) || screaming || toppedOut)) {
 		engage(d, s, s->gear + 1);
 	} else if (s->gear > 1 && rpm < downAt &&
 		   wheel_rpm(d, u, s->gear - 1) < upAt * 0.92f) {
@@ -395,7 +405,8 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 
 	if (pedal > 0.0f)
 		out.torque = dir * vehicle_torque_boosted(d, s->rpm, s->boost) * ratio *
-			d->drivetrainEff * pedal * limiter * damage_power(s);
+			d->drivetrainEff * pedal * limiter * damage_power(s) *
+			aero_engine_power(aero_air_density(s->pos.y), d->inductionType);
 	if (locked) {
 		out.inertia = (0.08f + 0.035f * d->displacementLitres) * ratio * ratio;
 		/* Engine braking; strong when a downshift pushes past the rev limit. */
@@ -543,6 +554,16 @@ static void couple(float *a, float *b, float ia, float ib, float lock, float tor
 	*b += impulse / ib;
 }
 
+/* Thermal model. Heat capacities in J/K for a 1300 kg car, cooling in W/K. */
+#define TIRE_HEAT_CAPACITY 2900.0f
+#define TIRE_HEAT_SLIDE 0.25f
+#define TIRE_HEAT_FLEX 0.6f
+#define TIRE_COOL_BASE 12.0f
+#define TIRE_COOL_FLOW 0.6f
+#define BRAKE_HEAT_CAPACITY 2400.0f
+#define BRAKE_COOL_BASE 6.0f
+#define BRAKE_COOL_FLOW 2.4f
+
 static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 	const F3DSInputState *in, const Plane plane[4], Wheel wheel[4], const Drive *drive,
 	float brakePedal, float drivePedal, Accum *acc, FVec3 com, float reaction[4], float dt)
@@ -573,6 +594,8 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		/* Load sensitivity: a heavily loaded tire is less efficient. */
 		mu *= clampf(1.0f - 0.15f * (w->load / fmaxf(m->restLoad[a], 1.0f) - 1.0f), 0.6f, 1.15f);
 		mu *= 1.0f - plane[i].patch;
+		/* A tire grips best inside its own temperature window. */
+		mu *= aero_tire_factor(d->tireType, s->tireTemp[i]);
 		w->mu = mu;
 		const float side = clampf(fabsf(s->slipLat[i]) /
 			(peak * surface_info(plane[i].surface)->peakScale * axle_peak(a)), 0.0f, 1.0f);
@@ -618,6 +641,15 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		const int a = i / 2;
 		const float before = s->wheelOmega[i];
 		float omega = before;
+		/* Tread and discs lose heat to the air, faster the faster it flows. */
+		const float massScale = d->mass * (1.0f / 1300.0f);
+		const float flow = fminf(travelSpeed, 90.0f);
+		const float ambient = aero_ambient(s->wet);
+		s->tireTemp[i] -= dt * (s->tireTemp[i] - ambient) * massScale *
+			(TIRE_COOL_BASE + TIRE_COOL_FLOW * flow) / (TIRE_HEAT_CAPACITY * massScale);
+		const float discScale = massScale; /* discs are sized to the car */
+		s->brakeTemp[i] -= dt * (s->brakeTemp[i] - ambient) * discScale *
+			(BRAKE_COOL_BASE + BRAKE_COOL_FLOW * flow) / (BRAKE_HEAT_CAPACITY * discScale);
 		float fx = 0.0f, fy = 0.0f, stiffness = 0.0f, den = 1.5f, kp = peak, lateral = 0.0f;
 		const F3DSSurfaceInfo *info = surface_info(plane[i].surface);
 		if (w->contact) {
@@ -650,7 +682,8 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 
 		/* Brakes and engine braking slow the wheel and can only stop it. */
 		float brake = 0.5f * radius * brakePedal * d->brakeForce *
-			(a == F3DS_FRONT ? d->brakeBiasFront : 1.0f - d->brakeBiasFront);
+			(a == F3DS_FRONT ? d->brakeBiasFront : 1.0f - d->brakeBiasFront) *
+			aero_brake_factor(s->brakeTemp[i]);
 		const bool hand = a == F3DS_REAR && in->handbrake;
 		if (brake > 0.0f && in->absEnabled && w->contact && fabsf(w->vx) > 2.0f) {
 			const float side = clampf(fabsf(s->slipLat[i]) / (peak * info->peakScale), 0.0f, 1.0f);
@@ -667,6 +700,9 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		}
 		if (hand)
 			brake = fmaxf(brake, 0.5f * radius * d->handbrakeForce);
+		/* Braking turns motion into heat in the disc. */
+		s->brakeTemp[i] = fminf(s->brakeTemp[i] + dt * brake * fabsf(before) /
+			(BRAKE_HEAT_CAPACITY * discScale), 1100.0f);
 		brake += drive->drag * share[i];
 		if (!w->contact)
 			brake += 1.5f;
@@ -722,6 +758,11 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		}
 		push(acc, com, w->point, fvec3_scale(w->n, w->load));
 		push(acc, com, w->point, fvec3_add(fvec3_scale(w->fw, fx + rx), fvec3_scale(w->lw, fy + ry)));
+		/* The tread flexes and slides: that work heats it. */
+		const float slideWork = fabsf(fx * (s->wheelOmega[i] * radius - w->vx)) + fabsf(fy * w->vy);
+		const float flexWork = 0.015f * w->load * fabsf(w->vx);
+		s->tireTemp[i] = fminf(s->tireTemp[i] + dt * (TIRE_HEAT_SLIDE * slideWork + TIRE_HEAT_FLEX * flexWork) /
+			(TIRE_HEAT_CAPACITY * massScale), 200.0f);
 		/* The tread dragging behind the contact patch turns the wheel back
 		 * into line; the pneumatic trail damps the yaw of the chassis and
 		 * fades away as the tire slides. */
@@ -897,27 +938,37 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 	tires(m, d, s, in, ctx->plane, wheel, &drive, brakePedal, drivePedal, &acc, com, reaction, dt);
 	bodywork(m, d, s, g, &b, com, vel, spin, ctx->plane, &acc, dt);
 
-	/* Air. */
+	/* Air: thinner up high, thinner still in the wake of another car. */
 	const float speed = fvec3_len(vel);
-	acc.force = fvec3_sub(acc.force, fvec3_scale(vel, fminf(d->drag * speed, d->mass / dt * 0.5f)));
-	/* Downforce: the air presses the car onto the road ever harder as it
-	 * goes faster, mostly on the axle the balance favours. */
-	if (d->downforce > 0.0f) {
-		const float df = fminf(d->downforce * speed * speed, 4.0f * d->mass * F3DS_GRAVITY);
+	const float density = aero_air_density(s->pos.y);
+	const float wake = clampf(s->draft, 0.0f, 1.0f);
+	const float dragScale = density * (1.0f - 0.35f * wake);
+	/* Downforce (negative for a body that lifts) grows with the square of
+	 * the speed. Pitching the nose down in braking loads the front wing and
+	 * unloads the rear; a wake starves the front first. */
+	const float df = clampf((d->downforce - d->lift) * density * speed * speed,
+		-0.6f * d->mass * F3DS_GRAVITY, 4.0f * d->mass * F3DS_GRAVITY);
+	/* The wing that presses the car down also drags: induced drag. */
+	const float induced = 0.12f * fmaxf(df, 0.0f) * (1.0f - 0.35f * wake);
+	const float airDrag = fminf(d->drag * speed * dragScale + (speed > 0.5f ? induced / speed : 0.0f),
+		d->mass / dt * 0.5f);
+	acc.force = fvec3_sub(acc.force, fvec3_scale(vel, airDrag));
+	const float balance = clampf(d->aeroBalance - 4.0f * s->pitch - 0.12f * wake, 0.15f, 0.85f);
+	if (df != 0.0f) {
 		const FVec3 nose = fvec3_add(com, basis_to_world(&b,
 			fvec3_sub(fvec3(0.0f, 0.0f, 0.5f * d->wheelBase), m->com)));
 		const FVec3 tail = fvec3_add(com, basis_to_world(&b,
 			fvec3_sub(fvec3(0.0f, 0.0f, -0.5f * d->wheelBase), m->com)));
-		push(&acc, com, nose, fvec3(0.0f, -df * d->aeroBalance, 0.0f));
-		push(&acc, com, tail, fvec3(0.0f, -df * (1.0f - d->aeroBalance), 0.0f));
+		push(&acc, com, nose, fvec3(0.0f, -df * balance, 0.0f));
+		push(&acc, com, tail, fvec3(0.0f, -df * (1.0f - balance), 0.0f));
 	}
 	/* The air shoving the side of the body, felt at the centre of pressure:
 	 * a tail that weathervanes back into line. */
 	if (fabsf(side) > 0.01f && d->drag > 0.0f) {
-		const float shove = fminf(1.5f * d->drag * speed * fabsf(side),
+		const float shove = fminf(1.5f * d->drag * density * speed * fabsf(side),
 			2.0f * d->mass * F3DS_GRAVITY);
 		const FVec3 cop = fvec3_add(com, basis_to_world(&b, fvec3_sub(
-			fvec3(0.0f, 0.0f, (2.0f * d->aeroBalance - 1.0f) * 0.5f * d->wheelBase), m->com)));
+			fvec3(0.0f, 0.0f, (2.0f * balance - 1.0f) * 0.5f * d->wheelBase), m->com)));
 		push(&acc, com, cop, fvec3_scale(b.x, side > 0.0f ? -shove : shove));
 	}
 

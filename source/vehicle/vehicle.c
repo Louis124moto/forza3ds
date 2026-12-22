@@ -1,4 +1,5 @@
 #include "vehicle.h"
+#include "aero.h"
 #include "engines.h"
 #include <string.h>
 
@@ -24,8 +25,12 @@ void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos
 	const float rear = d->mass * F3DS_GRAVITY * (1.0f - d->weightFront) * 0.5f;
 	s->wheelLoad[0] = s->wheelLoad[1] = front;
 	s->wheelLoad[2] = s->wheelLoad[3] = rear;
-	for (int i = 0; i < F3DS_WHEELS; ++i)
+	for (int i = 0; i < F3DS_WHEELS; ++i) {
 		s->wheelContact[i] = true;
+		/* Off the garage floor: tires part warm, discs cool. */
+		s->tireTemp[i] = 0.85f * aero_tire_optimum(d->tireType);
+		s->brakeTemp[i] = 40.0f;
+	}
 }
 
 /* Naturally aspirated curve: builds up to the torque peak, then falls away
@@ -190,7 +195,7 @@ bool vehicle_def_valid(const F3DSVehicleDef *d)
 	    !positive(d->trackWidth) || !positive(d->cgHeight) || !positive(d->maxSteerAngle) ||
 	    !positive(d->steerRate) ||
 	    !non_negative(d->drag) || !non_negative(d->rollResist) ||
-	    !non_negative(d->downforce) || !unit(d->aeroBalance) ||
+	    !non_negative(d->downforce) || !non_negative(d->lift) || !unit(d->aeroBalance) ||
 	    !(d->weightFront > 0.1f && d->weightFront < 0.9f))
 		return false;
 	if (!non_negative(d->brakeForce) || !unit(d->brakeBiasFront) || !non_negative(d->handbrakeForce))

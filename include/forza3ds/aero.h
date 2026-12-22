@@ -1,0 +1,35 @@
+/* Forza3DS - air and heat: how thick the air is at a height, the slipstream
+ * behind another car, and how tire and brake temperature change the grip.
+ * Hardware independent. */
+#ifndef F3DS_AERO_H
+#define F3DS_AERO_H
+
+#include "common.h"
+#include "vehicle.h"
+
+/* Air density relative to sea level (1.0) at a height in metres. */
+float aero_air_density(float altitude);
+
+/* Multiplier on the power of an engine in thin air: forced induction
+ * recovers most of what a plain engine loses. */
+float aero_engine_power(float density, int inductionType);
+
+/* Slipstream of one car ahead of another, 0 (clean air) .. 1 (right in the
+ * wake). Both cars are described by position, heading and speed. */
+float aero_draft(FVec3 pos, float yaw, float speed, FVec3 otherPos, float otherYaw, float otherSpeed);
+
+/* Temperature (degrees C) at which a tire type grips best, and how wide
+ * its working window is. */
+float aero_tire_optimum(F3DSTireType type);
+float aero_tire_window(F3DSTireType type);
+/* Grip multiplier 0.82..1 of a tire at a temperature. */
+float aero_tire_factor(F3DSTireType type, float temperature);
+
+/* Brake torque multiplier 0.5..1 of pads at a disc temperature: they fade
+ * when hot. */
+float aero_brake_factor(float temperature);
+
+/* Air temperature of the day; rain cools it. */
+float aero_ambient(float wet);
+
+#endif

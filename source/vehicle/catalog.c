@@ -399,6 +399,9 @@ static void build_def(const Spec *s, const Spec *e, F3DSVehicleDef *d)
 	/* Downforce grows with the square of the speed; each body makes what its
 	 * shape allows, and leans on the axle its weight already loads. */
 	d->downforce = s->df;
+	/* Every body lifts a little as the air runs over its curved roof; a tall
+	 * van or truck more than a low coupe. */
+	d->lift = 0.05f + 0.09f * clampf((s->cgHeight - 0.45f) / 0.4f, 0.0f, 1.0f);
 	d->aeroBalance = clampf(d->weightFront, 0.35f, 0.65f);
 	d->antiRoll[0] = 0.55f; d->antiRoll[1] = 0.20f;
 	d->tireTrail = 0.15f * d->wheelRadius;

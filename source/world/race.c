@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "race.h"
+#include "aero.h"
 #include "kit.h"
 #include "rng.h"
 #include "save_io.h"
@@ -841,6 +842,21 @@ static uint32_t hash2(uint32_t a, uint32_t b)
  * room, hold the inside against one closing from behind, brake before a
  * crash it can see coming, and sometimes carry too much speed into a bend.
  * It only moves its line and caps its speed: the car obeys the same physics. */
+float race_draft(const F3DSRace *r, const F3DSVehicleState *player, const F3DSVehicleState *self, int skip)
+{
+	float best = 0.0f;
+	if (!r->active)
+		return 0.0f;
+	for (int i = 0; i < r->racerCount; ++i) {
+		const F3DSVehicleState *o = &r->racer[i].car;
+		if (i != skip)
+			best = fmaxf(best, aero_draft(self->pos, self->yaw, self->speed, o->pos, o->yaw, o->speed));
+	}
+	if (skip >= 0)
+		best = fmaxf(best, aero_draft(self->pos, self->yaw, self->speed, player->pos, player->yaw, player->speed));
+	return best;
+}
+
 static void plan(F3DSRace *r, int i, const F3DSVehicleState *player, float dt)
 {
 	F3DSRacer *a = &r->racer[i];
@@ -951,6 +967,7 @@ void race_update(F3DSRace *r, F3DSScenery *scenery, const F3DSVehicleDef *player
 		a->ref.y = a->car.pos.y + BODY_HEIGHT;
 		F3DSGround g;
 		groundref_make(&g, &a->ref, wet);
+		a->car.draft = race_draft(r, player, &a->car, i);
 		physics_step(&a->def, &a->car, &a->in, &g, dt);
 		collision_resolve_swept(&a->def, &a->car, a->near, a->nearCount, a->prevPos, dt);
 		a->ref.y = a->car.pos.y + BODY_HEIGHT;

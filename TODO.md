@@ -753,3 +753,11 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Détails voitures/végétation supplémentaires
 - [x] Arbres 3D partout (forêt incluse) : modèles allégés pour les arbres de forêt, réglage Arbres 3D route/tous/riches (settings v18, profil Maximum = riches), distance = Détail proche ; limité par les 34000 sommets par secteur (forêts denses : mélange volumes/plans) ; à valider sur console
 - [x] Herbe en volume : touffes de lames (3/5 par touffe) jusqu'à 15 m des routes, dans la place laissée par les arbres, réglage Herbe non/normale/dense (settings v19) ; densité et rendu à valider sur console
+
+## Physique par voiture : air et chaleur (22/12)
+- [x] Aérodynamique : densité d'air selon l'altitude (traînée, appui, portance, puissance des moteurs atmosphériques ; turbo compense), traînée induite (12 % de l'appui), portance propre à chaque carrosserie (plus haute = plus de portance, `def.lift`), équilibre aéro qui suit le tangage (freinage = appui avant), sillage derrière une voiture (traînée -35 %, appui avant réduit) via `race_draft`/`aero_draft`
+- [x] Température des pneus (chauffe par glissement et flexion, refroidie par l'air) : plage idéale selon le type (route 45, sport 60, semi-slick 75, slick 85, rallye 45, tout-terrain 40 °C), adhérence -18 % max hors plage
+- [x] Freins : disques qui chauffent selon l'énergie dissipée et refroidissent à l'air, fading dès 350 °C (jusqu'à -50 % à 700 °C) ; 5e freinage d'affilée depuis 150 km/h +1 à +35 % de distance selon la voiture
+- [x] Boîte auto : passe la vitesse suivante à pleine charge quand la voiture n'accélère plus et que le rapport suivant tire plus fort (la Tsubame R plafonnait en 5e)
+- [x] Tests PC : tests/test_aero.c (lois, sillage, boîte, freins sur les 32 voitures, pneus) ; mesures avant/après sur les 32 voitures
+- [ ] Affichage des températures pneus/freins à l'écran (à demander à Louis) ; usure des pneus ; validation du ressenti sur console
