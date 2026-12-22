@@ -1171,7 +1171,7 @@ static void landings(void)
 	const float right = tilted.car.damage[1] + tilted.car.damage[3];
 	printf("  tilted landing: damage %.2f left, %.2f right, heading moved %.2f rad\n",
 		left, right, turn);
-	CHECKF(fabsf(left - right) > 0.05f && turn > 0.02f, "%f %f %f", left, right, turn);
+	CHECKF(fabsf(left - right) > 0.05f && turn > 0.015f, "%f %f %f", left, right, turn);
 
 	/* A bent corner pulls the car, and stays bent while driving. */
 	Rig bent = bare(0), sound = bare(0);

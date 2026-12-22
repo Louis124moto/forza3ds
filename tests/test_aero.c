@@ -3,6 +3,7 @@
 #include <string.h>
 #include "aero.h"
 #include "catalog.h"
+#include "damage.h"
 #include "physics.h"
 
 #define DT (1.0f / 60.0f)
@@ -200,6 +201,107 @@ static void tires_and_temperature(void)
 	CHECK(s.car.tireTemp[0] < aero_tire_optimum(F3DS_TIRE_SEMISLICK));
 }
 
+static void engine_heat(void)
+{
+	CHECK(aero_engine_thermal_power(90.0f, 1.0f) > 0.999f);
+	CHECK(aero_engine_thermal_power(130.0f, 1.0f) < 0.8f);
+	CHECK(aero_engine_thermal_power(130.0f, 1.0f) >= 0.7f - 1e-4f);
+	CHECK(aero_engine_thermal_power(90.0f, 0.2f) < 0.6f);
+	CHECK(aero_thermostat(40.0f) < aero_thermostat(100.0f));
+
+	for (int id = 0; id < F3DS_CAR_COUNT; ++id) {
+		/* Flat out for three minutes: warm, never in trouble. */
+		Rig r = rig(id);
+		r.in.throttle = 1.0f;
+		for (int i = 0; i < 60 * 180; ++i)
+			step(&r);
+		CHECKF(r.car.engineTemp > 70.0f && r.car.engineTemp < 105.0f, "car %d: %f", id, r.car.engineTemp);
+		CHECKF(r.car.engineHealth > 0.999f, "car %d: %f", id, r.car.engineHealth);
+		CHECK(damage_smoke_rate(&r.car) == 0.0f);
+	}
+
+	/* A crushed radiator in slow, hard work: it boils and the engine burns. */
+	float temp[2], health[2];
+	for (int k = 0; k < 2; ++k) {
+		Rig r = rig(0);
+		if (k)
+			r.car.damage[0] = r.car.damage[1] = 0.5f;
+		/* The nose damage that matters is the radiator's; tires are pumped by hand. */
+		physics_set_speed(&r.def, &r.car, 6.0f);
+		r.in.throttle = 1.0f;
+		r.in.brake = 0.25f;
+		for (int i = 0; i < 60 * 300; ++i) {
+			step(&r);
+			if (r.car.speed < 3.0f)
+				physics_set_speed(&r.def, &r.car, 6.0f);
+			r.car.tirePressure[0] = r.car.tirePressure[1] = 1.0f;
+		}
+		temp[k] = r.car.engineTemp;
+		health[k] = r.car.engineHealth;
+	}
+	CHECKF(temp[1] > temp[0] + 12.0f, "%f vs %f", temp[1], temp[0]);
+	CHECKF(health[0] > 0.999f, "%f", health[0]);
+	CHECKF(temp[1] > 105.0f, "%f", temp[1]);
+
+	/* Steam only when really hot. */
+	Rig s = rig(0);
+	s.car.engineTemp = 95.0f;
+	CHECK(damage_smoke_rate(&s.car) == 0.0f);
+	s.car.engineTemp = 130.0f;
+	CHECK(damage_smoke_rate(&s.car) > 6.0f);
+}
+
+static void punctures(void)
+{
+	Rig r = rig(0);
+	for (int i = 0; i < 60 * 3; ++i)
+		step(&r);
+	for (int i = 0; i < 4; ++i)
+		CHECK(r.car.tirePressure[i] > 0.999f);
+	/* A corner knocked far out of shape bursts its tire. */
+	r.car.damage[2] = 0.8f;
+	for (int i = 0; i < 60 * 20; ++i)
+		step(&r);
+	CHECKF(r.car.tirePressure[2] < 0.01f, "%f", r.car.tirePressure[2]);
+	CHECK(r.car.tirePressure[0] > 0.999f && r.car.tirePressure[1] > 0.999f && r.car.tirePressure[3] > 0.999f);
+	/* Repairs pump it back up. */
+	r.car.damage[2] = 0.0f;
+	for (int i = 0; i < 60 * 3; ++i)
+		step(&r);
+	CHECK(r.car.tirePressure[2] > 0.999f);
+	/* A flat front tire stops the car later. */
+	float dist[2];
+	for (int k = 0; k < 2; ++k) {
+		Rig b = rig(0);
+		if (k)
+			for (int w = 0; w < 4; ++w)
+				b.car.tirePressure[w] = 0.0f;
+		physics_set_speed(&b.def, &b.car, 30.0f);
+		b.in.brake = 1.0f;
+		for (int i = 0; i < 60 * 12 && b.car.speed > 0.5f; ++i) {
+			for (int w = 0; w < 4; ++w)
+				if (k)
+					b.car.tirePressure[w] = 0.0f;
+			step(&b);
+		}
+		dist[k] = hypotf(b.car.pos.x, b.car.pos.z);
+	}
+	CHECKF(dist[1] > dist[0] * 1.15f, "%f vs %f", dist[1], dist[0]);
+}
+
+static void suspension_shape(void)
+{
+	/* The strut settles where the weight puts it, with or without rubbers. */
+	for (int id = 0; id < F3DS_CAR_COUNT; ++id) {
+		Rig r = rig(id);
+		for (int i = 0; i < 60 * 4; ++i)
+			step(&r);
+		CHECKF(fabsf(r.car.compression[0]) < 0.06f && fabsf(r.car.compression[3]) < 0.06f,
+			"car %d: %f %f", id, r.car.compression[0], r.car.compression[3]);
+		CHECKF(fabsf(r.car.speed) < 0.05f, "car %d: %f", id, r.car.speed);
+	}
+}
+
 void test_aero(void)
 {
 	printf("aero and heat\n");
@@ -208,4 +310,7 @@ void test_aero(void)
 	gearbox_tops_out();
 	brakes_heat_and_fade();
 	tires_and_temperature();
+	engine_heat();
+	punctures();
+	suspension_shape();
 }

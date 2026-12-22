@@ -49,5 +49,8 @@ float damage_glass(const F3DSVehicleState *s)
 float damage_smoke_rate(const F3DSVehicleState *s)
 {
 	const float health = damage_engine(s);
-	return health >= 0.65f ? 0.0f : 6.0f + 22.0f * clampf((0.65f - health) / 0.45f, 0.0f, 1.0f);
+	const float crushed = health >= 0.65f ? 0.0f : 6.0f + 22.0f * clampf((0.65f - health) / 0.45f, 0.0f, 1.0f);
+	/* Steam from an engine running far too hot. */
+	const float steam = s->engineTemp > 112.0f ? 6.0f + 1.2f * clampf(s->engineTemp - 112.0f, 0.0f, 30.0f) : 0.0f;
+	return fmaxf(crushed, steam);
 }

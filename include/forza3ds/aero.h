@@ -29,6 +29,14 @@ float aero_tire_factor(F3DSTireType type, float temperature);
  * when hot. */
 float aero_brake_factor(float temperature);
 
+/* Engine heat. Reference power in watts (what the engine can make, for
+ * sizing its cooling), the thermostat's share of the cooling that is open
+ * at a coolant temperature, and the multiplier on power of an engine that
+ * runs hot or has been burnt (0.28..1). */
+float aero_engine_reference_power(const F3DSVehicleDef *d);
+float aero_thermostat(float temperature);
+float aero_engine_thermal_power(float temperature, float health);
+
 /* Air temperature of the day; rain cools it. */
 float aero_ambient(float wet);
 

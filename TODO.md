@@ -761,3 +761,10 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Boîte auto : passe la vitesse suivante à pleine charge quand la voiture n'accélère plus et que le rapport suivant tire plus fort (la Tsubame R plafonnait en 5e)
 - [x] Tests PC : tests/test_aero.c (lois, sillage, boîte, freins sur les 32 voitures, pneus) ; mesures avant/après sur les 32 voitures
 - [ ] Affichage des températures pneus/freins à l'écran (à demander à Louis) ; usure des pneus ; validation du ressenti sur console
+
+## Physique : moteur, châssis, dégâts mécaniques (22/12)
+- [x] Température moteur (chaleur = 50 % de la puissance mécanique + ralenti, radiateur dimensionné sur la puissance, thermostat, débit d'air, radiateur abîmé par le nez écrasé) ; au-dessus de 105 °C perte de puissance (jusqu'à -30 %), au-dessus de 118 °C usure définitive du moteur (santé 1 → 0,2, puissance 0,4 + 0,6 × santé) ; vapeur au-dessus de 112 °C ; électriques chauffent peu ; les 32 voitures restent sous 105 °C à fond 3 min
+- [x] Crevaisons : un coin déformé à plus de 0,55 crève le pneu en 12 s (adhérence -55 %, résistance au roulement + 0,04), regonflé à la réparation
+- [x] Suspension : butées progressives (ressort jusqu'à +60 % en fin de course), amortisseurs dégressifs (fermes aux petites bosses, plus souples à grande vitesse)
+- [x] Tests PC : test_aero.c (moteur, vapeur, crevaisons, assiette statique des 32 voitures)
+- [ ] La santé moteur et la température ne sont pas sauvegardées (remises à neuf au rechargement) ; affichage température moteur/pneus/freins ; validation console

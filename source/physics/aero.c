@@ -62,3 +62,20 @@ float aero_ambient(float wet)
 {
 	return 22.0f - 10.0f * clampf(wet, 0.0f, 1.0f);
 }
+
+float aero_engine_reference_power(const F3DSVehicleDef *d)
+{
+	return fmaxf(d->torqueBase * d->maxRpm * 0.8f * (2.0f * F3DS_PI / 60.0f) *
+		(1.0f + 0.3f * fmaxf(d->turboBoostBar, 0.0f)), 10000.0f);
+}
+
+float aero_thermostat(float temperature)
+{
+	return 0.2f + 0.8f * smoothstepf((temperature - 70.0f) / 30.0f);
+}
+
+float aero_engine_thermal_power(float temperature, float health)
+{
+	const float hot = 1.0f - clampf((temperature - 105.0f) * 0.02f, 0.0f, 0.3f);
+	return hot * (0.4f + 0.6f * clampf(health, 0.0f, 1.0f));
+}

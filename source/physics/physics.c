@@ -400,12 +400,32 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 
 	s->throttle = pedal;
 	s->engineLoad = s->revLimited || shifting ? pedal * 0.2f : pedal;
+
+	/* Engine heat: most of the fuel's energy that does not turn the wheels
+	 * goes into the coolant, and the radiator gives it to the air. The
+	 * thermostat keeps a cold engine warm; a crushed nose starves it. */
+	{
+		const float ref = aero_engine_reference_power(d);
+		const float mech = shifting ? 0.0f : vehicle_torque_boosted(d, s->rpm, s->boost) * pedal *
+			s->rpm * (2.0f * F3DS_PI / 60.0f);
+		const float waste = d->engineType == F3DS_ENGINE_ELECTRIC ? 0.22f : 0.5f;
+		const float heat = waste * mech + 0.06f * ref;
+		const float flow = 0.8f + 0.2f * fminf(fabsf(s->speed), 30.0f) / 30.0f;
+		const float radiator = 0.3f + 0.7f * damage_engine(s);
+		const float cooling = 0.0082f * ref * flow * radiator * aero_thermostat(s->engineTemp);
+		s->engineTemp += dt * (heat - cooling * (s->engineTemp - aero_ambient(s->wet))) / (0.4f * ref);
+		s->engineTemp = clampf(s->engineTemp, -40.0f, 160.0f);
+		/* Running far too hot burns the engine for good. */
+		if (s->engineTemp > 118.0f)
+			s->engineHealth = fmaxf(0.2f, s->engineHealth - dt * (s->engineTemp - 118.0f) * 0.0015f);
+	}
 	if (shifting)
 		return out;
 
 	if (pedal > 0.0f)
 		out.torque = dir * vehicle_torque_boosted(d, s->rpm, s->boost) * ratio *
 			d->drivetrainEff * pedal * limiter * damage_power(s) *
+			aero_engine_thermal_power(s->engineTemp, s->engineHealth) *
 			aero_engine_power(aero_air_density(s->pos.y), d->inductionType);
 	if (locked) {
 		out.inertia = (0.08f + 0.035f * d->displacementLitres) * ratio * ratio;
@@ -482,11 +502,15 @@ static void suspension(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState
 				s->impact = fmaxf(s->impact, rate[i]);
 			}
 		}
-		const float spring = m->spring[a] * (1.0f - 0.25f * bent);
+		/* Bump rubbers make the spring harder as the strut runs out of travel. */
+		const float deep = clampf(w->compression / fmaxf(w->travel, 0.02f), 0.0f, 1.0f);
+		const float spring = m->spring[a] * (1.0f - 0.25f * bent) * (1.0f + 0.6f * deep * deep);
 		float force = m->restLoad[a] + spring * (w->compression - 0.04f * bent);
 		if (w->compression > w->travel)
 			force += m->stop[a] * (w->compression - w->travel);
-		force += rate[i] * (rate[i] > 0.0f ? m->dampC[a] : m->dampR[a]) * (1.0f - 0.55f * bent);
+		/* Digressive damper: firm over small bumps, easing off at high piston speed. */
+		const float digressive = 1.12f * (0.7f + 0.3f / (1.0f + fabsf(rate[i]) / 0.3f));
+		force += rate[i] * (rate[i] > 0.0f ? m->dampC[a] : m->dampR[a]) * digressive * (1.0f - 0.55f * bent);
 		/* Anti-roll bar between the two wheels of the axle; the stiffer front
 		 * one gives the usual safe understeer through load transfer. */
 		const float other = wheel[i ^ 1].compression;
@@ -596,6 +620,8 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		mu *= 1.0f - plane[i].patch;
 		/* A tire grips best inside its own temperature window. */
 		mu *= aero_tire_factor(d->tireType, s->tireTemp[i]);
+		/* A flat tire has little to grip with. */
+		mu *= 1.0f - 0.55f * (1.0f - clampf(s->tirePressure[i], 0.0f, 1.0f));
 		w->mu = mu;
 		const float side = clampf(fabsf(s->slipLat[i]) /
 			(peak * surface_info(plane[i].surface)->peakScale * axle_peak(a)), 0.0f, 1.0f);
@@ -743,7 +769,7 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		}
 
 		/* Rolling resistance, and loose material pushed by a sliding tire. */
-		float rx = -((info->rolling + info->dig * s->dig[i]) * w->load +
+		float rx = -((info->rolling + info->dig * s->dig[i] + 0.04f * (1.0f - clampf(s->tirePressure[i], 0.0f, 1.0f))) * w->load +
 			0.15f * d->rollResist * fabsf(w->vx)) * clampf(w->vx * 2.0f, -1.0f, 1.0f);
 		float ry = 0.0f;
 		if (info->plough > 0.0f) {
@@ -1129,6 +1155,14 @@ void physics_step(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputS
 		sub.gearUp = sub.gearDown = 0; /* one shift request per step */
 	}
 
+	/* A corner knocked far out of shape has burst its tire; repairs pump it up again. */
+	for (int i = 0; i < 4; ++i) {
+		if (s->damage[i] > 0.55f)
+			s->tirePressure[i] = fmaxf(0.0f, s->tirePressure[i] - dt / 12.0f);
+		else
+			s->tirePressure[i] = fminf(1.0f, s->tirePressure[i] + dt);
+	}
+
 	for (int a = 0; a < 2; ++a)
 		s->slip[a] = fmaxf(s->slipAmount[a * 2], s->slipAmount[a * 2 + 1]);
 	s->surface = (F3DSSurface)s->wheelSurface[s->wheelContact[2] || !s->wheelContact[3] ? 2 : 3];
@@ -1147,13 +1181,18 @@ void physics_step(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInputS
 	else
 		s->flipTimer = fmaxf(0.0f, s->flipTimer - dt);
 	if (s->flipTimer > 2.0f) {
-		float damage[4];
+		float damage[4], pressure[4];
 		F3DSDent dent[F3DS_DENTS];
 		const int dents = s->dentCount;
+		const float health = s->engineHealth, heat = s->engineTemp;
 		memcpy(damage, s->damage, sizeof(damage));
+		memcpy(pressure, s->tirePressure, sizeof(pressure));
 		memcpy(dent, s->dent, sizeof(dent));
 		physics_place(d, s, g, s->pos, s->yaw);
 		memcpy(s->damage, damage, sizeof(damage)); /* standing it up repairs nothing */
+		memcpy(s->tirePressure, pressure, sizeof(pressure));
+		s->engineHealth = health;
+		s->engineTemp = heat;
 		memcpy(s->dent, dent, sizeof(dent));
 		s->dentCount = dents;
 	}

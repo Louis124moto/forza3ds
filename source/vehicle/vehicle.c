@@ -21,6 +21,8 @@ void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos
 	s->orient = quat_yaw(yaw);
 	s->gear = 1;
 	s->rpm = d->idleRpm;
+	s->engineTemp = 80.0f;
+	s->engineHealth = 1.0f;
 	const float front = d->mass * F3DS_GRAVITY * d->weightFront * 0.5f;
 	const float rear = d->mass * F3DS_GRAVITY * (1.0f - d->weightFront) * 0.5f;
 	s->wheelLoad[0] = s->wheelLoad[1] = front;
@@ -30,6 +32,7 @@ void vehicle_state_reset(F3DSVehicleState *s, const F3DSVehicleDef *d, FVec3 pos
 		/* Off the garage floor: tires part warm, discs cool. */
 		s->tireTemp[i] = 0.85f * aero_tire_optimum(d->tireType);
 		s->brakeTemp[i] = 40.0f;
+		s->tirePressure[i] = 1.0f;
 	}
 }
 
