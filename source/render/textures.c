@@ -13,7 +13,7 @@ static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_BUILDING] = { 512, 128, F3DS_FMT_RGB5A1, 4, 0, 1 },
 	[F3DS_TEX_FOLIAGE]  = { 512, 256, F3DS_FMT_RGBA4, 4, 0, 0 },
 	[F3DS_TEX_WATER]    = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
-	[F3DS_TEX_ENV]      = { 64, 64, F3DS_FMT_RGB565, 1, 0, 0 },
+	[F3DS_TEX_ENV]      = { 128, 128, F3DS_FMT_RGB565, 1, 0, 0 },
 	[F3DS_TEX_SPRITE]   = { 128, 64, F3DS_FMT_A8, 1, 0, 0 },
 	[F3DS_TEX_CLOUD]    = { 256, 256, F3DS_FMT_A8, 5, 1, 1 },
 	[F3DS_TEX_FOG]      = { 128, 32, F3DS_FMT_RGBA8, 1, 0, 0 },
@@ -677,7 +677,7 @@ static void paint_env(Image *im)
 				/* A soft light high up gives bodywork a moving highlight. */
 				const float dx = u - 0.68f, dy = v - 0.82f;
 				const float glow = clampf(1.0f - sqrtf(dx * dx + dy * dy) * 7.0f, 0.0f, 1.0f);
-				r += glow * 0.5f; g += glow * 0.5f; b += glow * 0.4f;
+				r += glow * 0.6f; g += glow * 0.5f; b += glow * 0.3f;
 			}
 			put(im, x, y, r, g, b, 1.0f);
 		}

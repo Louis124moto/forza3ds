@@ -28,17 +28,17 @@ void daylight_compute(float hour, F3DSDaylight *o)
 	/* Golden hour: the low sun is deep gold, the sky behind it blushes and the
 	 * shade turns blue-violet. The contrast between the lit and the shaded side
 	 * is what gives the picture depth, so the shade is kept dark and cool. */
-	const float golden = ramp(0.0f, 0.07f, height) * (1.0f - ramp(0.16f, 0.46f, height));
+	const float golden = ramp(0.0f, 0.07f, height) * (1.0f - ramp(0.20f, 0.52f, height));
 	o->golden = golden;
 
-	static const float sunLow[3] = { 1.00f, 0.52f, 0.20f }, sunHigh[3] = { 0.92f, 0.84f, 0.70f };
+	static const float sunLow[3] = { 1.00f, 0.47f, 0.15f }, sunHigh[3] = { 0.98f, 0.88f, 0.72f };
 	static const float moonLight[3] = { 0.13f, 0.17f, 0.28f };
 	static const float ambNight[3] = { 0.17f, 0.20f, 0.31f }, ambDusk[3] = { 0.40f, 0.31f, 0.46f };
-	static const float ambDay[3] = { 0.34f, 0.40f, 0.54f };
+	static const float ambDay[3] = { 0.31f, 0.40f, 0.57f };
 	static const float zenNight[3] = { 0.015f, 0.025f, 0.075f }, zenDusk[3] = { 0.13f, 0.24f, 0.55f };
-	static const float zenDay[3] = { 0.14f, 0.38f, 0.80f };
-	static const float horNight[3] = { 0.055f, 0.080f, 0.160f }, horDusk[3] = { 1.00f, 0.58f, 0.30f };
-	static const float horDay[3] = { 0.64f, 0.79f, 0.93f };
+	static const float zenDay[3] = { 0.11f, 0.34f, 0.78f };
+	static const float horNight[3] = { 0.055f, 0.080f, 0.160f }, horDusk[3] = { 1.00f, 0.55f, 0.25f };
+	static const float horDay[3] = { 0.72f, 0.81f, 0.90f };
 
 	/* The sun and the moon both fade out at the horizon, so the switch of the
 	 * light source cannot be seen. */
@@ -69,7 +69,7 @@ void daylight_compute(float hour, F3DSDaylight *o)
 		o->env[i] = clampf(lerpf(o->horizon[i], o->zenith[i], 0.35f) * 1.25f + 0.06f, 0.0f, 1.0f);
 
 	/* Scattered light: gold at the golden hour, pale white at noon. */
-	static const float glowGold[3] = { 1.00f, 0.60f, 0.28f }, glowNoon[3] = { 0.85f, 0.90f, 1.00f };
+	static const float glowGold[3] = { 1.00f, 0.56f, 0.24f }, glowNoon[3] = { 0.85f, 0.90f, 1.00f };
 	blend3(o->glow, glowNoon, glowGold, golden);
 	for (int i = 0; i < 3; ++i) {
 		o->glow[i] *= day;

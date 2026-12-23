@@ -800,26 +800,32 @@ static void shadow_flat(const Ctx *c, FVec3 n, FVec3 l, FVec3 at, C3D_Mtx *flat)
  * once per pixel (stencil), so only the fringe outside the core shows. */
 static void shadow_penumbra(Ctx *c, FVec3 n, FVec3 at, const C3D_Mtx *body, F3DSRange paint, const float tint[4])
 {
-	static const float spread[2] = { 0.07f, 0.16f };
-	static const float strength[2] = { 0.55f, 0.28f };
+	/* Rings of the soft edge by level: the finest is eight directions on three
+	 * rings, each ring fainter and wider than the one inside it. */
+	static const float spread[4][3] = { { 0, 0, 0 }, { 0.10f, 0, 0 }, { 0.07f, 0.16f, 0 }, { 0.04f, 0.09f, 0.17f } };
+	static const float strength[4][3] = { { 0, 0, 0 }, { 0.45f, 0, 0 }, { 0.55f, 0.28f, 0 }, { 0.62f, 0.40f, 0.20f } };
+	const int level = c->v->shadowSoft < 3 ? c->v->shadowSoft : 3;
+	const int rings = level == 0 ? 0 : level == 1 ? 1 : level == 2 ? 2 : 3, dirs = level == 3 ? 8 : 4;
 	const FVec3 l = c->light;
 	/* Horizontal axes across and along the light. */
 	FVec3 across = fvec3_cross(fvec3(0.0f, 1.0f, 0.0f), l);
-	if (fvec3_len(across) < 0.05f)
+	if (!rings || fvec3_len(across) < 0.05f)
 		return;
 	across = fvec3_normalize(across);
 	const FVec3 along = fvec3_normalize(fvec3_cross(across, fvec3(0.0f, 1.0f, 0.0f)));
-	for (int ring = 0; ring < 2; ++ring)
-		for (int k = 0; k < 4; ++k) {
+	for (int ring = 0; ring < rings; ++ring)
+		for (int k = 0; k < dirs; ++k) {
 			const float sign = (k & 1) ? -1.0f : 1.0f;
-			const FVec3 dir = k < 2 ? across : along;
-			const FVec3 lj = fvec3_normalize(fvec3_add(l, fvec3_scale(dir, sign * spread[ring])));
+			FVec3 dir = k < 2 ? across : along;
+			if (k >= 4)
+				dir = fvec3_normalize(fvec3_add(across, fvec3_scale(along, (k & 2) ? -1.0f : 1.0f)));
+			const FVec3 lj = fvec3_normalize(fvec3_add(l, fvec3_scale(dir, sign * spread[level][ring])));
 			if (fvec3_dot(n, lj) < 0.15f)
 				continue;
 			C3D_Mtx flat, projected;
 			shadow_flat(c, n, lj, at, &flat);
 			Mtx_Multiply(&projected, &flat, body);
-			const float soft[4] = { tint[0], tint[1], tint[2], tint[3] * strength[ring] };
+			const float soft[4] = { tint[0], tint[1], tint[2], tint[3] * strength[level][ring] };
 			add_static(c, F3DS_MAT_CAR_SHADOW, paint, &projected, soft, 0);
 		}
 }

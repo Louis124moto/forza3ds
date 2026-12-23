@@ -229,6 +229,7 @@ typedef struct {
 	float fov;                        /* vertical field of view, rad */
 	float hazeStart, hazeReach;       /* share of the view distance */
 	bool reflections;
+	uint8_t shadowSoft;  /* rings of the soft shadow edge, 0 to 3 */
 	bool showDamage;                  /* crumpled bodywork */
 	int clouds;                       /* 0..2 layers */
 	int lightLevel;                   /* dynamic light: 0 off, 1 simple, 2 full */

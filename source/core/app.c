@@ -2405,6 +2405,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->def = &app->garage.def[v->carId];
 	v->state = &app->car;
 	v->shadows = app->settings.shadows;
+	v->shadowSoft = (uint8_t)app->settings.shadowSoft;
 	v->textureBias = settings_texture_bias(&app->settings);
 	v->cel = app->settings.style == F3DS_STYLE_CEL;
 	v->outlines = v->cel && app->settings.outlines;

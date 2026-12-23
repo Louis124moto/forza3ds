@@ -778,3 +778,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 ## Graphismes au maximum (23/12)
 - [x] Textures sol, roche, eau, nuages ×2 de résolution (256², 128², 256²), détails (brins, cailloux, mousse) mis à l'échelle ; budget textures test 2 Mio (vérifié PC + build ARM).
 - [ ] Particules/traces, distance de détail des voitures adverses, capacité de secteur : à faire.
+- [x] Ombres douces : réglage « Ombres douces » (net / doux / plus doux / max, profil Maximum = 3 anneaux × 8 directions), réglages v20 avec migration (vérifié PC + ARM).
+- [x] Palette « cinéma chaud » : soleil plus doré, heure dorée plus longue, ombres bleutées, horizon chaud ; carte d'environnement des reflets en 128² avec reflet de soleil chaud.
