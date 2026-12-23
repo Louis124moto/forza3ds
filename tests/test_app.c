@@ -577,7 +577,9 @@ static void flow(const char *dir)
 	CHECK(find_setting(&a, "Style", &ps, &style) && find_setting(&a, "Contours", &pi, &ink) &&
 		find_setting(&a, "Anticrénelage", &pm, &smooth) && find_setting(&a, "Végétation", &pv, &veg) &&
 		find_setting(&a, "Détail proche", &pn, &near));
-	/* Cel shading with outlines by default; both can go. */
+	/* The realistic look is the default; cel shading with outlines is a choice, and both can go. */
+	CHECK(a.settings.style == F3DS_STYLE_REAL);
+	a.settings.style = F3DS_STYLE_CEL;
 	app_view(&a, &view);
 	CHECK(view.cel && view.outlines && view.antiAlias == F3DS_AA_OFF);
 	goto_setting(&a, pi, ink);

@@ -144,8 +144,25 @@ static void settings_files(const char *dir)
 	CHECK(settings_load(&b, path));
 	CHECK(b.worldSeed == 77 && !b.esc && b.drawDistance == F3DS_DRAW_FAR);
 	CHECK(b.lodNear == 130 && b.lodMid == 625 && b.viewDistance == 3000 && b.vegetation == 100);
-	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_CEL && b.outlines == 1 &&
+	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
+
+	/* Version 20 files gain the image effects and the realistic look. */
+	snprintf(path, sizeof(path), "%s/v20.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 123;
+	a.style = F3DS_STYLE_CEL;
+	a.shadowSoft = 3;
+	CHECK(save_write(path, 0x46334453u, 20u, &a, offsetof(F3DSSettings, postFx), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 123 && b.shadowSoft == 3 && b.postFx == 1 && b.style == F3DS_STYLE_REAL);
+	b.postFx = 3;
+	CHECK(!settings_valid(&b));
+	settings_defaults(&a);
+	settings_apply_profile(&a, F3DS_PROFILE_MAXIMUM);
+	CHECK(a.postFx == 2 && a.style == F3DS_STYLE_REAL);
+	settings_apply_profile(&a, F3DS_PROFILE_PERFORMANCE);
+	CHECK(a.postFx == 0);
 
 	/* Version 19 files gain the soft shadows. */
 	snprintf(path, sizeof(path), "%s/v19.bin", dir);
@@ -154,7 +171,7 @@ static void settings_files(const char *dir)
 	a.grass = 0;
 	CHECK(save_write(path, 0x46334453u, 19u, &a, offsetof(F3DSSettings, shadowSoft), NULL));
 	CHECK(settings_load(&b, path));
-	CHECK(b.worldSeed == 99 && b.grass == 0 && b.shadowSoft == 2);
+	CHECK(b.worldSeed == 99 && b.grass == 0 && b.shadowSoft == 2 && b.postFx == 1);
 	b.shadowSoft = 4;
 	CHECK(!settings_valid(&b));
 	settings_defaults(&a);

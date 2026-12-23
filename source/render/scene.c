@@ -1332,6 +1332,13 @@ static void add_effects(Ctx *c, F3DSMaterial material)
 			tanf(0.5f * c->v->fov), c->v->time, c->v->speedLines);
 		r.count += lines.count;
 	}
+	/* Cinematic vignette, in the open and in the cockpit alike. */
+	if (material == F3DS_MAT_PARTICLE && c->v->postFx > 0 && !c->v->garageScene) {
+		const FVec3 forward = fvec3_normalize(fvec3_sub(c->v->target, c->v->eye));
+		const F3DSRange vig = effects_mesh_vignette(&b, forward, c->right, c->up, tanf(0.5f * c->v->fov),
+			400.0f / 240.0f, 0.55f * (float)c->v->postFx);
+		r.count += vig.count;
+	}
 	s->fxCount = b.count;
 	/* Both take the colour of the light of the hour. */
 	float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };

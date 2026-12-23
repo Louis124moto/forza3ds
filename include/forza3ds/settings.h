@@ -78,6 +78,8 @@ typedef struct {
 	int32_t grass;         /* 0 none, 1 tufts of solid blades near the car, 2 dense */
 	/* Added in version 20. */
 	int32_t shadowSoft;    /* 0 hard edge, 1 soft, 2 softer, 3 finest penumbra */
+	/* Added in version 21. */
+	int32_t postFx;        /* image effects: 0 none, 1 vignette, 2 stronger */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };

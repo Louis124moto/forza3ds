@@ -780,3 +780,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Particules/traces, distance de détail des voitures adverses, capacité de secteur : à faire.
 - [x] Ombres douces : réglage « Ombres douces » (net / doux / plus doux / max, profil Maximum = 3 anneaux × 8 directions), réglages v20 avec migration (vérifié PC + ARM).
 - [x] Palette « cinéma chaud » : soleil plus doré, heure dorée plus longue, ombres bleutées, horizon chaud ; carte d'environnement des reflets en 128² avec reflet de soleil chaud.
+- [x] Style réaliste par défaut (profils Qualité/Maximum, migration v19/v20) ; réglage « Effets d'image » (vignettage cinéma 0/1/2, réglages v21) — vérifié PC + ARM.
+- [ ] « Forza Horizon » : végétation plus dense, voitures plus détaillées (vitres/phares), ciel/nuages plus dramatiques, route/sol (flaques, mouillé) : à faire.

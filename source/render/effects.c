@@ -604,6 +604,34 @@ F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, 
 	return mb_since(b, start);
 }
 
+F3DSRange effects_mesh_vignette(F3DSBuilder *b, FVec3 forward, FVec3 right, FVec3 up, float tanHalf, float aspect,
+	float strength)
+{
+	const uint32_t start = b->count;
+	const F3DSColor black = { 0.0f, 0.0f, 0.0f };
+	const float depth = 0.5f, halfH = tanHalf * depth, halfW = halfH * aspect;
+	const float k = clampf(strength, 0.0f, 1.0f);
+	/* Blobs on a rounded rectangle just outside the picture's edge; the corners
+	 * get more of them, so they are darker than the middle of the sides. */
+	for (int i = 0; i < F3DS_VIGNETTE_BLOBS && b->count + 6 <= b->capacity; ++i) {
+		const float a = 6.2831853f * (float)i / F3DS_VIGNETTE_BLOBS;
+		const float ca = cosf(a), sa = sinf(a);
+		/* Superellipse: points near the rectangle's border. */
+		const float px = copysignf(powf(fabsf(ca), 0.55f), ca) * halfW * 1.02f;
+		const float py = copysignf(powf(fabsf(sa), 0.55f), sa) * halfH * 1.04f;
+		const float corner = fabsf(ca * sa) * 2.0f; /* 0 on the axes, 1 on the diagonals */
+		const float r = halfH * (0.55f + 0.30f * corner);
+		const FVec3 c = fvec3_add(fvec3_scale(forward, depth), fvec3_add(fvec3_scale(right, px), fvec3_scale(up, py)));
+		const FVec3 x = fvec3_scale(right, r), y = fvec3_scale(up, r);
+		b->factor = clampf(k * (0.30f + 0.22f * corner), 0.0f, 0.6f);
+		mb_quad_uv(b, fvec3_sub(fvec3_sub(c, x), y), fvec3_sub(fvec3_add(c, x), y),
+			fvec3_add(fvec3_add(c, x), y), fvec3_add(fvec3_sub(c, x), y),
+			0.0f, 0.0f, 0.5f, 1.0f, fvec3_scale(c, -1.0f), black);
+	}
+	b->factor = 1.0f;
+	return mb_since(b, start);
+}
+
 F3DSRange effects_mesh_speedlines(F3DSBuilder *b, FVec3 eye, FVec3 forward, FVec3 right, FVec3 up,
 	float tanHalf, float time, float intensity)
 {

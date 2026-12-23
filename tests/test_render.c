@@ -721,6 +721,9 @@ static void streaming(const F3DSWorld *w)
 static void scenes(void)
 {
 	F3DSView v;
+	/* These checks are written for the cel look without image effects. */
+	s_app.settings.style = F3DS_STYLE_CEL;
+	s_app.settings.postFx = 0;
 	/* Garage. */
 	app_view(&s_app, &v);
 	CHECK(v.garageScene);
@@ -947,6 +950,16 @@ static void scenes(void)
 	check_scene();
 	const F3DSDraw *mark = find(F3DS_MAT_MARK), *cloud = find(F3DS_MAT_PARTICLE);
 	CHECKF(mark && cloud && s_scene.fxCount == 12, "fx %u", (unsigned)s_scene.fxCount);
+	{
+		/* The vignette adds its dark blobs, and nothing when it is off. */
+		v.postFx = 1;
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+		check_scene();
+		CHECKF(s_scene.fxCount == 12 + 6 * F3DS_VIGNETTE_BLOBS, "fx %u", (unsigned)s_scene.fxCount);
+		v.postFx = 0;
+		scene_build(&s_scene, &s_meshes, &s_stream, &v);
+		CHECK(s_scene.fxCount == 12);
+	}
 	{
 		/* The full dynamic light drapes the headlights over the ground. */
 		const uint32_t flat = s_scene.fxCount;

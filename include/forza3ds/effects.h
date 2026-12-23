@@ -14,6 +14,8 @@
 #define F3DS_RAIN_DROPS 110
 /* Streaks of the speed lines at the edges of the view. */
 #define F3DS_SPEED_LINES 36
+/* Dark soft blobs laid round the edge of the view: the vignette. */
+#define F3DS_VIGNETTE_BLOBS 28
 /* Room for the crumpled copy of the player's bodywork. */
 #define F3DS_BODY_VERTICES 6000
 /* Light cast on the ground: headlights and tail lights. */
@@ -23,7 +25,7 @@
 /* Bits of bodywork torn off by a hard blow: little boxes that tumble and lie on the road. */
 #define F3DS_DEBRIS 10
 #define F3DS_DEBRIS_VERTICES (F3DS_DEBRIS * 36)
-#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS + F3DS_SPEED_LINES) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES + F3DS_GATE_VERTICES + F3DS_GUIDE_VERTICES + F3DS_DEBRIS_VERTICES)
+#define F3DS_FX_VERTICES ((F3DS_FX_PARTICLES + F3DS_FX_MARKS + F3DS_RAIN_DROPS + F3DS_SPEED_LINES + F3DS_VIGNETTE_BLOBS) * 6 + F3DS_BODY_VERTICES + F3DS_LIGHT_VERTICES + F3DS_GATE_VERTICES + F3DS_GUIDE_VERTICES + F3DS_DEBRIS_VERTICES)
 #define F3DS_FX_PARTICLE_RANGE 90.0f
 #define F3DS_FX_MARK_RANGE 130.0f
 
@@ -95,6 +97,9 @@ F3DSRange effects_mesh_rain(F3DSBuilder *b, FVec3 eye, FVec3 right, float time, 
 /* Speed lines: bright streaks along the view at its edges, rushing past the
  * eye; "intensity" 0..1 sets how many and how long. "forward" is the view
  * direction, "tanHalf" the tangent of half its vertical field. */
+/* Darkened corners and edges: strength 0..1, drawn just in front of the eye. */
+F3DSRange effects_mesh_vignette(F3DSBuilder *b, FVec3 forward, FVec3 right, FVec3 up, float tanHalf, float aspect,
+	float strength);
 F3DSRange effects_mesh_speedlines(F3DSBuilder *b, FVec3 eye, FVec3 forward, FVec3 right, FVec3 up,
 	float tanHalf, float time, float intensity);
 /* Snowflakes: the same box of air, bigger and white, falling slowly and drifting. */
