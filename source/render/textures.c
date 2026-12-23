@@ -6,16 +6,16 @@
 
 static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_WHITE]    = { 8, 8, F3DS_FMT_RGB565, 1, 1, 1 },
-	[F3DS_TEX_GROUND]   = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
-	[F3DS_TEX_ROCK]     = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
+	[F3DS_TEX_GROUND]   = { 256, 256, F3DS_FMT_RGB565, 6, 1, 1 },
+	[F3DS_TEX_ROCK]     = { 256, 256, F3DS_FMT_RGB565, 6, 1, 1 },
 	/* Wide and short on purpose: see road_column(). */
 	[F3DS_TEX_ROAD]     = { 1024, 32, F3DS_FMT_RGB565, 3, 0, 1 },
 	[F3DS_TEX_BUILDING] = { 512, 128, F3DS_FMT_RGB5A1, 4, 0, 1 },
 	[F3DS_TEX_FOLIAGE]  = { 512, 256, F3DS_FMT_RGBA4, 4, 0, 0 },
-	[F3DS_TEX_WATER]    = { 64, 64, F3DS_FMT_RGB565, 4, 1, 1 },
+	[F3DS_TEX_WATER]    = { 128, 128, F3DS_FMT_RGB565, 5, 1, 1 },
 	[F3DS_TEX_ENV]      = { 64, 64, F3DS_FMT_RGB565, 1, 0, 0 },
 	[F3DS_TEX_SPRITE]   = { 128, 64, F3DS_FMT_A8, 1, 0, 0 },
-	[F3DS_TEX_CLOUD]    = { 128, 128, F3DS_FMT_A8, 4, 1, 1 },
+	[F3DS_TEX_CLOUD]    = { 256, 256, F3DS_FMT_A8, 5, 1, 1 },
 	[F3DS_TEX_FOG]      = { 128, 32, F3DS_FMT_RGBA8, 1, 0, 0 },
 };
 
@@ -96,6 +96,7 @@ static float tile_fbm(uint32_t seed, float u, float v, int cells, int octaves)
 
 static void paint_ground(Image *im)
 {
+	const int sc = im->width / 128, area = sc * sc; /* painted for 128: details scale with it */
 	if (flat(im)) {
 		/* Three soft shades in wide patches and a few strokes of grass. */
 		for (int y = 0; y < im->height; ++y)
@@ -105,12 +106,12 @@ static void paint_ground(Image *im)
 				put(im, x, y, s * 0.99f, s * 1.02f, s * 0.97f, 1.0f);
 			}
 		F3DSRng r = rng_make(13);
-		for (int i = 0; i < 90; ++i) {
+		for (int i = 0; i < 90 * area; ++i) {
 			const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
 			for (int k = 0; k < 5; ++k)
 				grey(im, (x + k / 3) % im->width, (y + k) % im->height, 0.57f);
 		}
-		for (int i = 0; i < 14; ++i) {
+		for (int i = 0; i < 14 * area; ++i) {
 			const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
 			grey(im, x, y, 0.56f);
 			grey(im, (x + 1) % im->width, y, 0.56f);
@@ -142,16 +143,16 @@ static void paint_ground(Image *im)
 		}
 	/* Blades of grass, leaning a little, darker at the root. */
 	F3DSRng r = rng_make(13);
-	for (int i = 0; i < 1100; ++i) {
+	for (int i = 0; i < 1100 * area; ++i) {
 		const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
 		const float s = rng_range(&r, 0.36f, 0.74f);
-		const int lean = rng_int(&r, 3) - 1, len = 3 + rng_int(&r, 3);
+		const int lean = rng_int(&r, 3) - 1, len = (3 + rng_int(&r, 3)) * sc;
 		for (int k = 0; k < len; ++k)
 			grey(im, (x + (lean * k) / 3 + im->width) % im->width, (y + k) % im->height,
 				s * (0.78f + 0.22f * (float)k / (float)len));
 	}
 	/* Pebbles: a pale top and a shadow underneath. */
-	for (int i = 0; i < 26; ++i) {
+	for (int i = 0; i < 26 * area; ++i) {
 		const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
 		const float s = rng_range(&r, 0.58f, 0.82f);
 		grey(im, x, y, s);
@@ -167,12 +168,12 @@ static void paint_ground(Image *im)
 				mix(im, x, y, 0.20f, 0.30f, 0.14f, 0.40f * smoothstepf((m - 0.66f) / 0.12f));
 		}
 	/* Small stones scattered between the blades, in two sizes. */
-	for (int i = 0; i < 70; ++i) {
+	for (int i = 0; i < 70 * area; ++i) {
 		const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
 		grey(im, x, y, rng_range(&r, 0.50f, 0.70f));
 	}
 	/* Clover and small flowers' leaves: lighter flecks. */
-	for (int i = 0; i < 60; ++i)
+	for (int i = 0; i < 60 * area; ++i)
 		grey(im, rng_int(&r, im->width), rng_int(&r, im->height), rng_range(&r, 0.74f, 0.9f));
 }
 

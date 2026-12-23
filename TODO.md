@@ -774,3 +774,7 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Routes : peinture usée par plaques et frottements, rustines, taches d'huile, gravillons et poussière sur l'accotement, béton en dalles avec joints et coulures ; sol : mousse, cailloux ; eau : houles croisées, clapot, écume ; nuages ombrés (base plus sombre)
 - [x] Voitures : 3 styles de jantes (5 branches, 7 branches fines pour supercar/GT/roadster, tôle pleine pour pick-up/van/buggy/classique) et étriers de frein ; maillage 162 615 / 170 000 sommets
 - [ ] À juger à l'œil sur console ; pas encore : reflets de vitres/phares plus riches, flaques sur la route
+
+## Graphismes au maximum (23/12)
+- [x] Textures sol, roche, eau, nuages ×2 de résolution (256², 128², 256²), détails (brins, cailloux, mousse) mis à l'échelle ; budget textures test 2 Mio (vérifié PC + build ARM).
+- [ ] Particules/traces, distance de détail des voitures adverses, capacité de secteur : à faire.
