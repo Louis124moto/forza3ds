@@ -43,6 +43,7 @@ typedef struct {
 	F3DSCarMesh cars[F3DS_CAR_COUNT];
 	F3DSCarMesh stock[F3DS_CAR_COUNT]; /* as built, before any imported body */
 	F3DSRange tyre, rim;   /* unit radius and half width, axle along X */
+	F3DSRange rimStyle[3]; /* five spokes, seven thin spokes, steel dish; rim is the first */
 	F3DSRange box;         /* unit cube, half extent 1: body kits are boxes scaled onto the car */
 	F3DSRange needle;      /* unit length along +Y, facing -Z */
 	F3DSRange blob;        /* soft disc, unit half extents in X and Z */

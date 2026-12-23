@@ -1,5 +1,5 @@
-/* Forza3DS - the lower screen while driving: four pages (map, gauges, race,
- * co-driver) changed with the tabs or a swipe, and a map that can be zoomed,
+/* Forza3DS - the lower screen while driving: five pages (map, gauges, car
+ * state, race, co-driver) changed with the tabs or a swipe, and a map that can be zoomed,
  * turned and dragged with the stylus. Hardware independent: the drawing is in
  * screens.c, this holds the state and the touch logic. */
 #ifndef F3DS_LOWERSCREEN_H
@@ -7,7 +7,7 @@
 
 #include "common.h"
 
-enum { LS_PAGE_MAP = 0, LS_PAGE_GAUGES, LS_PAGE_RACE, LS_PAGE_COPILOT, LS_PAGE_COUNT };
+enum { LS_PAGE_MAP = 0, LS_PAGE_GAUGES, LS_PAGE_CAR, LS_PAGE_RACE, LS_PAGE_COPILOT, LS_PAGE_COUNT };
 
 /* Layout of the 320x240 screen. */
 #define LS_TAB_Y 225

@@ -968,16 +968,11 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 	const float speed = fvec3_len(vel);
 	const float density = aero_air_density(s->pos.y);
 	const float wake = clampf(s->draft, 0.0f, 1.0f);
-	const float dragScale = density * (1.0f - 0.35f * wake);
 	/* Downforce (negative for a body that lifts) grows with the square of
 	 * the speed. Pitching the nose down in braking loads the front wing and
 	 * unloads the rear; a wake starves the front first. */
-	const float df = clampf((d->downforce - d->lift) * density * speed * speed,
-		-0.6f * d->mass * F3DS_GRAVITY, 4.0f * d->mass * F3DS_GRAVITY);
-	/* The wing that presses the car down also drags: induced drag. */
-	const float induced = 0.12f * fmaxf(df, 0.0f) * (1.0f - 0.35f * wake);
-	const float airDrag = fminf(d->drag * speed * dragScale + (speed > 0.5f ? induced / speed : 0.0f),
-		d->mass / dt * 0.5f);
+	const float df = aero_downforce(d, s, speed);
+	const float airDrag = aero_drag_coefficient(d, s, speed, dt);
 	acc.force = fvec3_sub(acc.force, fvec3_scale(vel, airDrag));
 	const float balance = clampf(d->aeroBalance - 4.0f * s->pitch - 0.12f * wake, 0.15f, 0.85f);
 	if (df != 0.0f) {

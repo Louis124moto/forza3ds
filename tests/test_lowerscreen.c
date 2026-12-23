@@ -38,7 +38,7 @@ void test_lowerscreen(void)
 	CHECK(tap(&ls, 20, 232, car).type == LS_EV_PAGE && ls.page == LS_PAGE_MAP);
 	CHECK(tap(&ls, 300, 232, car).type == LS_EV_PAGE && ls.page == LS_PAGE_COPILOT);
 	CHECK(tap(&ls, 300, 232, car).type == LS_EV_NONE);
-	CHECK(tap(&ls, 170, 232, car).type == LS_EV_PAGE && ls.page == LS_PAGE_RACE);
+	CHECK(tap(&ls, 230, 232, car).type == LS_EV_PAGE && ls.page == LS_PAGE_RACE);
 	CHECK(lowerscreen_page_name(LS_PAGE_COPILOT)[0] != 0 && lowerscreen_page_name(9)[0] == 0);
 
 	/* Swipes turn the pages, on the map they do not. */

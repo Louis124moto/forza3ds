@@ -24,7 +24,7 @@ float lowerscreen_zoom_factor(const F3DSLowerScreen *ls)
 
 const char *lowerscreen_page_name(int page)
 {
-	static const char *names[LS_PAGE_COUNT] = { "Carte", "Compteur", "Course", "Copilote" };
+	static const char *names[LS_PAGE_COUNT] = { "Carte", "Compteur", "Voiture", "Course", "Copilote" };
 	return page >= 0 && page < LS_PAGE_COUNT ? names[page] : "";
 }
 

@@ -79,3 +79,18 @@ float aero_engine_thermal_power(float temperature, float health)
 	const float hot = 1.0f - clampf((temperature - 105.0f) * 0.02f, 0.0f, 0.3f);
 	return hot * (0.4f + 0.6f * clampf(health, 0.0f, 1.0f));
 }
+
+float aero_downforce(const F3DSVehicleDef *d, const F3DSVehicleState *s, float speed)
+{
+	return clampf((d->downforce - d->lift) * aero_air_density(s->pos.y) * speed * speed,
+		-0.6f * d->mass * F3DS_GRAVITY, 4.0f * d->mass * F3DS_GRAVITY);
+}
+
+float aero_drag_coefficient(const F3DSVehicleDef *d, const F3DSVehicleState *s, float speed, float dt)
+{
+	const float wake = clampf(s->draft, 0.0f, 1.0f);
+	const float dragScale = aero_air_density(s->pos.y) * (1.0f - 0.35f * wake);
+	/* The wing that presses the car down also drags: induced drag. */
+	const float induced = 0.12f * fmaxf(aero_downforce(d, s, speed), 0.0f) * (1.0f - 0.35f * wake);
+	return fminf(d->drag * speed * dragScale + (speed > 0.5f ? induced / speed : 0.0f), d->mass / dt * 0.5f);
+}

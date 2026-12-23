@@ -109,6 +109,20 @@ static bool visible(const Ctx *c, FVec3 p, float radius)
 
 /* ------------------------------------------------------------- lighting -- */
 
+/* Sports bodies wear thin spokes, work vehicles plain steel wheels. */
+static F3DSRange rim_mesh(const F3DSMeshes *m, int carId)
+{
+	const int style = carId >= 0 && carId < F3DS_CAR_COUNT ? catalog_visual(carId)->style : -1;
+	switch (style) {
+	case F3DS_BODY_SUPERCAR: case F3DS_BODY_GT: case F3DS_BODY_ROADSTER:
+		return m->rimStyle[1];
+	case F3DS_BODY_PICKUP: case F3DS_BODY_VAN: case F3DS_BODY_BUGGY: case F3DS_BODY_CLASSIC:
+		return m->rimStyle[2];
+	default:
+		return m->rimStyle[0];
+	}
+}
+
 static void set_light(F3DSMaterialLight *l, const float sun[3], const float ambient[3], float hemiUp,
 	float hemiBase)
 {
@@ -750,7 +764,7 @@ static void add_car(Ctx *c, int flags)
 			C3D_Mtx model;
 			wheel_matrix(c, &base, axle, side, &model);
 			add_static(c, F3DS_MAT_TRIM, c->m->tyre, &model, WHITE, flags);
-			add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, flags);
+			add_static(c, F3DS_MAT_RIM, rim_mesh(c->m, v->carId), &model, rim, flags);
 			if (v->outlines) {
 				/* The tyre's unit axes are scaled to its size. */
 				F3DSWheelSpot spot;
@@ -1252,7 +1266,7 @@ static void add_others(Ctx *c)
 				Mtx_Scale(&model, spot.halfWidth, spot.radius, spot.radius);
 				add_static(c, F3DS_MAT_TRIM, c->m->tyre, &model, WHITE, 0);
 				if (dist < OTHERS_DETAIL)
-					add_static(c, F3DS_MAT_RIM, c->m->rim, &model, rim, 0);
+					add_static(c, F3DS_MAT_RIM, rim_mesh(c->m, id), &model, rim, 0);
 			}
 		if (width > 0.0f)
 			add_body_outline(c, cm, &base, width, 0);

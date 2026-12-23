@@ -397,6 +397,29 @@ static void flow(const char *dir)
 		CHECK(!a.mapVisible && a.screen == F3DS_SCREEN_DRIVE);
 	}
 	CHECK(a.lower.page == LS_PAGE_GAUGES);
+	/* The car page in every state: cold and fine, then everything wrong at once. */
+	a.lower.page = LS_PAGE_CAR;
+	draw_checked(&a);
+	a.car.engineTemp = 140.0f;
+	a.car.engineHealth = 0.2f;
+	a.car.draft = 1.0f;
+	a.car.boost = 3.0f;
+	a.car.rpm = 12000.0f;
+	a.car.speed = 80.0f;
+	for (int i = 0; i < 4; ++i) {
+		a.car.tireTemp[i] = 190.0f - 150.0f * (float)(i & 1);
+		a.car.tirePressure[i] = 0.0f;
+		a.car.brakeTemp[i] = 1100.0f;
+		a.car.damage[i] = 1.0f;
+	}
+	draw_checked(&a);
+	a.car.engineTemp = -40.0f;
+	a.car.speed = -5.0f;
+	a.car.gear = 0;
+	a.car.pos.y = 5000.0f;
+	draw_checked(&a);
+	vehicle_state_reset(&a.car, &a.garage.def[a.garage.selected], a.car.pos, 0.0f);
+	a.lower.page = LS_PAGE_GAUGES;
 	touch_tap(&a, 20, 232);
 	CHECK(a.lower.page == LS_PAGE_MAP);
 	draw_checked(&a);
@@ -443,7 +466,7 @@ static void flow(const char *dir)
 		CHECK(vol == a.settings.masterVolume && !app_audio_voice(&a, w, &n, &vol));
 	}
 	draw_checked(&a);
-	touch_tap(&a, 170, 232);
+	touch_tap(&a, 230, 232);
 	CHECK(a.lower.page == LS_PAGE_RACE);
 	draw_checked(&a);
 	a.lower.follow = true;

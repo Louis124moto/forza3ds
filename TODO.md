@@ -768,3 +768,9 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Suspension : butées progressives (ressort jusqu'à +60 % en fin de course), amortisseurs dégressifs (fermes aux petites bosses, plus souples à grande vitesse)
 - [x] Tests PC : test_aero.c (moteur, vapeur, crevaisons, assiette statique des 32 voitures)
 - [ ] La santé moteur et la température ne sont pas sauvegardées (remises à neuf au rechargement) ; affichage température moteur/pneus/freins ; validation console
+
+## Écran du bas « Voiture » et graphismes (22-23/12)
+- [x] Onglet « Voiture » (5e onglet, entre Compteur et Course) : eau/santé moteur, régime, boost ou charge, carburant (Progression), aéro (appui/portance, traînée, sillage, densité d'air), carrosserie (avant, arrière, phares, vitres), 4 roues vues de dessus (température pneu coloriée selon sa plage, pression, température disque, état du coin), pneus, vitesse, rapport ; test d'interface dans tous les états extrêmes
+- [x] Routes : peinture usée par plaques et frottements, rustines, taches d'huile, gravillons et poussière sur l'accotement, béton en dalles avec joints et coulures ; sol : mousse, cailloux ; eau : houles croisées, clapot, écume ; nuages ombrés (base plus sombre)
+- [x] Voitures : 3 styles de jantes (5 branches, 7 branches fines pour supercar/GT/roadster, tôle pleine pour pick-up/van/buggy/classique) et étriers de frein ; maillage 162 615 / 170 000 sommets
+- [ ] À juger à l'œil sur console ; pas encore : reflets de vitres/phares plus riches, flaques sur la route

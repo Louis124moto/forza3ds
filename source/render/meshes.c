@@ -664,13 +664,12 @@ static void tyre_shape(F3DSBuilder *b, float cx, float cy, float cz, float halfW
 	}
 }
 
-static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
+/* A wheel in one of the styles: five spokes, seven thin spokes, or a plain
+ * steel dish with bolts. Every style also shows a brake caliper over the
+ * disc. */
+static F3DSRange rim_style(F3DSBuilder *b, int spokes, float rootAngle, float tipAngle, bool dish, F3DSColor caliper)
 {
-	uint32_t start = b->count;
-	tyre_shape(b, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 14, false);
-	m->tyre = mb_since(b, start);
-
-	start = b->count;
+	const uint32_t start = b->count;
 	for (int s = -1; s <= 1; s += 2) {
 		const float x = (float)s;
 		/* Dark well, then five spokes and a rim lip over it. */
@@ -683,12 +682,22 @@ static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
 				V3(x * 1.01f, cosf(a1) * 0.69f, sinf(a1) * 0.69f), V3(x * 1.01f, cosf(a1) * 0.56f, sinf(a1) * 0.56f),
 				V3(x, 0, 0), WHITE);
 		}
-		for (int k = 0; k < 5; ++k) {
-			const float a = k / 5.0f * 2.0f * F3DS_PI;
-			mb_quad(b, V3(x * 0.99f, cosf(a - 0.34f) * 0.14f, sinf(a - 0.34f) * 0.14f),
-				V3(x * 0.99f, cosf(a - 0.13f) * 0.58f, sinf(a - 0.13f) * 0.58f),
-				V3(x * 0.99f, cosf(a + 0.13f) * 0.58f, sinf(a + 0.13f) * 0.58f),
-				V3(x * 0.99f, cosf(a + 0.34f) * 0.14f, sinf(a + 0.34f) * 0.14f), V3(x, 0, 0), WHITE);
+		if (dish) {
+			/* A dished steel wheel: a solid face with a ring of holes drawn as dark dots. */
+			for (int i = 0; i < 14; ++i) {
+				const float a0 = i / 14.0f * 2.0f * F3DS_PI, a1 = (i + 1) / 14.0f * 2.0f * F3DS_PI;
+				mb_quad(b, V3(x * 0.99f, cosf(a0) * 0.17f, sinf(a0) * 0.17f), V3(x * 0.99f, cosf(a0) * 0.58f, sinf(a0) * 0.58f),
+					V3(x * 0.99f, cosf(a1) * 0.58f, sinf(a1) * 0.58f), V3(x * 0.99f, cosf(a1) * 0.17f, sinf(a1) * 0.17f),
+					V3(x, 0, 0), RGBF(0.34f, 0.35f, 0.37f));
+			}
+		} else {
+			for (int k = 0; k < spokes; ++k) {
+				const float a = (float)k / (float)spokes * 2.0f * F3DS_PI;
+				mb_quad(b, V3(x * 0.99f, cosf(a - rootAngle) * 0.14f, sinf(a - rootAngle) * 0.14f),
+					V3(x * 0.99f, cosf(a - tipAngle) * 0.58f, sinf(a - tipAngle) * 0.58f),
+					V3(x * 0.99f, cosf(a + tipAngle) * 0.58f, sinf(a + tipAngle) * 0.58f),
+					V3(x * 0.99f, cosf(a + rootAngle) * 0.14f, sinf(a + rootAngle) * 0.14f), V3(x, 0, 0), WHITE);
+			}
 		}
 		/* Brake disc with slots, seen between the spokes, and the polished lip. */
 		for (int i = 0; i < 14; ++i) {
@@ -700,12 +709,20 @@ static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
 				V3(x * 1.02f, cosf(a1) * 0.72f, sinf(a1) * 0.72f), V3(x * 1.02f, cosf(a1) * 0.685f, sinf(a1) * 0.685f),
 				V3(x, 0, 0), RGBF(0.92f, 0.93f, 0.95f));
 		}
-		/* Five lug nuts on the hub. */
-		for (int k = 0; k < 5; ++k) {
-			const float a = (k + 0.5f) / 5.0f * 2.0f * F3DS_PI, cx = cosf(a) * 0.105f, cz = sinf(a) * 0.105f;
+		/* Lug nuts on the hub. */
+		const int bolts = dish ? 5 : spokes > 5 ? 5 : spokes;
+		for (int k = 0; k < bolts; ++k) {
+			const float a = (k + 0.5f) / (float)bolts * 2.0f * F3DS_PI, cx = cosf(a) * 0.105f, cz = sinf(a) * 0.105f;
 			const FVec3 nut[3] = { V3(x * 1.06f, cx, cz), V3(x * 1.05f, cx + 0.032f, cz - 0.018f),
 				V3(x * 1.05f, cx - 0.01f, cz + 0.034f) };
 			mb_tri(b, nut, NULL, V3(x, 0, 0), RGBF(0.28f, 0.28f, 0.30f));
+		}
+		/* The caliper clamped on the disc, at the top of the front of the wheel. */
+		for (int i = 0; i < 3; ++i) {
+			const float a0 = 0.35f + i * 0.17f, a1 = a0 + 0.17f;
+			mb_quad(b, V3(x * 0.86f, cosf(a0) * 0.37f, sinf(a0) * 0.37f), V3(x * 0.86f, cosf(a0) * 0.60f, sinf(a0) * 0.60f),
+				V3(x * 0.86f, cosf(a1) * 0.60f, sinf(a1) * 0.60f), V3(x * 0.86f, cosf(a1) * 0.37f, sinf(a1) * 0.37f),
+				V3(x, 0, 0), caliper);
 		}
 		for (int i = 0; i < 6; ++i) {
 			const float a0 = i / 6.0f * 2.0f * F3DS_PI, a1 = (i + 1) / 6.0f * 2.0f * F3DS_PI;
@@ -714,7 +731,19 @@ static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
 			mb_tri(b, cap, NULL, V3(x, 0, 0), RGBF(0.80f, 0.80f, 0.80f));
 		}
 	}
-	m->rim = mb_since(b, start);
+	return mb_since(b, start);
+}
+
+static void shared_parts(F3DSBuilder *b, F3DSMeshes *m)
+{
+	uint32_t start = b->count;
+	tyre_shape(b, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 14, false);
+	m->tyre = mb_since(b, start);
+
+	m->rimStyle[0] = rim_style(b, 5, 0.34f, 0.13f, false, RGBF(0.55f, 0.55f, 0.58f));
+	m->rimStyle[1] = rim_style(b, 7, 0.20f, 0.075f, false, RGBF(0.80f, 0.07f, 0.05f));
+	m->rimStyle[2] = rim_style(b, 5, 0.34f, 0.13f, true, RGBF(0.30f, 0.30f, 0.33f));
+	m->rim = m->rimStyle[0];
 
 	start = b->count;
 	const FVec3 hand[3] = { V3(-0.09f, -0.18f, 0), V3(0.09f, -0.18f, 0), V3(0.0f, 1.0f, 0) };

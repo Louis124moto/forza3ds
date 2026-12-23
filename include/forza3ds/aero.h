@@ -18,6 +18,11 @@ float aero_engine_power(float density, int inductionType);
  * wake). Both cars are described by position, heading and speed. */
 float aero_draft(FVec3 pos, float yaw, float speed, FVec3 otherPos, float otherYaw, float otherSpeed);
 
+/* Net downforce in newtons at a speed (negative when the body lifts) and the
+ * coefficient of the air drag in N per (m/s), wake and altitude included. */
+float aero_downforce(const F3DSVehicleDef *d, const F3DSVehicleState *s, float speed);
+float aero_drag_coefficient(const F3DSVehicleDef *d, const F3DSVehicleState *s, float speed, float dt);
+
 /* Temperature (degrees C) at which a tire type grips best, and how wide
  * its working window is. */
 float aero_tire_optimum(F3DSTireType type);

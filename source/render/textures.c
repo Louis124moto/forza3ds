@@ -52,6 +52,16 @@ static void put(Image *im, int x, int y, float r, float g, float b, float a)
 
 static void grey(Image *im, int x, int y, float v) { put(im, x, y, v, v, v, 1.0f); }
 
+/* Paints over what is there, mixing by "amount", and keeps the texel opaque. */
+static void mix(Image *im, int x, int y, float r, float g, float b, float amount)
+{
+	if (x < 0 || y < 0 || x >= im->width || y >= im->height)
+		return;
+	const uint8_t *p = &im->px[4 * (y * im->width + x)];
+	put(im, x, y, lerpf(p[0] / 255.0f, r, amount), lerpf(p[1] / 255.0f, g, amount),
+		lerpf(p[2] / 255.0f, b, amount), 1.0f);
+}
+
 static float random01(uint32_t seed, int x, int y)
 {
 	return (float)(hash_2d(seed, x, y) >> 8) * (1.0f / 16777216.0f);
@@ -149,6 +159,18 @@ static void paint_ground(Image *im)
 		grey(im, x, (y + 1) % im->height, s * 0.62f);
 		grey(im, (x + 1) % im->width, (y + 1) % im->height, s * 0.55f);
 	}
+	/* Moss and dead leaves: soft darker patches in the shade of the plants. */
+	for (int y = 0; y < im->height; ++y)
+		for (int x = 0; x < im->width; ++x) {
+			const float m = tile_fbm(21, (float)x / im->width, (float)y / im->height, 7, 2);
+			if (m > 0.66f && random01(22, x, y) > 0.35f)
+				mix(im, x, y, 0.20f, 0.30f, 0.14f, 0.40f * smoothstepf((m - 0.66f) / 0.12f));
+		}
+	/* Small stones scattered between the blades, in two sizes. */
+	for (int i = 0; i < 70; ++i) {
+		const int x = rng_int(&r, im->width), y = rng_int(&r, im->height);
+		grey(im, x, y, rng_range(&r, 0.50f, 0.70f));
+	}
 	/* Clover and small flowers' leaves: lighter flecks. */
 	for (int i = 0; i < 60; ++i)
 		grey(im, rng_int(&r, im->width), rng_int(&r, im->height), rng_range(&r, 0.74f, 0.9f));
@@ -218,16 +240,49 @@ static void road_column(Image *im, int column)
 					    tile_fbm(39, across, along, 5, 3) > 0.62f)
 						s -= 0.035f;
 				}
+				if (!flat(im)) {
+					/* Dark patches of repair with straight edges, and wide oil
+					 * stains where cars wait. */
+					const int cell = (int)(along * 12.0f);
+					if (random01(42 + (uint32_t)column, 5, cell) > 0.90f) {
+						const float lo = 0.10f + 0.5f * random01(43, 1, cell), hi = lo + 0.28f;
+						const float inCell = along * 12.0f - (float)cell;
+						if (across > lo && across < hi && inCell > 0.15f && inCell < 0.85f)
+							s -= 0.032f;
+					}
+					const float oil = tile_fbm(44 + (uint32_t)column, across, along, 3, 3);
+					if (oil > 0.66f)
+						s -= (oil - 0.66f) * 0.35f;
+					/* The shoulder is dusty and gritty beyond the line. */
+					if (across < 0.035f || across > 0.965f) {
+						const float grit = random01(45, i, y / 2);
+						s += (grit - 0.5f) * 0.16f + 0.03f;
+					}
+				}
 				r = s; g = s; b = s + 0.015f;
+				if (!flat(im) && (across < 0.035f || across > 0.965f)) {
+					r += 0.018f; g += 0.008f; b -= 0.012f;
+				}
 				const bool edge = across < 0.075f || across > 0.925f;
 				const bool line = (edge && !(across < 0.035f || across > 0.965f));
 				const bool centre = fabsf(across - 0.5f) < 0.028f;
+				/* Paint wears away in patches and is scuffed by tyres. */
+				float paint = 1.0f;
+				if (!flat(im))
+					paint = 1.0f - 0.36f * smoothstepf((tile_fbm(46 + (uint32_t)column, across * 0.5f + 0.1f, along, 6, 3) - 0.56f) / 0.14f) -
+						0.10f * random01(47, i, y);
+				float mr = r, mg = g, mb = b;
 				if (column != F3DS_ROAD_STREET && line)
-					r = g = b = 0.86f + speck * 0.12f;
+					mr = mg = mb = 0.86f + speck * 0.12f;
 				if (column == F3DS_ROAD_MAIN && centre) {
-					r = 0.93f; g = 0.72f; b = 0.18f;
+					mr = 0.93f; mg = 0.72f; mb = 0.18f;
 				} else if (column != F3DS_ROAD_MAIN && centre && along < 0.5f) {
-					r = g = b = 0.84f + speck * 0.12f;
+					mr = mg = mb = 0.84f + speck * 0.12f;
+				}
+				if ((line && column != F3DS_ROAD_STREET) || centre) {
+					r = lerpf(r, mr, paint);
+					g = lerpf(g, mg, paint);
+					b = lerpf(b, mb, paint);
 				}
 				if (column == F3DS_ROAD_STREET && edge) {
 					r = g = b = 0.52f + speck * 0.14f;
@@ -248,8 +303,19 @@ static void road_column(Image *im, int column)
 				r = 0.95f; g = band ? 0.93f : 0.46f; b = band ? 0.88f : 0.05f;
 				r += speck * 0.08f; g += speck * 0.08f;
 			} else {
-				const float s = 0.62f + speck * 0.10f + patch * 0.16f;
+				float s = 0.62f + speck * 0.10f + patch * 0.16f;
+				if (!flat(im)) {
+					/* Slabs 4 m long with expansion joints, a seam down the middle,
+					 * rust-brown run-off and weathered stains. */
+					if ((y % (im->height / 2)) == 0 || fabsf(across - 0.5f) < 0.006f)
+						s -= 0.16f;
+					const float stain = tile_fbm(48, across, along, 4, 3);
+					s -= 0.10f * smoothstepf((stain - 0.58f) / 0.14f);
+				}
 				r = g = s; b = s * 0.97f;
+				if (!flat(im) && tile_fbm(49, across, along, 5, 3) > 0.68f) {
+					r *= 1.05f; b *= 0.90f;
+				}
 			}
 			put(im, x0 + i, y, r, g, b, 1.0f);
 		}
@@ -558,6 +624,18 @@ static void paint_water(Image *im)
 			const float a = tile_fbm(71, u, v, 6, 3), b = tile_fbm(72, v, u + 0.37f, 9, 2);
 			const float crest = 1.0f - fabsf(a + b - 1.0f) * 3.2f;
 			float s = 0.47f + (a - 0.5f) * 0.12f + (crest > 0.35f ? (crest - 0.35f) * 0.22f : 0.0f);
+			if (!flat(im)) {
+				/* Long swells crossing at an angle, wind chop on top of them, and
+				 * lacy foam torn off the steepest crests. */
+				const float warp = (tile_fbm(74, u, v, 4, 3) - 0.5f) * 0.9f;
+				const float swell1 = sinf(2.0f * F3DS_PI * (2.0f * u + 1.0f * v + warp));
+				const float swell2 = sinf(2.0f * F3DS_PI * (-1.0f * u + 3.0f * v + warp * 0.7f));
+				const float chop = tile_fbm(75, u, v, 16, 2) - 0.5f;
+				s = 0.47f + 0.035f * swell1 + 0.025f * swell2 + 0.07f * chop;
+				const float steep = 0.5f * (swell1 + swell2) + 1.4f * chop;
+				const float foam = smoothstepf((steep - 0.80f) / 0.25f) * (0.55f + 0.45f * random01(76, x, y));
+				s += foam * 0.20f;
+			}
 			if (flat(im)) /* two blues and thin white foam lines */
 				s = 0.480f + 0.030f * cut(a, 0.52f) + 0.10f * cut(crest, 0.90f);
 			grey(im, x, y, s);
@@ -632,7 +710,14 @@ static void paint_cloud(Image *im)
 			const float n = tile_fbm(91, u, v, 4, flat(im) ? 3 : 5);
 			const float a = flat(im) ? 0.55f * cut(n, 0.54f) + 0.40f * cut(n, 0.61f) :
 				clampf((n - 0.50f) * 3.4f, 0.0f, 1.0f);
-			put(im, x, y, 1.0f, 1.0f, 1.0f, a);
+			float shade = 1.0f;
+			if (!flat(im)) {
+				/* Denser cloud is darker at its heart and underneath: sample the
+				 * noise a little lower in the picture to find the lit edge. */
+				const float below = tile_fbm(91, u, v + 0.035f, 4, 5);
+				shade = clampf(1.0f - (below - n) * 2.4f - clampf((n - 0.62f) * 1.1f, 0.0f, 0.22f), 0.62f, 1.0f);
+			}
+			put(im, x, y, shade, shade, shade * 1.02f, a);
 		}
 }
 

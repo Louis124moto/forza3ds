@@ -2,6 +2,8 @@
 #include "screens.h"
 #include "fuel.h"
 #include "cluster.h"
+#include "aero.h"
+#include "damage.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -1488,6 +1490,124 @@ static void draw_tabs(F3DSCanvas *c, const F3DSApp *app)
 	}
 }
 
+/* ------------------------------------------------------ car state page -- */
+
+/* A horizontal bar with its label on the left and a reading on the right. */
+static void state_bar(F3DSCanvas *c, int x, int y, int w, const char *label, float value, uint16_t colour,
+	const char *reading)
+{
+	canvas_text(c, x, y, 1, C_DIM, label);
+	const int bx = x + 48, bw = w - 48 - 52;
+	canvas_fill(c, bx, y + 1, bw, 6, C_ROW);
+	canvas_fill(c, bx, y + 1, (int)((float)bw * clampf(value, 0.0f, 1.0f)), 6, colour);
+	canvas_text(c, bx + bw + 4, y, 1, C_TEXT, reading);
+}
+
+static uint16_t heat_colour(float t, float cold, float warm, float hot)
+{
+	return t < cold ? C_CYAN : t < warm ? C_GREEN : t < hot ? C_YELLOW : C_ACCENT;
+}
+
+static uint16_t health_colour(float v)
+{
+	return v > 0.75f ? C_GREEN : v > 0.45f ? C_YELLOW : C_ACCENT;
+}
+
+static void draw_car_page(F3DSCanvas *c, const F3DSApp *app)
+{
+	const F3DSVehicleState *car = &app->car;
+	const F3DSVehicleDef *d = &app->garage.def[app->garage.selected];
+	char buf[40];
+	const int lx = 4, lw = 150;
+
+	canvas_text(c, lx, 4, 1, C_CYAN, "MOTEUR");
+	snprintf(buf, sizeof(buf), "%dC", (int)car->engineTemp);
+	state_bar(c, lx, 16, lw, "Eau", (car->engineTemp - 40.0f) / 100.0f,
+		heat_colour(car->engineTemp, 70.0f, 105.0f, 118.0f), buf);
+	snprintf(buf, sizeof(buf), "%d%%", (int)(car->engineHealth * damage_engine(car) * 100.0f + 0.5f));
+	state_bar(c, lx, 28, lw, "Sante", car->engineHealth * damage_engine(car),
+		health_colour(car->engineHealth * damage_engine(car)), buf);
+	snprintf(buf, sizeof(buf), "%d", (int)(car->rpm / 100.0f) * 100);
+	state_bar(c, lx, 40, lw, "Regime", car->rpm / fmaxf(d->maxRpm, 1.0f),
+		car->revLimited ? C_ACCENT : car->rpm > 0.9f * d->maxRpm ? C_YELLOW : C_GREEN, buf);
+	if (d->inductionType != F3DS_INDUCTION_NONE) {
+		snprintf(buf, sizeof(buf), "%.1fb", car->boost);
+		state_bar(c, lx, 52, lw, "Boost", car->boost / fmaxf(d->turboBoostBar, 0.1f), C_CYAN, buf);
+	} else {
+		snprintf(buf, sizeof(buf), "%d%%", (int)(car->engineLoad * 100.0f));
+		state_bar(c, lx, 52, lw, "Charge", car->engineLoad, C_GREEN, buf);
+	}
+	if (app->career.active) {
+		const float fuel = app->career.d.fuel[app->garage.selected];
+		snprintf(buf, sizeof(buf), "%d%%", (int)(fuel * 100.0f));
+		state_bar(c, lx, 64, lw, "Carbu", fuel, fuel <= FUEL_LOW ? C_ACCENT : C_GREEN, buf);
+	}
+
+	canvas_text(c, lx, 82, 1, C_CYAN, "AERO");
+	const float speed = fmaxf(fabsf(car->speed), 0.0f);
+	const float weight = d->mass * F3DS_GRAVITY;
+	const float down = aero_downforce(d, car, speed);
+	snprintf(buf, sizeof(buf), "%+dN", (int)down);
+	state_bar(c, lx, 94, lw, down < 0.0f ? "Lift" : "Appui", fabsf(down) / weight, down < 0.0f ? C_YELLOW : C_GREEN, buf);
+	const float drag = aero_drag_coefficient(d, car, speed, 1.0f / 60.0f) * speed * speed;
+	snprintf(buf, sizeof(buf), "%dN", (int)drag);
+	state_bar(c, lx, 106, lw, "Drag", drag / (0.5f * weight), C_YELLOW, buf);
+	snprintf(buf, sizeof(buf), "%d%%", (int)(car->draft * 100.0f));
+	state_bar(c, lx, 118, lw, "Sill.", car->draft, C_CYAN, buf);
+	snprintf(buf, sizeof(buf), "%dm", (int)car->pos.y);
+	state_bar(c, lx, 130, lw, "Air", aero_air_density(car->pos.y), C_DIM, buf);
+
+	canvas_text(c, lx, 148, 1, C_CYAN, "CARROSSERIE");
+	snprintf(buf, sizeof(buf), "%d%%", (int)((1.0f - damage_front(car)) * 100.0f));
+	state_bar(c, lx, 160, lw, "Avant", 1.0f - damage_front(car), health_colour(1.0f - damage_front(car)), buf);
+	snprintf(buf, sizeof(buf), "%d%%", (int)((1.0f - damage_rear(car)) * 100.0f));
+	state_bar(c, lx, 172, lw, "Arr.", 1.0f - damage_rear(car), health_colour(1.0f - damage_rear(car)), buf);
+	snprintf(buf, sizeof(buf), "%d%%", (int)(damage_headlights(car) * 100.0f));
+	state_bar(c, lx, 184, lw, "Phares", damage_headlights(car), health_colour(damage_headlights(car)), buf);
+	snprintf(buf, sizeof(buf), "%d%%", (int)((1.0f - damage_glass(car)) * 100.0f));
+	state_bar(c, lx, 196, lw, "Vitres", 1.0f - damage_glass(car), health_colour(1.0f - damage_glass(car)), buf);
+	snprintf(buf, sizeof(buf), "Lat %.1fg  Lon %+.1fg", fabsf(car->accelLat) / F3DS_GRAVITY,
+		car->accelLong / F3DS_GRAVITY);
+	canvas_text(c, lx, 211, 1, C_DIM, buf);
+
+	/* The car from above with, at each wheel, the tire, its pressure and the disc. */
+	canvas_text(c, 172, 4, 1, C_CYAN, "ROUES");
+	canvas_fill(c, 228, 34, 28, 134, C_LINE);
+	canvas_fill(c, 229, 35, 26, 132, C_ROW);
+	canvas_fill(c, 233, 38, 18, 6, C_DIM);
+	canvas_fill(c, 233, 158, 18, 6, C_DIM);
+	for (int i = 0; i < 4; ++i) {
+		const int bx = (i & 1) ? 262 : 164, by = i < 2 ? 18 : 98, w = 54, h = 46;
+		const float opt = aero_tire_optimum(d->tireType), win = aero_tire_window(d->tireType);
+		const float t = car->tireTemp[i];
+		const uint16_t tc = t < opt - 0.6f * win ? C_CYAN : t > opt + 0.8f * win ? C_ACCENT :
+			t > opt + 0.4f * win ? C_YELLOW : C_GREEN;
+		const float p = car->tirePressure[i];
+		const float b = car->brakeTemp[i];
+		canvas_fill(c, bx, by, w, h, tc);
+		canvas_fill(c, bx + 2, by + 2, w - 4, h - 4, C_ROW);
+		snprintf(buf, sizeof(buf), "%dC", (int)t);
+		canvas_text(c, bx + 5, by + 5, 1, tc, buf);
+		snprintf(buf, sizeof(buf), "%d%%", (int)(p * 100.0f + 0.5f));
+		canvas_text(c, bx + 5, by + 16, 1, p < 0.5f ? C_ACCENT : p < 0.9f ? C_YELLOW : C_TEXT, buf);
+		snprintf(buf, sizeof(buf), "D%d", (int)b);
+		canvas_text(c, bx + 5, by + 29, 1, b > 600.0f ? C_ACCENT : b > 350.0f ? C_YELLOW : C_DIM, buf);
+		/* The corner's own bent-ness, a thin bar under the box. */
+		canvas_fill(c, bx, by + h + 2, (int)((float)w * (1.0f - clampf(car->damage[i], 0.0f, 1.0f))), 3,
+			health_colour(1.0f - car->damage[i]));
+	}
+	canvas_text(c, 164, 156, 1, C_DIM, "Pneu/pression/frein");
+	snprintf(buf, sizeof(buf), "Pneus %s", tire_name(d->tireType));
+	canvas_text(c, 164, 168, 1, C_TEXT, buf);
+	snprintf(buf, sizeof(buf), "Vitesse %d km/h", (int)(car->speed * 3.6f));
+	canvas_text(c, 164, 180, 1, C_TEXT, buf);
+	if (car->gear == 0)
+		snprintf(buf, sizeof(buf), "Rapport R");
+	else
+		snprintf(buf, sizeof(buf), "Rapport %d/%d", car->gear, d->gearCount);
+	canvas_text(c, 164, 192, 1, C_TEXT, buf);
+}
+
 static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 {
 	const int page = app->lower.page;
@@ -1497,7 +1617,9 @@ static void draw_hud(F3DSCanvas *c, const F3DSApp *app)
 		draw_gauges(c, app);
 	} else {
 		canvas_fill(c, 0, 0, CANVAS_W, CANVAS_H, C_BG);
-		if (page == LS_PAGE_RACE)
+		if (page == LS_PAGE_CAR)
+			draw_car_page(c, app);
+		else if (page == LS_PAGE_RACE)
 			draw_race_page(c, app);
 		else
 			draw_copilot_page(c, app);
