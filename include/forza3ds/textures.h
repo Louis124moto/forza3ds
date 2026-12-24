@@ -52,6 +52,12 @@ enum { F3DS_LOOK_CEL = 1, F3DS_LOOK_INK = 2 };
 #define F3DS_BAND_MID 0.14f
 #define F3DS_BAND_LIT 0.50f
 
+/* Photographic detail plates (made by tools/make_photo_plates.py from CC0 photos):
+ * the ground as RGB565 little endian at its own size, the rock grain as an 8 bit
+ * multiplier (128 = x1). Without them, or in the cel style, the textures are
+ * painted by code alone. */
+void texture_set_photo(F3DSTextureId id, const uint8_t *data, size_t size);
+
 typedef struct {
 	uint16_t width, height;
 	uint8_t format;     /* F3DSTexFormat */
@@ -59,7 +65,7 @@ typedef struct {
 	uint8_t repeatU, repeatV;
 } F3DSTextureInfo;
 
-#define F3DS_TEX_MAX_PIXELS (512 * 256)
+#define F3DS_TEX_MAX_PIXELS (512 * 512)
 
 const F3DSTextureInfo *texture_info(F3DSTextureId id);
 int texture_bytes_per_pixel(int format);

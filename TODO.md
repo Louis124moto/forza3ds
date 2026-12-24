@@ -782,3 +782,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Palette « cinéma chaud » : soleil plus doré, heure dorée plus longue, ombres bleutées, horizon chaud ; carte d'environnement des reflets en 128² avec reflet de soleil chaud.
 - [x] Style réaliste par défaut (profils Qualité/Maximum, migration v19/v20) ; réglage « Effets d'image » (vignettage cinéma 0/1/2, réglages v21) — vérifié PC + ARM.
 - [ ] « Forza Horizon » : végétation plus dense, voitures plus détaillées (vitres/phares), ciel/nuages plus dramatiques, route/sol (flaques, mouillé) : à faire.
+- [x] Textures photographiques CC0 (Calinou/seamless-textures) : sol herbe/terre en 512² depuis de vraies photos (plaque de détail), roche = blocs peints + grain réel ; sources et licence dans docs/TEXTURES.md ; outil tools/make_photo_plates.py (vérifié PC + ARM, pas sur console).
+- [ ] Bâtiments, feuillages, asphalte, eau, nuages : toujours peints par le code (pas de photo adaptée trouvée en CC0 sur GitHub à cette échelle).

@@ -215,7 +215,7 @@ static void textures(void)
 		}
 	}
 	printf("  textures: %u KiB\n", (unsigned)(total / 1024));
-	CHECK(total < 2048u * 1024u);
+	CHECK(total < 4096u * 1024u);
 }
 
 /* Pure black opaque texels of the foliage atlas, and those on a cell side. */

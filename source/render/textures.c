@@ -1,4 +1,5 @@
 #include "textures.h"
+#include <stdlib.h>
 #include <string.h>
 #include "noise.h"
 #include "rng.h"
@@ -6,8 +7,8 @@
 
 static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_WHITE]    = { 8, 8, F3DS_FMT_RGB565, 1, 1, 1 },
-	[F3DS_TEX_GROUND]   = { 256, 256, F3DS_FMT_RGB565, 6, 1, 1 },
-	[F3DS_TEX_ROCK]     = { 256, 256, F3DS_FMT_RGB565, 6, 1, 1 },
+	[F3DS_TEX_GROUND]   = { 512, 512, F3DS_FMT_RGB565, 7, 1, 1 },
+	[F3DS_TEX_ROCK]     = { 512, 512, F3DS_FMT_RGB565, 7, 1, 1 },
 	/* Wide and short on purpose: see road_column(). */
 	[F3DS_TEX_ROAD]     = { 1024, 32, F3DS_FMT_RGB565, 3, 0, 1 },
 	[F3DS_TEX_BUILDING] = { 512, 128, F3DS_FMT_RGB5A1, 4, 0, 1 },
@@ -30,6 +31,17 @@ int texture_bytes_per_pixel(int format)
 }
 
 typedef struct { uint8_t *px; int width, height; unsigned look; } Image;
+
+static const uint8_t *s_photo[F3DS_TEX_COUNT];
+static size_t s_photoSize[F3DS_TEX_COUNT];
+
+void texture_set_photo(F3DSTextureId id, const uint8_t *data, size_t size)
+{
+	if ((unsigned)id < F3DS_TEX_COUNT) {
+		s_photo[id] = data;
+		s_photoSize[id] = size;
+	}
+}
 
 static bool flat(const Image *im) { return (im->look & F3DS_LOOK_CEL) != 0; }
 /* Share of the grain kept: the cel style is nearly smooth. */
@@ -94,7 +106,7 @@ static float tile_fbm(uint32_t seed, float u, float v, int cells, int octaves)
 
 /* ------------------------------------------------------------- grounds -- */
 
-static void paint_ground(Image *im)
+static void paint_ground_old(Image *im)
 {
 	const int sc = im->width / 128, area = sc * sc; /* painted for 128: details scale with it */
 	if (flat(im)) {
@@ -177,7 +189,7 @@ static void paint_ground(Image *im)
 		grey(im, rng_int(&r, im->width), rng_int(&r, im->height), rng_range(&r, 0.74f, 0.9f));
 }
 
-static void paint_rock(Image *im)
+static void paint_rock_old(Image *im)
 {
 	for (int y = 0; y < im->height; ++y)
 		for (int x = 0; x < im->width; ++x) {
@@ -199,6 +211,259 @@ static void paint_rock(Image *im)
 				b = lerpf(b, 0.26f * s * 2.0f, moss * 0.55f) * (1.0f - 0.10f * rust);
 			}
 			put(im, x, y, r, g, b, 1.0f);
+		}
+}
+
+
+/* ---- Painted-relief helpers: a height field is drawn first, then lit from the
+ * upper left with a little ambient occlusion, which is what makes grass, soil
+ * and rock look solid instead of noisy. All of them wrap, so tiles join. */
+
+static int wrap_i(int v, int n) { return ((v % n) + n) % n; }
+
+/* Distance to the nearest (f1) and second nearest (f2) jittered point of a
+ * wrapping grid of cells x cells points, in cell units. */
+static void worley(uint32_t seed, float u, float v, int cells, float *f1, float *f2, uint32_t *id)
+{
+	const float x = u * cells, y = v * cells;
+	const int cx = (int)floorf(x), cy = (int)floorf(y);
+	float d1 = 9.0f, d2 = 9.0f;
+	uint32_t best = 0;
+	for (int j = -1; j <= 1; ++j)
+		for (int i = -1; i <= 1; ++i) {
+			const int gx = cx + i, gy = cy + j;
+			const int wx = wrap_i(gx, cells), wy = wrap_i(gy, cells);
+			const float px = gx + random01(seed, wx, wy), py = gy + random01(seed + 1, wx, wy);
+			const float d = sqrtf((px - x) * (px - x) + (py - y) * (py - y));
+			if (d < d1) {
+				d2 = d1;
+				d1 = d;
+				best = hash_2d(seed + 2, wx, wy);
+			} else if (d < d2) {
+				d2 = d;
+			}
+		}
+	*f1 = d1;
+	*f2 = d2;
+	if (id)
+		*id = best;
+}
+
+/* Light from the upper left on a height field, with soft occlusion. Returns
+ * a multiplier around 1. */
+static float relief(const float *h, int w, int x, int y, float strength, float occlusion)
+{
+	const float c = h[y * w + x];
+	const float d = h[wrap_i(y - 1, w) * w + wrap_i(x - 1, w)] - h[wrap_i(y + 1, w) * w + wrap_i(x + 1, w)];
+	float avg = 0.0f;
+	for (int j = -2; j <= 2; j += 2)
+		for (int i = -2; i <= 2; i += 2)
+			avg += h[wrap_i(y + j, w) * w + wrap_i(x + i, w)];
+	avg /= 9.0f;
+	return 1.0f + strength * d - occlusion * clampf(avg - c, 0.0f, 1.0f);
+}
+
+/* One blade of grass or a pebble's dome into a wrapping height field. */
+static void height_max(float *h, int w, int x, int y, float v)
+{
+	float *p = &h[wrap_i(y, w) * w + wrap_i(x, w)];
+	if (v > *p)
+		*p = v;
+}
+
+/* The ground from the photographic plate, when it is there and fits. */
+static bool ground_from_photo(Image *im)
+{
+	const size_t need = (size_t)im->width * im->height * 2;
+	const uint8_t *d = s_photo[F3DS_TEX_GROUND];
+	if (!d || s_photoSize[F3DS_TEX_GROUND] != need)
+		return false;
+	for (int i = 0; i < im->width * im->height; ++i) {
+		const unsigned v = d[2 * i] | ((unsigned)d[2 * i + 1] << 8);
+		const float r = (float)(v >> 11) / 31.0f, g = (float)((v >> 5) & 63) / 63.0f, b = (float)(v & 31) / 31.0f;
+		put(im, i % im->width, i / im->width, r, g, b, 1.0f);
+	}
+	return true;
+}
+
+static void paint_ground(Image *im)
+{
+	if (flat(im)) {
+		paint_ground_old(im);
+		return;
+	}
+	if (ground_from_photo(im))
+		return;
+	const int w = im->width;
+	const float k = (float)w / 512.0f; /* the numbers below are for 512 */
+	float *h = malloc(sizeof(float) * (size_t)w * w), *tone = malloc(sizeof(float) * (size_t)w * w);
+	if (!h || !tone) {
+		free(h);
+		free(tone);
+		paint_ground_old(im);
+		return;
+	}
+	/* Low turf: lumpy ground under the blades. */
+	for (int y = 0; y < w; ++y)
+		for (int x = 0; x < w; ++x) {
+			const float u = (float)x / w, v = (float)y / w;
+			h[y * w + x] = 0.16f * tile_fbm(61, u, v, 8, 4);
+			tone[y * w + x] = 0.0f;
+		}
+	/* Pebbles in domes; most lie where the soil shows. */
+	F3DSRng r = rng_make(131);
+	for (int i = 0; i < 260; ++i) {
+		const int cx = rng_int(&r, w), cy = rng_int(&r, w);
+		const float rad = rng_range(&r, 1.6f, 5.0f) * k;
+		const float soilHere = tile_fbm(19, (float)cx / w, (float)cy / w, 3, 3);
+		if (soilHere < 0.54f && rng_range(&r, 0.0f, 1.0f) > 0.25f)
+			continue;
+		const float pale = rng_range(&r, 0.45f, 0.72f);
+		for (int j = -(int)rad - 1; j <= (int)rad + 1; ++j)
+			for (int i2 = -(int)rad - 1; i2 <= (int)rad + 1; ++i2) {
+				const float d = sqrtf((float)(i2 * i2 + j * j)) / rad;
+				if (d >= 1.0f)
+					continue;
+				const float dome = 0.30f + 0.34f * sqrtf(1.0f - d * d) * (rad / (5.0f * k));
+				if (dome > h[wrap_i(cy + j, w) * w + wrap_i(cx + i2, w)]) {
+					h[wrap_i(cy + j, w) * w + wrap_i(cx + i2, w)] = dome;
+					tone[wrap_i(cy + j, w) * w + wrap_i(cx + i2, w)] = -pale; /* negative: stone */
+				}
+			}
+	}
+	/* Blades: thin curved strokes, tall at the tip, darker at the root. */
+	const int blades = (int)(15000.0f * k * k);
+	for (int i = 0; i < blades; ++i) {
+		const int x0 = rng_int(&r, w), y0 = rng_int(&r, w);
+		const float soilHere = tile_fbm(19, (float)x0 / w, (float)y0 / w, 3, 3);
+		if (soilHere > 0.60f && rng_range(&r, 0.0f, 1.0f) > 0.35f)
+			continue; /* few blades in the bare patches */
+		const float len = rng_range(&r, 7.0f, 17.0f) * k;
+		const float dir = rng_range(&r, 0.0f, 6.2831853f), bend = rng_range(&r, -0.07f, 0.07f);
+		const float shade = rng_range(&r, 0.55f, 1.0f);
+		float fx = (float)x0, fy = (float)y0, ang = dir;
+		for (int n = 0; n < (int)len; ++n) {
+			const float t = (float)n / len;
+			const int px = (int)floorf(fx), py = (int)floorf(fy);
+			const float height = 0.45f + 0.55f * t;
+			height_max(h, w, px, py, height);
+			float *tp = &tone[wrap_i(py, w) * w + wrap_i(px, w)];
+			if (*tp >= 0.0f || height > 0.9f)
+				*tp = shade * (0.58f + 0.55f * t);
+			if (t < 0.5f)
+				height_max(h, w, px + 1, py, height * 0.92f);
+			fx += cosf(ang);
+			fy += sinf(ang);
+			ang += bend;
+		}
+	}
+	/* Colour: broad hue patches, soil and the lit relief on top. */
+	for (int y = 0; y < w; ++y)
+		for (int x = 0; x < w; ++x) {
+			const float u = (float)x / w, v = (float)y / w;
+			const float hue = tile_fbm(15, u, v, 3, 3), mottle = tile_fbm(11, u, v, 5, 4);
+			const float dry = smoothstepf((hue - 0.54f) / 0.16f), lush = smoothstepf((0.46f - hue) / 0.16f);
+			const float soil = smoothstepf((tile_fbm(19, u, v, 3, 3) - 0.58f) / 0.10f);
+			float lum = 0.46f + (mottle - 0.5f) * 0.26f;
+			const float t = tone[y * w + x];
+			if (t > 0.0f)
+				lum = lerpf(lum, 0.34f + 0.46f * t, 0.45f);
+			else if (t < 0.0f)
+				lum = lerpf(lum, -t * 0.78f, 0.9f);
+			lum += (random01(12, x, y) - 0.5f) * 0.07f;
+			float r = lum * (0.99f + 0.09f * dry - 0.05f * lush), g = lum * (1.02f + 0.01f * dry + 0.03f * lush),
+				b = lum * (0.97f - 0.12f * dry - 0.04f * lush);
+			if (t >= 0.0f && soil > 0.0f) {
+				const float sl = 0.38f + (random01(20, x, y) - 0.5f) * 0.12f + (tile_fbm(23, u, v, 14, 3) - 0.5f) * 0.18f;
+				r = lerpf(r, sl * 1.10f, soil * 0.88f);
+				g = lerpf(g, sl * 0.97f, soil * 0.88f);
+				b = lerpf(b, sl * 0.82f, soil * 0.88f);
+			}
+			const float light = relief(h, w, x, y, 0.42f, 0.55f);
+			put(im, x, y, r * light, g * light, b * light, 1.0f);
+		}
+	/* Moss and dead leaves in the shade between the tufts. */
+	for (int y = 0; y < w; ++y)
+		for (int x = 0; x < w; ++x) {
+			const float m = tile_fbm(21, (float)x / w, (float)y / w, 7, 2);
+			if (m > 0.64f && random01(22, x, y) > 0.30f)
+				mix(im, x, y, 0.20f, 0.30f, 0.14f, 0.35f * smoothstepf((m - 0.64f) / 0.12f));
+			else if (m < 0.30f && random01(25, x, y) > 0.985f)
+				mix(im, x, y, 0.45f, 0.30f, 0.14f, 0.7f); /* a dead leaf's fleck */
+		}
+	free(h);
+	free(tone);
+}
+
+static void paint_rock(Image *im)
+{
+	if (flat(im)) {
+		paint_rock_old(im);
+		return;
+	}
+	const int w = im->width;
+	float *h = malloc(sizeof(float) * (size_t)w * w);
+	if (!h) {
+		paint_rock_old(im);
+		return;
+	}
+	/* Height: layered strata warped by noise, cut into blocks by cracks. */
+	for (int y = 0; y < w; ++y)
+		for (int x = 0; x < w; ++x) {
+			const float u = (float)x / w, v = (float)y / w;
+			const float warp = 0.12f * tile_fbm(22, u, v, 3, 3);
+			const float strata = tile_fbm(21, u, v + warp, 5, 5);
+			const float band = 0.5f + 0.5f * sinf(6.2831853f * (9.0f * v + 3.0f * tile_fbm(30, u, v, 3, 3)));
+			float f1, f2, g1, g2;
+			worley(41, u + 0.06f * tile_fbm(26, u, v, 4, 3), v + 0.06f * tile_fbm(31, u, v, 4, 3), 4, &f1, &f2, NULL);
+			worley(43, u + 0.04f * tile_fbm(32, u, v, 5, 3), v + 0.04f * tile_fbm(33, u, v, 5, 3), 9, &g1, &g2, NULL);
+			float height = 0.42f * strata + 0.16f * band + 0.16f * smoothstepf((f2 - f1) / 0.20f) +
+				0.10f * smoothstepf((g2 - g1) / 0.16f) + 0.16f * tile_fbm(27, u, v, 24, 4);
+			height += (random01(24, x, y) - 0.5f) * 0.04f;
+			h[y * w + x] = height;
+		}
+	for (int y = 0; y < w; ++y)
+		for (int x = 0; x < w; ++x) {
+			const float u = (float)x / w, v = (float)y / w;
+			float f1, f2, g1, g2;
+			uint32_t id, gid;
+			worley(41, u + 0.06f * tile_fbm(26, u, v, 4, 3), v + 0.06f * tile_fbm(31, u, v, 4, 3), 4, &f1, &f2, &id);
+			worley(43, u + 0.04f * tile_fbm(32, u, v, 5, 3), v + 0.04f * tile_fbm(33, u, v, 5, 3), 9, &g1, &g2, &gid);
+			const float width = 0.030f + 0.030f * tile_fbm(34, u, v, 9, 3);
+			const float crack = (1.0f - smoothstepf((f2 - f1) / width)) +
+				0.55f * (1.0f - smoothstepf((g2 - g1) / (0.6f * width)));
+			const float band = 0.5f + 0.5f * sinf(6.2831853f * (9.0f * v + 3.0f * tile_fbm(30, u, v, 3, 3)));
+			const float blockTone = 0.90f + 0.20f * (float)(id & 255) / 255.0f + 0.05f * (float)(gid & 255) / 255.0f - 0.025f;
+			const float warm = ((id >> 8) & 255) / 255.0f - 0.5f;
+			float s = (0.30f + 0.42f * h[y * w + x] + 0.10f * band) * blockTone;
+			s *= 1.0f - 0.50f * clampf(crack, 0.0f, 1.0f);
+			float r = s * (1.04f + 0.10f * warm), g = s * (1.00f + 0.02f * warm), b = s * (0.94f - 0.12f * warm);
+			/* Damp streaks running down the face, rust near the cracks, lichen in patches. */
+			const float streak = tile_fbm(28, u * 4.0f, v * 0.5f, 9, 3);
+			const float damp = smoothstepf((streak - 0.58f) / 0.14f);
+			r *= 1.0f - 0.20f * damp;
+			g *= 1.0f - 0.18f * damp;
+			b *= 1.0f - 0.10f * damp;
+			const float rust = smoothstepf((0.10f - (f2 - f1)) / 0.08f) * 0.45f;
+			r *= 1.0f + 0.12f * rust;
+			b *= 1.0f - 0.14f * rust;
+			const float moss = smoothstepf((tile_fbm(25, u, v, 6, 4) - 0.64f) / 0.10f) * (0.4f + 0.6f * random01(29, x, y));
+			r = lerpf(r, 0.80f * s, moss * 0.50f);
+			g = lerpf(g, 1.02f * s, moss * 0.50f);
+			b = lerpf(b, 0.50f * s, moss * 0.50f);
+			const float light = relief(h, w, x, y, 2.4f, 0.6f);
+			put(im, x, y, r * light, g * light, b * light, 1.0f);
+		}
+	free(h);
+	/* The grain of a real rock face over the painted blocks. */
+	const uint8_t *grain8 = s_photo[F3DS_TEX_ROCK];
+	if (grain8 && s_photoSize[F3DS_TEX_ROCK] == (size_t)w * w)
+		for (int i = 0; i < w * w; ++i) {
+			const float m = (float)grain8[i] / 128.0f;
+			uint8_t *p = &im->px[4 * i];
+			p[0] = byte(p[0] / 255.0f * m);
+			p[1] = byte(p[1] / 255.0f * m);
+			p[2] = byte(p[2] / 255.0f * m);
 		}
 }
 

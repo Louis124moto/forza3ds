@@ -10,6 +10,8 @@
 #include "scene.h"
 #include "stream.h"
 #include "textures.h"
+#include "tex_ground_bin.h"
+#include "tex_rockgrain_bin.h"
 #include "vshader_shbin.h"
 
 #define DISPLAY_TRANSFER_FLAGS(scale) \
@@ -227,6 +229,9 @@ static bool textures_paint(unsigned look, uint32_t which)
 
 static bool textures_init(void)
 {
+	/* The photographic plates, built into the program. */
+	texture_set_photo(F3DS_TEX_GROUND, tex_ground_bin, (size_t)(tex_ground_bin_end - tex_ground_bin));
+	texture_set_photo(F3DS_TEX_ROCK, tex_rockgrain_bin, (size_t)(tex_rockgrain_bin_end - tex_rockgrain_bin));
 	static const GPU_TEXCOLOR formats[] = {
 		GPU_RGB565, GPU_RGBA5551, GPU_RGBA4, GPU_A8, GPU_RGBA8 };
 	for (int id = 0; id < F3DS_TEX_COUNT; ++id) {
