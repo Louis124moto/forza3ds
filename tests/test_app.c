@@ -162,11 +162,11 @@ static void island(F3DSApp *a, const char *dir)
 	/* The size of the island, from 2 to 12 km. */
 	select_row(a, ISLAND_SIZE);
 	CHECK(a->sizeChoice == WORLD_KM_DEFAULT && a->world.km == WORLD_KM_DEFAULT);
-	for (int i = 0; i < 20; ++i)
+	for (int i = 0; i < 40; ++i)
 		press(a, KEY_DRIGHT);
 	CHECK(a->sizeChoice == WORLD_KM_MAX);
 	draw_checked(a);
-	for (int i = 0; i < 20; ++i)
+	for (int i = 0; i < 40; ++i)
 		press(a, KEY_DLEFT);
 	CHECK(a->sizeChoice == WORLD_KM_MIN && a->settings.islandKm == WORLD_KM_DEFAULT);
 	draw_checked(a);

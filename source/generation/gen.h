@@ -42,8 +42,8 @@ static inline void gen_report(F3DSGen *g, int percent, const char *step)
 		g->progress(g->user, percent, step);
 }
 
-static inline float gen_x(const F3DSGen *g, int i) { return (float)i * WORLD_CELL - g->w->half; }
-static inline float gen_bx(const F3DSGen *g, int i) { return (float)i * WORLD_BIOME_CELL - g->w->half; }
+static inline float gen_x(const F3DSGen *g, int i) { return (float)i * g->w->cell - g->w->half; }
+static inline float gen_bx(const F3DSGen *g, int i) { return (float)i * g->w->biomeCell - g->w->half; }
 
 static inline int gen_clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 

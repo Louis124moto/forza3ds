@@ -6,8 +6,8 @@
 float gen_height_at(const F3DSGen *g, float x, float z)
 {
 	const int n = g->w->n;
-	const float fx = clampf((x + g->w->half) / WORLD_CELL, 0.0f, n - 1.001f);
-	const float fz = clampf((z + g->w->half) / WORLD_CELL, 0.0f, n - 1.001f);
+	const float fx = clampf((x + g->w->half) / g->w->cell, 0.0f, n - 1.001f);
+	const float fz = clampf((z + g->w->half) / g->w->cell, 0.0f, n - 1.001f);
 	const int i = (int)fx, j = (int)fz;
 	const float u = fx - i, v = fz - j;
 	const float *h = &g->h[j * n + i];
@@ -17,8 +17,8 @@ float gen_height_at(const F3DSGen *g, float x, float z)
 int gen_bindex(const F3DSGen *g, float x, float z)
 {
 	const int bn = g->w->bn;
-	const int i = gen_clampi((int)((x + g->w->half) / WORLD_BIOME_CELL + 0.5f), 0, bn - 1);
-	const int j = gen_clampi((int)((z + g->w->half) / WORLD_BIOME_CELL + 0.5f), 0, bn - 1);
+	const int i = gen_clampi((int)((x + g->w->half) / g->w->biomeCell + 0.5f), 0, bn - 1);
+	const int j = gen_clampi((int)((z + g->w->half) / g->w->biomeCell + 0.5f), 0, bn - 1);
 	return j * bn + i;
 }
 
@@ -29,8 +29,13 @@ void world_set_size(F3DSWorld *w, int km)
 	w->size = (float)km * WORLD_KM;
 	w->half = w->size * 0.5f;
 	w->sectors = km * 4;
-	w->n = (int)(w->size / WORLD_CELL) + 1;
-	w->bn = (int)(w->size / WORLD_BIOME_CELL) + 1;
+	/* The grid spacing grows with the island past 12 km, so that memory and time
+	 * stay those of a 12 km one. */
+	w->stride = km <= WORLD_STRIDE_KM ? 1 : km <= 2 * WORLD_STRIDE_KM ? 2 : 4; /* powers of two divide a sector */
+	w->cell = WORLD_CELL * (float)w->stride;
+	w->biomeCell = WORLD_BIOME_CELL * (float)w->stride;
+	w->n = (int)(w->size / w->cell) + 1;
+	w->bn = (int)(w->size / w->biomeCell) + 1;
 	w->roadCells = (int)(w->size / WORLD_ROAD_CELL);
 	w->scale = (float)km / WORLD_KM_DEFAULT;
 	/* Mountains shrink and grow less than the distances do. */

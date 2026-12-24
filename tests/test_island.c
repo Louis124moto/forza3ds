@@ -265,15 +265,17 @@ static void check_tunnels(const F3DSWorld *w)
 
 static void check_island(const F3DSWorld *w)
 {
+	/* What grows with the island: past 12 km, content grows more slowly than the area. */
+	const int e = w->km <= 12 ? w->km : 12 + (w->km - 12) / 3;
 	check_tunnels(w);
 	CHECK(w->size == w->km * WORLD_KM && w->half == w->size * 0.5f);
-	CHECKF(w->roadLength > 350.0f * w->km * w->km, "%d km: %f", w->km, w->roadLength);
+	CHECKF(w->roadLength > 350.0f * e * e, "%d km: %f", w->km, w->roadLength);
 	CHECKF(w->peakHeight > 150.0f && w->peakHeight < 1000.0f, "%d km: %f", w->km, w->peakHeight);
 	CHECK(w->sampleCount <= w->sampleMax && w->sampleMax <= WORLD_ROAD_SAMPLE_LIMIT);
 	CHECK(w->roadCount <= WORLD_ROAD_MAX && w->junctionCount > 0);
-	CHECK(w->routeFailures == 0);
-	CHECKF(w->lakeCount > 0 && w->riverCells > 10 * w->km, "%d km: %d %d", w->km, w->lakeCount, w->riverCells);
-	CHECKF(w->buildingCount > 50 * w->km && w->buildingCount <= w->buildingMax, "%d km: %d of %d", w->km,
+	CHECKF(w->routeFailures == 0, "seed %u %d km: %d route failures", w->seed, w->km, w->routeFailures);
+	CHECKF(w->lakeCount > 0 && w->riverCells > 10 * e, "%d km: %d %d", w->km, w->lakeCount, w->riverCells);
+	CHECKF(w->buildingCount > 50 * e && w->buildingCount <= w->buildingMax, "%d km: %d of %d", w->km,
 		w->buildingCount, w->buildingMax);
 	CHECKF(world_memory(w) < 9u * 1024u * 1024u, "%zu", world_memory(w));
 
@@ -283,13 +285,13 @@ static void check_island(const F3DSWorld *w)
 		kinds[s->kind]++;
 		F3DSRoadHit hit;
 		CHECKF(world_road_nearest(w, s->roadX, s->roadZ, 6.0f, &hit) && hit.distance < 0.5f, "%s", s->name);
-		CHECKF(hypotf(s->roadX - s->x, s->roadZ - s->z) < (s->kind == F3DS_SITE_LAKE ? 260.0f : 130.0f), "%s %f", s->name,
+		CHECKF(hypotf(s->roadX - s->x, s->roadZ - s->z) < (s->kind == F3DS_SITE_LAKE ? 260.0f * (float)w->stride : 130.0f), "%s %f", s->name,
 			hypotf(s->roadX - s->x, s->roadZ - s->z));
 		CHECK(s->name[0] != '\0');
 	}
 	/* Small islands have no room for the industrial area. */
 	CHECK(kinds[F3DS_SITE_CITY] == 1 && kinds[F3DS_SITE_INDUSTRY] == (w->km >= 4));
-	CHECKF(kinds[F3DS_SITE_VILLAGE] >= (w->km <= 5 ? w->km - 1 : w->km == 6 ? 5 : w->km - 3) &&
+	CHECKF(kinds[F3DS_SITE_VILLAGE] >= (w->km > 12 ? 7 + (w->km - 12) * 3 / 2 : w->km <= 5 ? w->km - 1 : w->km == 6 ? 5 : w->km - 3) &&
 		kinds[F3DS_SITE_VIEWPOINT] == 1, "%d km: %d villages", w->km, kinds[F3DS_SITE_VILLAGE]);
 	CHECK(kinds[F3DS_SITE_LIGHTHOUSE] == 1 && kinds[F3DS_SITE_HARBOUR] == 1);
 
@@ -620,8 +622,10 @@ void test_island(void)
 		world_free(&w);
 	}
 	/* Every size of island. */
-	for (int km = WORLD_KM_MIN; km <= WORLD_KM_MAX; ++km)
-		for (uint32_t seed = 3u; seed <= (km == WORLD_KM_DEFAULT ? 3u : 5u); seed += 2u) {
+	static const int sizes[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 24, 40 };
+	for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); ++si) {
+		const int km = sizes[si];
+		for (uint32_t seed = 3u; seed <= (km == WORLD_KM_DEFAULT || km > 12 ? 3u : 5u); seed += 2u) {
 			CHECK(world_generate(&w, seed, seed, km, NULL, NULL));
 			if (!w.height)
 				return;
@@ -642,6 +646,7 @@ void test_island(void)
 			}
 			world_free(&w);
 		}
+	}
 	/* A size out of range is brought back in it. */
 	CHECK(world_generate(&w, 5u, 5u, 99, NULL, NULL) && w.km == WORLD_KM_MAX);
 	world_free(&w);

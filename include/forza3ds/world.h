@@ -15,11 +15,14 @@
 
 /* The side is chosen in "kilometres" of 1024 m, four sectors each. */
 #define WORLD_KM_MIN 2
-#define WORLD_KM_MAX 12
+#define WORLD_KM_MAX 40
 #define WORLD_KM_DEFAULT 8
 #define WORLD_KM 1024.0f
+/* Grid spacing of an island of 12 km or less; larger islands use a multiple of it
+ * (w->stride), so a huge island costs about as much memory and time as a 12 km one. */
 #define WORLD_CELL 8.0f
 #define WORLD_BIOME_CELL 16.0f
+#define WORLD_STRIDE_KM 12
 #define WORLD_SECTOR 256.0f
 #define WORLD_SECTORS_MAX (WORLD_KM_MAX * 4)   /* per axis */
 #define WORLD_HEIGHT_UNIT (1.0f / 32.0f)
@@ -31,8 +34,8 @@
 #define WORLD_ROAD_MAX 1200
 #define WORLD_ROAD_SPACING 8.0f
 #define WORLD_ROAD_CELL 64.0f
-#define WORLD_SITE_MAX 32
-#define WORLD_BUILDING_LIMIT 3200
+#define WORLD_SITE_MAX 64
+#define WORLD_BUILDING_LIMIT 9600
 #define WORLD_FALL_MAX 48
 #define WORLD_RAMP_MAX 24
 #define WORLD_TUNNEL_MAX 8
@@ -205,6 +208,8 @@ typedef struct {
 	int km;
 	float size, half;     /* m */
 	float scale, relief;  /* horizontal and vertical, 1 on the 8 km island */
+	int stride;           /* grid spacing in units of WORLD_CELL */
+	float cell, biomeCell; /* metres between height / biome vertices */
 	int n, bn;            /* height and biome / water vertices per axis */
 	int sectors;          /* per axis */
 	int roadCells;        /* per axis */

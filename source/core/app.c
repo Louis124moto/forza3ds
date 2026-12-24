@@ -1254,7 +1254,9 @@ static void update_island(F3DSApp *app)
 		app->seedChoice = (app->seedChoice - 1 + dir + F3DS_SEED_MAX) % F3DS_SEED_MAX + 1;
 		touch(app);
 	} else if (app->selected == ISLAND_SIZE && dir) {
-		app->sizeChoice += dir;
+		/* One km at a time up to 12 km, then by 4 km. */
+		const int step = (dir > 0 ? app->sizeChoice >= WORLD_STRIDE_KM : app->sizeChoice > WORLD_STRIDE_KM) ? 4 : 1;
+		app->sizeChoice += dir * step;
 		if (app->sizeChoice < WORLD_KM_MIN)
 			app->sizeChoice = WORLD_KM_MIN;
 		if (app->sizeChoice > WORLD_KM_MAX)

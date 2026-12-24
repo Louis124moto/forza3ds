@@ -76,10 +76,10 @@ static void flatten(F3DSGen *g, float cx, float cz, float radius, float level)
 	const float reach = radius * 1.55f;
 	const int n = g->w->n;
 	const float half = g->w->half;
-	const int i0 = gen_clampi((int)((cx - reach + half) / WORLD_CELL), 0, n - 1);
-	const int i1 = gen_clampi((int)((cx + reach + half) / WORLD_CELL) + 1, 0, n - 1);
-	const int j0 = gen_clampi((int)((cz - reach + half) / WORLD_CELL), 0, n - 1);
-	const int j1 = gen_clampi((int)((cz + reach + half) / WORLD_CELL) + 1, 0, n - 1);
+	const int i0 = gen_clampi((int)((cx - reach + half) / g->w->cell), 0, n - 1);
+	const int i1 = gen_clampi((int)((cx + reach + half) / g->w->cell) + 1, 0, n - 1);
+	const int j0 = gen_clampi((int)((cz - reach + half) / g->w->cell), 0, n - 1);
+	const int j1 = gen_clampi((int)((cz + reach + half) / g->w->cell) + 1, 0, n - 1);
 	for (int j = j0; j <= j1; ++j)
 		for (int i = i0; i <= i1; ++i) {
 			const float dx = gen_x(g, i) - cx, dz = gen_x(g, j) - cz;
@@ -221,13 +221,25 @@ bool gen_sites(F3DSGen *g)
 		"Hanazono", "Tsukimi", "Aoyama", "Mizuho"
 	};
 	/* One village on the smallest island, ten on the largest. */
-	const int wanted = w->km <= 6 ? w->km - 1 : w->km == 7 ? 5 : w->km - 2;
-	for (int i = 0; i < wanted && i < 10; ++i)
-		if (PLACE(10 + (uint32_t)i, 130.0f, 720.0f * clampf(g->scale, 0.4f, 1.0f), 22.0f,
-		    score_village)) {
-			add_site(w, F3DS_SITE_VILLAGE, villages[i], x, z, 165.0f, disc_level(g, x, z, 110.0f));
+	int wanted = w->km <= 6 ? w->km - 1 : w->km == 7 ? 5 : w->km - 2;
+	if (w->km > WORLD_STRIDE_KM)
+		wanted = 10 + (w->km - WORLD_STRIDE_KM) * 3 / 2;   /* a village for every 7 km^2 or so */
+	/* Past the ten names of the list, names are made of two parts. */
+	static const char *front[8] = { "Kita", "Minami", "Higashi", "Nishi", "Naka", "Oku", "Shin", "Furu" };
+	static const char *back[8] = { "mura", "zawa", "gawa", "hara", "yama", "saki", "dani", "no" };
+	static char made[WORLD_SITE_MAX][24];
+	for (int i = 0; i < wanted && i < WORLD_SITE_MAX - 10; ++i) {
+		const char *name = villages[i < 10 ? i : 0];
+		if (i >= 10) {
+			snprintf(made[i], sizeof(made[i]), "%s%s", front[(i - 10) % 8], back[((i - 10) / 8 + (i - 10)) % 8]);
+			name = made[i];
+		}
+		if (PLACE(10 + (uint32_t)i + (i >= 10 ? 40u : 0u), 130.0f,
+		    720.0f * clampf(g->scale, 0.4f, 1.0f), 22.0f, score_village)) {
+			add_site(w, F3DS_SITE_VILLAGE, name, x, z, 165.0f, disc_level(g, x, z, 110.0f));
 			flatten(g, x, z, 165.0f, w->sites[w->siteCount - 1].height);
 		}
+	}
 	if (PLACE(30, 40.0f, 150.0f, 28.0f, score_viewpoint)) {
 		add_site(w, F3DS_SITE_VIEWPOINT, "Belvédère Tengu", x, z, 55.0f, disc_level(g, x, z, 40.0f));
 		flatten(g, x, z, 55.0f, w->sites[w->siteCount - 1].height);
@@ -328,10 +340,10 @@ bool gen_biomes(F3DSGen *g)
 		case F3DS_SITE_VILLAGE: b = F3DS_BIOME_VILLAGE; radius *= 0.95f; break;
 		default: continue;
 		}
-		const int i0 = gen_clampi((int)((site->x - radius + w->half) / WORLD_BIOME_CELL), 0, bn - 1);
-		const int i1 = gen_clampi((int)((site->x + radius + w->half) / WORLD_BIOME_CELL) + 1, 0, bn - 1);
-		const int j0 = gen_clampi((int)((site->z - radius + w->half) / WORLD_BIOME_CELL), 0, bn - 1);
-		const int j1 = gen_clampi((int)((site->z + radius + w->half) / WORLD_BIOME_CELL) + 1, 0, bn - 1);
+		const int i0 = gen_clampi((int)((site->x - radius + w->half) / g->w->biomeCell), 0, bn - 1);
+		const int i1 = gen_clampi((int)((site->x + radius + w->half) / g->w->biomeCell) + 1, 0, bn - 1);
+		const int j0 = gen_clampi((int)((site->z - radius + w->half) / g->w->biomeCell), 0, bn - 1);
+		const int j1 = gen_clampi((int)((site->z + radius + w->half) / g->w->biomeCell) + 1, 0, bn - 1);
 		for (int j = j0; j <= j1; ++j)
 			for (int i = i0; i <= i1; ++i) {
 				const int c = j * bn + i;

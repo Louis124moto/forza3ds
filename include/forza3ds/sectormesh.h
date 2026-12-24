@@ -83,7 +83,7 @@ F3DSColor sector_ground_colour(const F3DSWorld *w, float x, float z, float y, fl
  * largest island. */
 #define FAR_PER_SECTOR 4
 #define FAR_STEP (WORLD_SECTOR / FAR_PER_SECTOR)
-#define FAR_CELLS_MAX (WORLD_SECTORS_MAX * FAR_PER_SECTOR)
+#define FAR_CELLS_MAX (WORLD_STRIDE_KM * 4 * FAR_PER_SECTOR)
 #define FAR_VERTICES_MAX ((FAR_CELLS_MAX + 1) * (FAR_CELLS_MAX + 1))
 #define FAR_INDICES_MAX (FAR_CELLS_MAX * FAR_CELLS_MAX * 6)
 

@@ -1570,7 +1570,7 @@ static void foliage_prepare(Build *c)
 			c->light[j][i] = sector_sun_visibility(w, x, world_terrain_height(w, x, z) + 6.0f, z, c->sun);
 		}
 	/* Room for what comes after: water, then shadows and lamp light. */
-	const int per = (int)(WORLD_SECTOR / WORLD_BIOME_CELL);
+	const int per = (int)(WORLD_SECTOR / w->biomeCell);
 	uint32_t after = (uint32_t)(per * per) * 6u;
 	uint32_t deep = 0, near = 0;
 	float nearCost = 0.0f, denseCost = 0.0f;   /* what solid models of every tree would take */
@@ -2365,7 +2365,7 @@ static float water_corner(const F3DSWorld *w, int i, int j)
 static void part_water(Build *c)
 {
 	const F3DSWorld *w = c->w;
-	const int per = (int)(WORLD_SECTOR / WORLD_BIOME_CELL), half = per / 2;
+	const int per = (int)(WORLD_SECTOR / w->biomeCell), half = per / 2;
 	const int i0 = c->sx * per + (c->quad & 1) * half, j0 = c->sz * per + (c->quad >> 1) * half;
 	const F3DSColor deep = RGBF(0.07f, 0.30f, 0.36f);
 	c->b->sun = 1.0f;
@@ -2376,10 +2376,10 @@ static void part_water(Build *c)
 				top = fmaxf(top, water_at(w, i + (k & 1), j + (k >> 1)));
 			if (top == WORLD_DRY || top < 0.06f)
 				continue;
-			const float x = i * WORLD_BIOME_CELL - w->half, z = j * WORLD_BIOME_CELL - w->half;
+			const float x = i * w->biomeCell - w->half, z = j * w->biomeCell - w->half;
 			float lowest = top;
 			for (int k = 0; k < 9; ++k)
-				lowest = fminf(lowest, world_terrain_height(w, x + (k % 3) * 8.0f, z + (k / 3) * 8.0f));
+				lowest = fminf(lowest, world_terrain_height(w, x + (k % 3) * w->biomeCell * 0.5f, z + (k / 3) * w->biomeCell * 0.5f));
 			if (lowest >= top - 0.02f)
 				continue;
 			FVec3 p[4];
@@ -2388,7 +2388,7 @@ static void part_water(Build *c)
 				float level = water_corner(w, i + di, j + dj);
 				if (level == WORLD_DRY)
 					level = top;
-				p[k] = local(c, x + di * WORLD_BIOME_CELL, level + 0.03f, z + dj * WORLD_BIOME_CELL);
+				p[k] = local(c, x + di * w->biomeCell, level + 0.03f, z + dj * w->biomeCell);
 			}
 			static const int order[6] = { 0, 2, 1, 0, 3, 2 };
 			for (int n = 0; n < 6; ++n) {
@@ -2541,16 +2541,18 @@ void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSV
 	const bool seasonal = season_active(&look);
 	F3DSBuilder b;
 	mb_init(&b, vertices, FAR_VERTICES_MAX);
-	const int cells = w->sectors * FAR_PER_SECTOR, row = cells + 1;
+	const int fp = FAR_PER_SECTOR / w->stride;   /* cells per sector: fewer on the big islands */
+	const float step = (float)WORLD_SECTOR / (float)fp;
+	const int cells = w->sectors * fp, row = cells + 1;
 	for (int j = 0; j <= cells; ++j)
 		for (int i = 0; i <= cells; ++i) {
-			const float x = i * FAR_STEP - w->half, z = j * FAR_STEP - w->half;
+			const float x = i * step - w->half, z = j * step - w->half;
 			const float ground = world_terrain_height(w, x, z);
 			const float water = world_water_level(w, x, z);
-			const float gx = (world_terrain_height(w, x + FAR_STEP, z) -
-				world_terrain_height(w, x - FAR_STEP, z)) / (2.0f * FAR_STEP);
-			const float gz = (world_terrain_height(w, x, z + FAR_STEP) -
-				world_terrain_height(w, x, z - FAR_STEP)) / (2.0f * FAR_STEP);
+			const float gx = (world_terrain_height(w, x + step, z) -
+				world_terrain_height(w, x - step, z)) / (2.0f * step);
+			const float gz = (world_terrain_height(w, x, z + step) -
+				world_terrain_height(w, x, z - step)) / (2.0f * step);
 			float rock, wood;
 			F3DSColor c = ground_colour(w, x, z, ground, hypotf(gx, gz), &rock, &wood);
 			float y = ground - 0.8f;
@@ -2575,7 +2577,7 @@ void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSV
 				c = shade(c, 1.0f + 0.16f * noise2(w->seed ^ 0xC03u, x / 29.0f, z / 29.0f));
 				/* Woods stand above the ground. Sector edges stay down so
 				 * that no gap opens towards the closer meshes. */
-				if (i % FAR_PER_SECTOR && j % FAR_PER_SECTOR)
+				if (i % fp && j % fp)
 					y += wood * (6.0f + 2.5f * noise2(w->seed ^ 0xC04u, x / 90.0f, z / 90.0f));
 			}
 			/* At kilometres the depth buffer cannot separate a shallow sea
@@ -2597,8 +2599,8 @@ void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSV
 		for (int sx = 0; sx < w->sectors; ++sx) {
 			const int s = sz * w->sectors + sx;
 			float lo = 1e9f, hi = -1e9f;
-			for (int j = sz * FAR_PER_SECTOR; j <= (sz + 1) * FAR_PER_SECTOR; ++j)
-				for (int i = sx * FAR_PER_SECTOR; i <= (sx + 1) * FAR_PER_SECTOR; ++i) {
+			for (int j = sz * fp; j <= (sz + 1) * fp; ++j)
+				for (int i = sx * fp; i <= (sx + 1) * fp; ++i) {
 					lo = fminf(lo, vertices[j * row + i].y);
 					hi = fmaxf(hi, vertices[j * row + i].y);
 				}
@@ -2606,8 +2608,8 @@ void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSV
 			m->cy[s] = (lo + hi) * 0.5f;
 			m->radius[s] = sqrtf(2.0f * HALF_SECTOR * HALF_SECTOR + 0.25f * (hi - lo) * (hi - lo));
 			if (hi > -1.2f)
-				for (int j = sz * FAR_PER_SECTOR; j < (sz + 1) * FAR_PER_SECTOR; ++j)
-					for (int i = sx * FAR_PER_SECTOR; i < (sx + 1) * FAR_PER_SECTOR; ++i) {
+				for (int j = sz * fp; j < (sz + 1) * fp; ++j)
+					for (int i = sx * fp; i < (sx + 1) * fp; ++i) {
 						const uint16_t a = (uint16_t)(j * row + i), n = (uint16_t)(a + row);
 						const uint16_t tri[6] = { a, n, (uint16_t)(n + 1), a, (uint16_t)(n + 1), (uint16_t)(a + 1) };
 						memcpy(&indices[count], tri, sizeof(tri));

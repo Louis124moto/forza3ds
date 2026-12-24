@@ -173,7 +173,7 @@ static float mountain_amplitude(const Shape *s, uint32_t seed, float x, float z)
 static void erode_slopes(F3DSGen *g)
 {
 	const int n = g->w->n;
-	const float talus = ERODE_TALUS * WORLD_CELL;
+	const float talus = ERODE_TALUS * g->w->cell;
 	static const int dx[4] = { 1, -1, 0, 0 };
 	static const int dz[4] = { 0, 0, 1, -1 };
 	for (int pass = 0; pass < ERODE_PASSES; ++pass) {
@@ -215,9 +215,9 @@ bool gen_relief(F3DSGen *g)
 	if (!c)
 		return false;
 	for (int j = 0; j < side; ++j) {
-		const float z = (float)j * COARSE_CELL - g->w->half;
+		const float z = (float)j * COARSE_CELL * (float)g->w->stride - g->w->half;
 		for (int i = 0; i < side; ++i) {
-			const float x = (float)i * COARSE_CELL - g->w->half;
+			const float x = (float)i * COARSE_CELL * (float)g->w->stride - g->w->half;
 			Coarse *p = &c[j * side + i];
 			p->shore = land_distance(&shape, seed, x, z);
 			const float d = p->shore;

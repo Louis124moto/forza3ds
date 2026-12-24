@@ -14,6 +14,7 @@
 #include "gen.h"
 #include <string.h>
 
+/* Spacing of the router's nodes: 32 m, doubled on the largest islands. */
 #define RCELL 32.0f
 #define PIECE_MAX 1600
 #define CHAIN_NODES 220     /* longer stretches are cut in two */
@@ -28,6 +29,8 @@
 #define TUNNEL_GRADE 0.06f
 /* The ground over a bored stretch stands at least this high above the road. */
 #define TUNNEL_COVER 7.0f
+/* Coarser ground smears the cuttings at the mouths: more rock above is asked for. */
+#define COVER_NEED(g) (TUNNEL_COVER + ((g)->w->stride > 1 ? 3.0f * (float)(g)->w->stride : 0.0f))
 #define TUNNEL_SHORTEST 48.0f
 #define TUNNEL_CANDIDATES 160
 /* Marks of the lattice nodes a tunnel runs through. */
@@ -44,6 +47,7 @@ typedef struct {
 typedef struct {
 	F3DSGen *g;
 	int rn, nodes;
+	float cell;            /* metres between nodes */
 	float *height;         /* terrain at each node */
 	float *nodeY;          /* road height, once a node carries a road */
 	float *cost, *anchor, *run;
@@ -75,14 +79,14 @@ float road_half_width(int type)
 
 /* --------------------------------------------------------------- lattice -- */
 
-static float node_x(const Router *r, int n) { return (float)(n % r->rn) * RCELL - r->g->w->half; }
-static float node_z(const Router *r, int n) { return (float)(n / r->rn) * RCELL - r->g->w->half; }
+static float node_x(const Router *r, int n) { return (float)(n % r->rn) * r->cell - r->g->w->half; }
+static float node_z(const Router *r, int n) { return (float)(n / r->rn) * r->cell - r->g->w->half; }
 
 static int node_at(const Router *r, float x, float z)
 {
 	const float half = r->g->w->half;
-	const int i = gen_clampi((int)lroundf((x + half) / RCELL), 0, r->rn - 1);
-	const int j = gen_clampi((int)lroundf((z + half) / RCELL), 0, r->rn - 1);
+	const int i = gen_clampi((int)lroundf((x + half) / r->cell), 0, r->rn - 1);
+	const int j = gen_clampi((int)lroundf((z + half) / r->cell), 0, r->rn - 1);
 	return j * r->rn + i;
 }
 
@@ -148,8 +152,8 @@ static void add_edge(Router *r, int n, int d, int type)
 static float water_near(const F3DSGen *g, float x, float z)
 {
 	const int bn = g->w->bn;
-	const int i = gen_clampi((int)((x + g->w->half) / WORLD_BIOME_CELL), 0, bn - 2);
-	const int j = gen_clampi((int)((z + g->w->half) / WORLD_BIOME_CELL), 0, bn - 2);
+	const int i = gen_clampi((int)((x + g->w->half) / g->w->biomeCell), 0, bn - 2);
+	const int j = gen_clampi((int)((z + g->w->half) / g->w->biomeCell), 0, bn - 2);
 	const float *p = &g->wlevel[j * bn + i];
 	return fmaxf(fmaxf(p[0], p[1]), fmaxf(p[bn], p[bn + 1]));
 }
@@ -338,7 +342,7 @@ static int search(Router *r, int start, int goal, int type, uint32_t seed, int a
 			    (!existing && (r->tunnel[m] || r->tunnel[n])))
 				continue;
 			const int turn = arrived < DIRS ? turn_steps(arrived, d) : 0;
-			const float len = RCELL * (d & 1 ? 1.41421356f : 1.0f);
+			const float len = r->cell * (d & 1 ? 1.41421356f : 1.0f);
 			const float y = r->mask[m] ? r->nodeY[m] : r->height[m];
 			if (!existing) {
 				/* No hairpin on new asphalt. */
@@ -499,7 +503,7 @@ static void street_edge(Router *r, const F3DSSite *s, int n, int d)
 	if (hypotf(node_x(r, n) - s->x, node_z(r, n) - s->z) > reach ||
 	    hypotf(node_x(r, m) - s->x, node_z(r, m) - s->z) > reach)
 		return;
-	const float len = RCELL * (d & 1 ? 1.41421356f : 1.0f);
+	const float len = r->cell * (d & 1 ? 1.41421356f : 1.0f);
 	const float yn = r->mask[n] ? r->nodeY[n] : s->height;
 	const float ym = r->mask[m] ? r->nodeY[m] : s->height;
 	if (fabsf(ym - yn) > grade_limit[F3DS_ROAD_STREET] * len ||
@@ -518,7 +522,7 @@ static void streets(Router *r, const F3DSSite *s, int spacing, int lines, bool d
 {
 	const int centre = node_at(r, s->x, s->z);
 	const int cx = centre % r->rn, cz = centre / r->rn;
-	const int span = (int)(s->radius / RCELL) + 1;
+	const int span = (int)(s->radius / r->cell) + 1;
 	for (int j = cz - span; j <= cz + span; ++j)
 		for (int i = cx - span; i <= cx + span; ++i) {
 			if (i < 1 || j < 1 || i >= r->rn - 1 || j >= r->rn - 1)
@@ -541,7 +545,7 @@ static int open_node(const Router *r, float x, float z)
 	const int n = node_at(r, x, z);
 	if (!r->tunnel[n] && (r->mask[n] || (!r->blocked[n] && !r->river[n])))
 		return n;
-	for (int radius = 1; radius < 8; ++radius)
+	for (int radius = 1; radius < 40; ++radius)
 		for (int dz = -radius; dz <= radius; ++dz)
 			for (int dx = -radius; dx <= radius; ++dx) {
 				const int i = gen_clampi(n % r->rn + dx, 1, r->rn - 2);
@@ -553,14 +557,14 @@ static int open_node(const Router *r, float x, float z)
 	return n;
 }
 
-/* A road to (x, z) from the closest settlement that can be joined to it. */
-static bool join_site(Router *r, const int *ring, int ringCount, float x, float z, int type,
-	uint32_t *route)
+/* A road to the node "goal" from the closest settlements that can be joined to it. */
+static bool join_node(Router *r, const int *ring, int ringCount, int goal, float x, float z, int type,
+	uint32_t *route, int tries)
 {
 	const F3DSWorld *w = r->g->w;
-	const int goal = open_node(r, x, z);
 	float tried = -1.0f;
-	for (;;) {
+	/* Each failed try floods the whole map: only the closest few settlements are tried. */
+	for (int attempts = 0; attempts < tries; ++attempts) {
 		float best = 1e30f;
 		int from = -1;
 		for (int k = 0; k < ringCount; ++k) {
@@ -578,6 +582,27 @@ static bool join_site(Router *r, const int *ring, int ringCount, float x, float 
 		if (lay_route(r, open_node(r, w->sites[from].x, w->sites[from].z), goal, type, (*route)++))
 			return true;
 	}
+	return false;
+}
+
+/* A road to (x, z); when that spot is cut off (a rock, an islet), other spots nearby. */
+static bool join_site(Router *r, const int *ring, int ringCount, float x, float z, int type,
+	uint32_t *route)
+{
+	const int goal = open_node(r, x, z);
+	if (join_node(r, ring, ringCount, goal, x, z, type, route, 8))
+		return true;
+	for (int step = 3; step <= 12; step += 3)
+		for (int d = 0; d < 8; ++d) {
+			const int i = gen_clampi(goal % r->rn + dirX[d] * step, 1, r->rn - 2);
+			const int j = gen_clampi(goal / r->rn + dirZ[d] * step, 1, r->rn - 2);
+			const int m = j * r->rn + i;
+			if (r->blocked[m] || r->river[m] || r->tunnel[m] || m == goal)
+				continue;
+			if (join_node(r, ring, ringCount, m, node_x(r, m), node_z(r, m), type, route, 2))
+				return true;
+		}
+	return false;
 }
 
 /* A random spot of wild country for a trail to lead to. */
@@ -1226,8 +1251,8 @@ static float bore_score(const Router *r, int start, int d, int edges, float *ya,
 	for (float s = 0.0f; s <= length; s += 8.0f) {
 		const float x = ax + dx * s, z = az + dz * s, y = lerpf(*ya, *yb, s / length);
 		const float centre = gen_height_at(r->g, x, z) - y;
-		const bool covered = s >= margin && s <= length - margin && centre >= TUNNEL_COVER &&
-			cover_at(r->g, x, z, dx, dz, y) >= TUNNEL_COVER;
+		const bool covered = s >= margin && s <= length - margin && centre >= COVER_NEED(r->g) &&
+			cover_at(r->g, x, z, dx, dz, y) >= COVER_NEED(r->g);
 		run = covered ? run + 8.0f : 0.0f;
 		best = fmaxf(best, run);
 		/* No canyon and no high embankment in the open. */
@@ -1273,7 +1298,7 @@ static int bore_candidates(const Router *r, Bore *list)
 					bool hill = false;
 					for (int k = 2, run = 0; k + 1 < edges && !hill; ++k) {
 						run = r->height[nodes[k]] - lerpf(y0, y1, (float)k / edges) >
-							TUNNEL_COVER ? run + 1 : 0;
+							COVER_NEED(r->g) ? run + 1 : 0;
 						hill = run >= 2;
 					}
 					if (!hill)
@@ -1385,7 +1410,7 @@ static void tunnels(Router *r, const int *ring, int ringCount, uint32_t *route)
 				best = k;
 		const Bore b = list[best];
 		list[best] = list[--count];
-		const float half = b.edges * 0.5f * RCELL * (b.d & 1 ? 1.41421356f : 1.0f);
+		const float half = b.edges * 0.5f * r->cell * (b.d & 1 ? 1.41421356f : 1.0f);
 		const float length = hypotf((float)dirX[b.d], (float)dirZ[b.d]);
 		const float x = node_x(r, b.start) + dirX[b.d] / length * half;
 		const float z = node_z(r, b.start) + dirZ[b.d] / length * half;
@@ -1409,9 +1434,10 @@ static bool bored_sample(const F3DSGen *g, const F3DSTunnelLine *l, const F3DSRo
 	const float length = hypotf(dx, dz);
 	const float s = ((p->x - l->ax) * dx + (p->z - l->az) * dz) / length;
 	const float across = ((p->z - l->az) * dx - (p->x - l->ax) * dz) / length;
-	return s > 48.0f && s < length - 48.0f && fabsf(across) < 0.5f &&
+	const float inset = 48.0f + (g->w->stride > 1 ? 1.5f * g->w->cell : 0.0f);
+	return s > inset && s < length - inset && fabsf(across) < 0.5f &&
 		!(p->flags & (F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)) &&
-		cover_at(g, p->x, p->z, dx / length, dz / length, p->y) >= TUNNEL_COVER;
+		cover_at(g, p->x, p->z, dx / length, dz / length, p->y) >= COVER_NEED(g);
 }
 
 /* The longest covered stretch of each line becomes a tunnel. */
@@ -1461,7 +1487,7 @@ static void lay_network(Router *r)
 		const F3DSSite *s = &w->sites[i];
 		const bool diagonal = rng_float(&rng) < 0.35f;
 		if (s->kind == F3DS_SITE_CITY)
-			streets(r, s, 2, (int)(s->radius * 0.8f / (2.0f * RCELL)), diagonal);
+			streets(r, s, 2, (int)(s->radius * 0.8f / (2.0f * r->cell)), diagonal);
 		else if (s->kind == F3DS_SITE_INDUSTRY)
 			streets(r, s, 3, 1, diagonal);
 		else if (s->kind == F3DS_SITE_VILLAGE)
@@ -1529,7 +1555,7 @@ static void lay_network(Router *r)
 
 	/* 5. Dirt trails into the wild, looping back where possible. */
 	int trails = 0;
-	const int wanted = gen_clampi(w->km - 1, 1, 9);
+	const int wanted = gen_clampi(w->km - 1, 1, 9) + (w->km > WORLD_STRIDE_KM ? (w->km - WORLD_STRIDE_KM) / 2 : 0);
 	for (int k = 0; k < ringCount * 2 && trails < wanted && ringCount > 0; ++k) {
 		const F3DSSite *s = &w->sites[ring[k % ringCount]];
 		if (s->kind != F3DS_SITE_VILLAGE)
@@ -1557,7 +1583,7 @@ static void lay_network(Router *r)
 	/* 6. Hidden narrow passages: shortcuts through wild country between two
 	 * existing roads. */
 	const float reach = clampf(g->scale, 0.4f, 1.3f);
-	for (int i = 0, made = 0; i < 200 && made < 3; ++i) {
+	for (int i = 0, made = 0; i < 200 && made < 3 + (w->km > WORLD_STRIDE_KM ? (w->km - WORLD_STRIDE_KM) / 3 : 0); ++i) {
 		const int a = rng_int(&rng, r->nodes), b = rng_int(&rng, r->nodes);
 		int from = -1, to = -1;
 		/* The next road nodes after two random places. */
@@ -1584,7 +1610,8 @@ bool gen_roads(F3DSGen *g)
 	Router r;
 	memset(&r, 0, sizeof(r));
 	r.g = g;
-	r.rn = (int)(w->size / RCELL) + 1;
+	r.cell = RCELL * (w->stride >= 3 ? 2.0f : 1.0f);
+	r.rn = (int)(w->size / r.cell) + 1;
 	r.nodes = r.rn * r.rn;
 	r.heapCapacity = r.nodes * 3;
 	const size_t n = (size_t)r.nodes;
@@ -1624,8 +1651,8 @@ bool gen_roads(F3DSGen *g)
 		/* Water within a junction's reach (a biome cell around the node)
 		 * keeps junctions away too: their flat run cannot dodge it. */
 		for (int k = 0; k < 9 && !r.river[i]; ++k)
-			r.river[i] = water_near(g, x + (float)(k % 3 - 1) * WORLD_BIOME_CELL,
-				z + (float)(k / 3 - 1) * WORLD_BIOME_CELL) != WORLD_DRY;
+			r.river[i] = water_near(g, x + (float)(k % 3 - 1) * g->w->biomeCell,
+				z + (float)(k / 3 - 1) * g->w->biomeCell) != WORLD_DRY;
 		r.nodeY[i] = 0.0f;
 	}
 	close_islets(&r);
@@ -1776,10 +1803,10 @@ static bool segment_box(const F3DSWorld *w, const F3DSRoadSample *a, const F3DSR
 	float reach, int *i0, int *i1, int *j0, int *j1)
 {
 	const int lo = *j0, hi = *j1, top = w->n - 1;
-	*i0 = gen_clampi((int)((fminf(a->x, b->x) - reach + w->half) / WORLD_CELL), 0, top);
-	*i1 = gen_clampi((int)((fmaxf(a->x, b->x) + reach + w->half) / WORLD_CELL) + 1, 0, top);
-	*j0 = gen_clampi((int)((fminf(a->z, b->z) - reach + w->half) / WORLD_CELL), 0, top);
-	*j1 = gen_clampi((int)((fmaxf(a->z, b->z) + reach + w->half) / WORLD_CELL) + 1, 0, top);
+	*i0 = gen_clampi((int)((fminf(a->x, b->x) - reach + w->half) / w->cell), 0, top);
+	*i1 = gen_clampi((int)((fmaxf(a->x, b->x) + reach + w->half) / w->cell) + 1, 0, top);
+	*j0 = gen_clampi((int)((fminf(a->z, b->z) - reach + w->half) / w->cell), 0, top);
+	*j1 = gen_clampi((int)((fmaxf(a->z, b->z) + reach + w->half) / w->cell) + 1, 0, top);
 	if (*j0 < lo) *j0 = lo;
 	if (*j1 > hi) *j1 = hi;
 	return *j0 <= *j1;
@@ -1820,8 +1847,8 @@ static void fit_ground_to_roads(F3DSGen *g)
 					const float x = a->x + dx * u + nx * off, z = a->z + dz * u + nz * off;
 					if (over_tunnel(w, x, z))
 						continue;
-					const float fx = clampf((x + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
-					const float fz = clampf((z + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
+					const float fx = clampf((x + w->half) / w->cell, 0.0f, n - 1.001f);
+					const float fz = clampf((z + w->half) / w->cell, 0.0f, n - 1.001f);
 					const int i = (int)fx, j = (int)fz;
 					const float cu = fx - i, cv = fz - j;
 					size_t v[3];

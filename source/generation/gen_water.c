@@ -62,15 +62,17 @@ static void meander(const F3DSGen *g, float level, float half, float *x, float *
 }
 
 /* Lower the ground along a stretch of river and mark its water. */
+static int gen_maxi_water(int a, int b) { return a > b ? a : b; }
+
 static void carve_river(F3DSGen *g, float ax, float az, float al, float bx, float bz, float bl, float half)
 {
 	const float reach = half + 22.0f;
 	const int n = g->w->n, bn = g->w->bn;
 	const float half_size = g->w->half;
-	const int i0 = gen_clampi((int)((fminf(ax, bx) - reach + half_size) / WORLD_CELL), 0, n - 1);
-	const int i1 = gen_clampi((int)((fmaxf(ax, bx) + reach + half_size) / WORLD_CELL) + 1, 0, n - 1);
-	const int j0 = gen_clampi((int)((fminf(az, bz) - reach + half_size) / WORLD_CELL), 0, n - 1);
-	const int j1 = gen_clampi((int)((fmaxf(az, bz) + reach + half_size) / WORLD_CELL) + 1, 0, n - 1);
+	const int i0 = gen_clampi((int)((fminf(ax, bx) - reach + half_size) / g->w->cell), 0, n - 1);
+	const int i1 = gen_clampi((int)((fmaxf(ax, bx) + reach + half_size) / g->w->cell) + 1, 0, n - 1);
+	const int j0 = gen_clampi((int)((fminf(az, bz) - reach + half_size) / g->w->cell), 0, n - 1);
+	const int j1 = gen_clampi((int)((fmaxf(az, bz) + reach + half_size) / g->w->cell) + 1, 0, n - 1);
 	const float dx = bx - ax, dz = bz - az;
 	const float len2 = dx * dx + dz * dz;
 	for (int j = j0; j <= j1; ++j)
@@ -95,7 +97,7 @@ static void carve_river(F3DSGen *g, float ax, float az, float al, float bx, floa
 			float *h = &g->h[j * n + i];
 			if (target < *h)
 				*h = fmaxf(target, -28.0f);
-			if (d < half + 11.0f && (i & 1) == 0 && (j & 1) == 0) {
+			if (d < half + 11.0f + 0.5f * (g->w->biomeCell - WORLD_BIOME_CELL) && (i & 1) == 0 && (j & 1) == 0) {
 				const int c = (j / 2) * bn + i / 2;
 				if (!(g->wet[c] & GEN_WET_LAKE) && level > 0.3f &&
 				    (g->wlevel[c] == WORLD_DRY || level < g->wlevel[c])) {
@@ -159,8 +161,11 @@ bool gen_water(F3DSGen *g)
 	const int bn = g->w->bn, cells = bn * bn;
 	/* Upstream cells (256 m2 each) that make a river, and the size of a
 	 * lake: both follow the area of the island. */
-	const float threshold = fmaxf(1100.0f * g->scale * g->scale, 160.0f);
-	const int lakeMin = gen_clampi((int)(28.0f * g->scale), 10, 36);
+	const float cellArea = (g->w->biomeCell / WORLD_BIOME_CELL) * (g->w->biomeCell / WORLD_BIOME_CELL);
+	/* Past 12 km the catchment that makes a river stops growing: the grid cells are bigger. */
+	const float sc = fminf(g->scale, 1.5f);
+	const float threshold = fmaxf(1100.0f * sc * sc / cellArea, 160.0f / cellArea);
+	const int lakeMin = gen_maxi_water((int)(gen_clampi((int)(28.0f * sc), 10, 36) / cellArea), 6);
 	const float narrow = 7.0f * clampf(g->scale + 0.4f, 0.6f, 1.0f);
 	/* The distance to the sea is computed later: its buffer holds the
 	 * flooded levels meanwhile. */
@@ -338,7 +343,7 @@ bool gen_coast(F3DSGen *g)
 	float *d = g->coast;
 	for (int c = 0; c < bn * bn; ++c)
 		d[c] = bheight(g, c) <= 0.0f ? 0.0f : 1e9f;
-	const float a = WORLD_BIOME_CELL, b = WORLD_BIOME_CELL * 1.41421356f;
+	const float a = g->w->biomeCell, b = g->w->biomeCell * 1.41421356f;
 	for (int pass = 0; pass < 2; ++pass) {
 		const int step = pass ? -1 : 1;
 		for (int y = pass ? bn - 1 : 0; y >= 0 && y < bn; y += step)

@@ -6,8 +6,8 @@
 float world_terrain_height(const F3DSWorld *w, float x, float z)
 {
 	const int n = w->n;
-	const float fx = clampf((x + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
-	const float fz = clampf((z + w->half) / WORLD_CELL, 0.0f, n - 1.001f);
+	const float fx = clampf((x + w->half) / w->cell, 0.0f, n - 1.001f);
+	const float fz = clampf((z + w->half) / w->cell, 0.0f, n - 1.001f);
 	const int i = (int)fx, j = (int)fz;
 	const float u = fx - i, v = fz - j;
 	const int16_t *p = &w->height[j * n + i];
@@ -298,7 +298,7 @@ float world_ramp_height(const F3DSWorld *w, float x, float z)
 
 static int biome_index(const F3DSWorld *w, float v)
 {
-	const int i = (int)((v + w->half) / WORLD_BIOME_CELL + 0.5f);
+	const int i = (int)((v + w->half) / w->biomeCell + 0.5f);
 	return i < 0 ? 0 : i >= w->bn ? w->bn - 1 : i;
 }
 
@@ -314,8 +314,8 @@ float world_water_level(const F3DSWorld *w, float x, float z)
 	if (fabsf(x) > w->half || fabsf(z) > w->half)
 		return 0.0f;
 	const float ground = world_terrain_height(w, x, z);
-	const int i = (int)clampf((x + w->half) / WORLD_BIOME_CELL, 0.0f, w->bn - 2.0f);
-	const int j = (int)clampf((z + w->half) / WORLD_BIOME_CELL, 0.0f, w->bn - 2.0f);
+	const int i = (int)clampf((x + w->half) / w->biomeCell, 0.0f, w->bn - 2.0f);
+	const int j = (int)clampf((z + w->half) / w->biomeCell, 0.0f, w->bn - 2.0f);
 	int level = WORLD_NO_WATER;
 	for (int dj = 0; dj <= 1; ++dj)
 		for (int di = 0; di <= 1; ++di) {
