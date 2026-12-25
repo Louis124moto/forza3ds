@@ -33,6 +33,7 @@ typedef enum {
 	F3DS_PROP_STATION,    /* a petrol station of Progression; yaw faces the road */
 	F3DS_PROP_SIGN,       /* road sign; yaw faces along the road; variant is its kind, 4 and 5 are bend boards */
 	F3DS_PROP_VENDING,    /* vending machine against a wall; yaw faces away from it */
+	F3DS_PROP_CACTUS,     /* desert plant: a trunk with two arms */
 	F3DS_PROP_COUNT
 } F3DSPropKind;
 

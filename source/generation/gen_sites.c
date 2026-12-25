@@ -208,6 +208,14 @@ bool gen_sites(F3DSGen *g)
 	add_site(w, F3DS_SITE_CITY, "Minato", x, z, 430.0f * size, disc_level(g, x, z, 300.0f * size));
 	flatten(g, x, z, 430.0f * size, w->sites[0].height);
 
+	/* Big islands have more cities, each with its own centre of towers. */
+	static const char *cities[4] = { "Kurogawa", "Higashi-Minato", "Fujimi", "Asahigaoka" };
+	const int extraCities = w->km > WORLD_STRIDE_KM ? 1 + (w->km - WORLD_STRIDE_KM) / 8 : 0;
+	for (int i = 0; i < extraCities && i < 4; ++i)
+		if (PLACE(4 + (uint32_t)i, 380.0f, 2400.0f, 26.0f, score_city)) {
+			add_site(w, F3DS_SITE_CITY, cities[i], x, z, 400.0f, disc_level(g, x, z, 280.0f));
+			flatten(g, x, z, 400.0f, w->sites[w->siteCount - 1].height);
+		}
 	if (w->km >= 4) {
 		const float works = clampf(size, 0.7f, 1.0f);
 		if (PLACE(2, 230.0f * works, 420.0f * k, 24.0f, score_industry)) {
@@ -284,6 +292,83 @@ bool gen_sites(F3DSGen *g)
 	return true;
 }
 
+/* Big islands have climates of their own: a desert in a dry lowland, cold pine woods in the
+ * north, and black rock around a volcano on a high summit. They replace the milder biomes
+ * of the land (never water, never a town: the sites come after). */
+static void climate_zones(F3DSGen *g)
+{
+	F3DSWorld *w = g->w;
+	const int bn = w->bn;
+	const float hk = g->relief_scale;
+	const uint32_t seed = g->biome;
+	/* The heart of the desert: the lowland furthest from the sea, found among random spots. */
+	float desertX = 0.0f, desertZ = 0.0f, bestScore = -1e30f;
+	F3DSRng rng = rng_make(hash_seed(seed, 0xDE5E47u));
+	for (int t = 0; t < 600; ++t) {
+		const float x = rng_range(&rng, -0.8f, 0.8f) * w->half, z = rng_range(&rng, -0.8f, 0.8f) * w->half;
+		const int c = gen_bindex(g, x, z);
+		const float h = gen_height_at(g, x, z);
+		if (h < 8.0f * hk || h > 110.0f * hk || g->wlevel[c] != WORLD_DRY)
+			continue;
+		const float score = g->coast[c] - 0.15f * h + 300.0f * noise2(seed + 21u, x / 3000.0f, z / 3000.0f);
+		if (score > bestScore) {
+			bestScore = score;
+			desertX = x;
+			desertZ = z;
+		}
+	}
+	const float desertR = clampf(110.0f * (float)w->km, 1500.0f, 4500.0f);
+	/* Volcanoes: the highest ground, spread apart. */
+	float vx[3], vz[3];
+	int volcanoes = 0;
+	const int wanted = w->km >= 30 ? 3 : w->km >= 20 ? 2 : 1;
+	const float volcanoR = clampf(45.0f * (float)w->km, 650.0f, 1500.0f);
+	while (volcanoes < wanted) {
+		float top = 0.0f;
+		int best = -1;
+		for (int c = 0; c < bn * bn; ++c) {
+			const float x = gen_bx(g, c % bn), z = gen_bx(g, c / bn);
+			const float h = gen_height_at(g, x, z);
+			if (h < top || g->wlevel[c] != WORLD_DRY)
+				continue;
+			bool apart = hypotf(x - desertX, z - desertZ) > desertR;
+			for (int k = 0; k < volcanoes && apart; ++k)
+				apart = hypotf(x - vx[k], z - vz[k]) > 5.0f * volcanoR;
+			if (apart) {
+				top = h;
+				best = c;
+			}
+		}
+		if (best < 0)
+			break;
+		vx[volcanoes] = gen_bx(g, best % bn);
+		vz[volcanoes] = gen_bx(g, best / bn);
+		++volcanoes;
+	}
+	for (int c = 0; c < bn * bn; ++c) {
+		const int old = w->biome[c];
+		if (old == F3DS_BIOME_OCEAN || old == F3DS_BIOME_LAKE || old == F3DS_BIOME_RIVER ||
+		    old == F3DS_BIOME_BEACH)
+			continue;
+		const float x = gen_bx(g, c % bn), z = gen_bx(g, c / bn);
+		const float h = gen_height_at(g, x, z);
+		const float edge = 1.0f + 0.22f * noise_fbm(seed + 31u, x / 400.0f, z / 400.0f, 3);
+		int b = old;
+		for (int k = 0; k < volcanoes; ++k)
+			if (hypotf(x - vx[k], z - vz[k]) < volcanoR * edge)
+				b = F3DS_BIOME_VOLCANIC;
+		if (b == old && hypotf(x - desertX, z - desertZ) < desertR * edge && h < 130.0f * hk &&
+		    old != F3DS_BIOME_ROCK && old != F3DS_BIOME_SNOW)
+			b = F3DS_BIOME_DESERT;
+		/* The cold north: pine woods on the lowland and the foothills. */
+		if (b == old && z < -0.30f * w->half + 500.0f * noise_fbm(seed + 41u, x / 900.0f, z / 900.0f, 3) &&
+		    h < 330.0f * hk && (old == F3DS_BIOME_PLAIN || old == F3DS_BIOME_FOREST || old == F3DS_BIOME_FARM ||
+		    old == F3DS_BIOME_BAMBOO || old == F3DS_BIOME_HIGHLAND || old == F3DS_BIOME_COAST))
+			b = F3DS_BIOME_TAIGA;
+		w->biome[c] = (uint8_t)b;
+	}
+}
+
 /* Biome from altitude, slope, distance to the sea and two climate fields. */
 bool gen_biomes(F3DSGen *g)
 {
@@ -330,6 +415,8 @@ bool gen_biomes(F3DSGen *g)
 				b = (g->wet[c] & GEN_WET_LAKE) ? F3DS_BIOME_LAKE : F3DS_BIOME_RIVER;
 			w->biome[c] = (uint8_t)b;
 		}
+	if (w->km > WORLD_STRIDE_KM)
+		climate_zones(g);
 	for (int s = 0; s < w->siteCount; ++s) {
 		const F3DSSite *site = &w->sites[s];
 		int b;

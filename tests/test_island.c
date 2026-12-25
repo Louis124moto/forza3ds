@@ -319,7 +319,9 @@ static void check_island(const F3DSWorld *w)
 		CHECK(s->name[0] != '\0');
 	}
 	/* Small islands have no room for the industrial area. */
-	CHECK(kinds[F3DS_SITE_CITY] == 1 && kinds[F3DS_SITE_INDUSTRY] == (w->km >= 4));
+	CHECKF(kinds[F3DS_SITE_CITY] >= 1 && kinds[F3DS_SITE_CITY] <= 1 + (w->km > 12 ? 1 + (w->km - 12) / 8 : 0) &&
+		(w->km <= 12 ? kinds[F3DS_SITE_CITY] == 1 : kinds[F3DS_SITE_CITY] >= 2) &&
+		kinds[F3DS_SITE_INDUSTRY] == (w->km >= 4), "%d km: %d cities", w->km, kinds[F3DS_SITE_CITY]);
 	CHECKF(kinds[F3DS_SITE_VILLAGE] >= (w->km > 12 ? 7 + (w->km - 12) * 3 / 2 : w->km <= 5 ? w->km - 1 : w->km == 6 ? 5 : w->km - 3) &&
 		kinds[F3DS_SITE_VIEWPOINT] == 1, "%d km: %d villages", w->km, kinds[F3DS_SITE_VILLAGE]);
 	CHECK(kinds[F3DS_SITE_LIGHTHOUSE] == 1 && kinds[F3DS_SITE_HARBOUR] == 1);
@@ -329,7 +331,8 @@ static void check_island(const F3DSWorld *w)
 	for (int c = 0; c < w->bn * w->bn; ++c)
 		biomes[w->biome[c]]++;
 	for (int b = 0; b < F3DS_BIOME_COUNT; ++b)
-		if (b != F3DS_BIOME_INDUSTRY || w->km >= 4)
+		if ((b != F3DS_BIOME_INDUSTRY || w->km >= 4) &&
+		    (w->km > WORLD_STRIDE_KM || (b != F3DS_BIOME_DESERT && b != F3DS_BIOME_TAIGA && b != F3DS_BIOME_VOLCANIC)))
 			CHECKF(biomes[b] > 10, "seed %u %d km biome %s: %d", w->seed, w->km,
 				world_biome_name((F3DSBiome)b), biomes[b]);
 	/* The sea all around. */
@@ -547,7 +550,7 @@ static void check_props(F3DSWorld *w)
 	CHECKF(mostRails < PROPS_RAIL_MAX, "%d", mostRails);
 	CHECK(rails > 200);
 	for (int k = 0; k < F3DS_PROP_COUNT; ++k)
-		if (k != F3DS_PROP_GARAGE && k != F3DS_PROP_STATION) /* only on a career island, see test_garages */
+		if (k != F3DS_PROP_GARAGE && k != F3DS_PROP_STATION && k != F3DS_PROP_CACTUS) /* career island: test_garages; cactus: big island, test_climates */
 			CHECKF(kinds[k] > 0, "prop kind %d", k);
 	CHECKF(blocked == 0, "%d obstacles on a road", blocked);
 	CHECKF(railsOnRoad == 0, "%d rails on a road", railsOnRoad);
@@ -623,6 +626,48 @@ static void check_props(F3DSWorld *w)
 	check_plants(w);
 }
 
+/* The climates of a big island: cacti in the desert, pines in the taiga, rocks on the volcano. */
+static void test_climates(void)
+{
+	static F3DSWorld w;
+	static F3DSSector sector;
+	CHECK(world_generate(&w, 3u, 3u, 24, NULL, NULL));
+	int cacti = 0, taigaPines = 0, lavaRocks = 0, other = 0, checked[3] = { 0, 0, 0 };
+	for (int sz = 0; sz < w.sectors; ++sz)
+		for (int sx = 0; sx < w.sectors; ++sx) {
+			const float cx = ((float)sx + 0.5f) * WORLD_SECTOR - w.half, cz = ((float)sz + 0.5f) * WORLD_SECTOR - w.half;
+			const F3DSBiome b = world_biome(&w, cx, cz);
+			const int which = b == F3DS_BIOME_DESERT ? 0 : b == F3DS_BIOME_TAIGA ? 1 : b == F3DS_BIOME_VOLCANIC ? 2 : -1;
+			if (which < 0 || checked[which] >= 12)
+				continue;
+			++checked[which];
+			props_build(&w, sx, sz, &sector);
+			for (int i = 0; i < sector.propCount; ++i) {
+				const F3DSProp *p = &sector.props[i];
+				const F3DSBiome here = world_biome(&w, p->x, p->z);
+				if (here == F3DS_BIOME_DESERT && p->kind == F3DS_PROP_CACTUS)
+					++cacti;
+				else if (here == F3DS_BIOME_TAIGA && p->kind == F3DS_PROP_PINE)
+					++taigaPines;
+				else if (here == F3DS_BIOME_VOLCANIC && p->kind == F3DS_PROP_ROCK)
+					++lavaRocks;
+				else if (p->kind == F3DS_PROP_CACTUS && here != F3DS_BIOME_DESERT)
+					++other;
+			}
+		}
+	CHECKF(checked[0] > 0 && checked[1] > 0 && checked[2] > 0, "sectors %d %d %d", checked[0], checked[1], checked[2]);
+	CHECKF(cacti > 20 && taigaPines > 200 && lavaRocks > 20, "cacti %d pines %d rocks %d", cacti, taigaPines, lavaRocks);
+	CHECKF(other * 10 <= cacti, "%d cacti outside the desert", other); /* the edge of a biome wanders */
+	/* Sand in the desert, rock on the volcano, nothing smooth about either. */
+	for (int c = 0; c < w.bn * w.bn; c += 97) {
+		const float x = (float)(c % w.bn) * w.biomeCell - w.half, z = (float)(c / w.bn) * w.biomeCell - w.half;
+		if (w.biome[c] == F3DS_BIOME_DESERT)
+			CHECK(world_surface(&w, x, z) == F3DS_SURFACE_SAND || world_road_nearest(&w, x, z, 6.0f, &(F3DSRoadHit){0}) ||
+				world_water_level(&w, x, z) != WORLD_DRY);
+	}
+	world_free(&w);
+}
+
 void test_island(void)
 {
 	static F3DSWorld w, other;
@@ -676,6 +721,7 @@ void test_island(void)
 			world_free(&w);
 		}
 	}
+	test_climates();
 	/* A size out of range is brought back in it. */
 	CHECK(world_generate(&w, 5u, 5u, 99, NULL, NULL) && w.km == WORLD_KM_MAX);
 	world_free(&w);

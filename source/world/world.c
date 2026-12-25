@@ -366,7 +366,9 @@ F3DSSurface world_surface_at(const F3DSWorld *w, float x, float z, float refY)
 	switch (world_biome(w, x, z)) {
 	case F3DS_BIOME_BEACH:
 	case F3DS_BIOME_OCEAN:
+	case F3DS_BIOME_DESERT:
 		return F3DS_SURFACE_SAND;
+	case F3DS_BIOME_VOLCANIC:
 	case F3DS_BIOME_ROCK:
 	case F3DS_BIOME_SNOW:
 	case F3DS_BIOME_LAKE:
@@ -387,7 +389,7 @@ const char *world_biome_name(F3DSBiome b)
 	static const char *names[F3DS_BIOME_COUNT] = {
 		"Océan", "Plage", "Littoral", "Plaine", "Campagne", "Forêt", "Bambouseraie",
 		"Hauts plateaux", "Rochers", "Neiges", "Lac", "Rivière", "Village", "Ville",
-		"Industrie"
+		"Industrie", "Désert", "Taïga", "Volcan"
 	};
 	return names[(unsigned)b < F3DS_BIOME_COUNT ? b : 0];
 }

@@ -34,7 +34,7 @@
 #define WORLD_ROAD_MAX 1200
 #define WORLD_ROAD_SPACING 8.0f
 #define WORLD_ROAD_CELL 64.0f
-#define WORLD_SITE_MAX 64
+#define WORLD_SITE_MAX 80
 #define WORLD_BUILDING_LIMIT 9600
 #define WORLD_FALL_MAX 48
 #define WORLD_RAMP_MAX 24
@@ -67,6 +67,9 @@ typedef enum {
 	F3DS_BIOME_VILLAGE,
 	F3DS_BIOME_CITY,
 	F3DS_BIOME_INDUSTRY,
+	F3DS_BIOME_DESERT,      /* big islands only: sand, rocks, cacti */
+	F3DS_BIOME_TAIGA,       /* big islands only: cold pine woods in the north */
+	F3DS_BIOME_VOLCANIC,    /* big islands only: black rock around a volcano, glowing veins */
 	F3DS_BIOME_COUNT
 } F3DSBiome;
 

@@ -106,6 +106,8 @@ static float cover_of(const F3DSWorld *w, F3DSBiome biome, float x, float z)
 		return 1.0f - ramp01(noise2(w->seed ^ 0xC1EA4u, x / 83.0f, z / 83.0f), 0.34f, 0.46f);
 	case F3DS_BIOME_BAMBOO:
 		return 1.0f - ramp01(noise2(w->seed ^ 0xC1EA4u, x / 61.0f, z / 61.0f), 0.44f, 0.52f);
+	case F3DS_BIOME_TAIGA:
+		return 1.0f - ramp01(noise2(w->seed ^ 0xC1EA5u, x / 97.0f, z / 97.0f), 0.30f, 0.44f);
 	case F3DS_BIOME_PLAIN:
 		return ramp01(noise2(w->seed ^ 0x960BEu, x / 67.0f, z / 67.0f), 0.28f, 0.40f);
 	case F3DS_BIOME_COAST:
@@ -235,6 +237,14 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 		dense = cover >= 0.99f;
 		break;
 	}
+	case F3DS_BIOME_TAIGA: {
+		static const Mix grove[MIXES] = { { F3DS_PROP_PINE, 88 }, { F3DS_PROP_BUSH, 8 }, { F3DS_PROP_ROCK, 4 } };
+		static const Mix open[MIXES] = { { F3DS_PROP_BUSH, 55 }, { F3DS_PROP_ROCK, 25 }, { F3DS_PROP_PINE, 20 } };
+		density = cover > 0.0f ? 0.10f + 0.70f * cover : 0.020f;
+		kind = choose(cover > 0.0f ? grove : open, pick);
+		dense = cover >= 0.99f;
+		break;
+	}
 	case F3DS_BIOME_SNOW: {
 		static const Mix grove[MIXES] = { { F3DS_PROP_PINE, 92 }, { F3DS_PROP_ROCK, 8 } };
 		static const Mix open[MIXES] = { { F3DS_PROP_ROCK, 72 }, { F3DS_PROP_PINE, 28 } };
@@ -251,11 +261,13 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 			[F3DS_BIOME_VILLAGE] = { { F3DS_PROP_SAKURA, 55 }, { F3DS_PROP_BUSH, 45 } },
 			[F3DS_BIOME_CITY] = { { F3DS_PROP_SAKURA, 50 }, { F3DS_PROP_BUSH, 50 } },
 			[F3DS_BIOME_INDUSTRY] = { { F3DS_PROP_BUSH, 60 }, { F3DS_PROP_ROCK, 40 } },
+			[F3DS_BIOME_DESERT] = { { F3DS_PROP_CACTUS, 30 }, { F3DS_PROP_BUSH, 25 }, { F3DS_PROP_ROCK, 45 } },
+			[F3DS_BIOME_VOLCANIC] = { { F3DS_PROP_ROCK, 100 } },
 		};
 		static const float spread[F3DS_BIOME_COUNT] = {
 			[F3DS_BIOME_BEACH] = 0.018f, [F3DS_BIOME_ROCK] = 0.040f, [F3DS_BIOME_LAKE] = 0.020f,
 			[F3DS_BIOME_RIVER] = 0.024f, [F3DS_BIOME_VILLAGE] = 0.060f, [F3DS_BIOME_CITY] = 0.012f,
-			[F3DS_BIOME_INDUSTRY] = 0.008f,
+			[F3DS_BIOME_INDUSTRY] = 0.008f, [F3DS_BIOME_DESERT] = 0.016f, [F3DS_BIOME_VOLCANIC] = 0.045f,
 		};
 		density = spread[biome];
 		if (density > 0.0f)
@@ -318,7 +330,7 @@ static bool grow(const F3DSWorld *w, float x, float z, F3DSRng *r, F3DSProp *out
 		(uint16_t)(F3DS_PROP_PLANT | (dense ? F3DS_PROP_DENSE : 0)) };
 	/* Only snow pines come in a white variant. */
 	if (kind == F3DS_PROP_PINE && biome != F3DS_BIOME_SNOW)
-		out->variant = 0;
+		out->variant = biome == F3DS_BIOME_TAIGA && other > 0.72f ? 1 : 0;
 	return true;
 }
 
@@ -549,6 +561,9 @@ static int wreck_group(F3DSBiome b)
 	case F3DS_BIOME_PLAIN: case F3DS_BIOME_FARM: return WG_PLAIN;
 	case F3DS_BIOME_FOREST: case F3DS_BIOME_BAMBOO: return WG_FOREST;
 	case F3DS_BIOME_HIGHLAND: case F3DS_BIOME_ROCK: case F3DS_BIOME_SNOW: return WG_MOUNTAIN;
+	case F3DS_BIOME_DESERT: return WG_PLAIN;
+	case F3DS_BIOME_TAIGA: return WG_FOREST;
+	case F3DS_BIOME_VOLCANIC: return WG_MOUNTAIN;
 	case F3DS_BIOME_VILLAGE: return WG_VILLAGE;
 	case F3DS_BIOME_CITY: return WG_CITY;
 	case F3DS_BIOME_INDUSTRY: return WG_INDUSTRY;
@@ -795,6 +810,7 @@ bool props_collider(const F3DSProp *p, F3DSCollider *out)
 		height = 1.2f * p->scale;
 		material = F3DS_MATTER_STONE;
 		break;
+	case F3DS_PROP_CACTUS: radius = 0.35f * p->scale; height = 2.6f * p->scale; material = F3DS_MATTER_WOOD; break;
 	case F3DS_PROP_HAY: radius = 0.75f * p->scale; height = 1.3f; material = F3DS_MATTER_WOOD; break;
 	case F3DS_PROP_LAMP: radius = 0.18f; height = 7.0f; material = F3DS_MATTER_METAL; break;
 	case F3DS_PROP_POLE: radius = 0.20f; height = 8.0f; material = F3DS_MATTER_METAL; break;
@@ -969,7 +985,8 @@ bool props_cliff_cell(const F3DSWorld *w, float xa, float za, F3DSCliffCell *out
 	if (h % 5u > 2u)
 		return false;
 	const F3DSBiome bio = world_biome(w, xa + CLIFF_STEP * 0.5f, za + CLIFF_STEP * 0.5f);
-	if (bio != F3DS_BIOME_ROCK && bio != F3DS_BIOME_HIGHLAND && bio != F3DS_BIOME_SNOW && bio != F3DS_BIOME_COAST)
+	if (bio != F3DS_BIOME_ROCK && bio != F3DS_BIOME_HIGHLAND && bio != F3DS_BIOME_SNOW && bio != F3DS_BIOME_COAST &&
+	    bio != F3DS_BIOME_VOLCANIC && bio != F3DS_BIOME_DESERT)
 		return false;
 	const float xb = xa + CLIFF_STEP, zb = za + CLIFF_STEP;
 	const float y00 = world_height(w, xa, za), y10 = world_height(w, xb, za),

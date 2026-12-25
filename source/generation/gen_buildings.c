@@ -234,6 +234,9 @@ static bool along_street(F3DSGen *g, F3DSRng *r, const F3DSSite *s, const F3DSRo
 		hx = rng_range(r, 6.5f, 8.5f);
 		hz = rng_range(r, 6.5f, 8.5f);
 		height = rng_range(r, 28.0f, 62.0f);
+		/* The heart of a big city reaches higher. */
+		if (d < 0.22f && s->radius >= 390.0f && g->w->km > WORLD_STRIDE_KM)
+			height *= rng_range(r, 1.25f, 1.9f);
 		break;
 	case F3DS_BUILD_BLOCK:
 		hx = rng_range(r, 6.0f, 8.5f);

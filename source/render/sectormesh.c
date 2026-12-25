@@ -40,18 +40,29 @@ static const F3DSColor biomeColour[F3DS_BIOME_COUNT] = {
 	[F3DS_BIOME_VILLAGE] = { 0.55f, 0.55f, 0.30f },
 	[F3DS_BIOME_CITY] = { 0.60f, 0.59f, 0.58f },
 	[F3DS_BIOME_INDUSTRY] = { 0.52f, 0.47f, 0.42f },
+	[F3DS_BIOME_DESERT] = { 0.84f, 0.67f, 0.40f },
+	[F3DS_BIOME_TAIGA] = { 0.27f, 0.38f, 0.27f },
+	[F3DS_BIOME_VOLCANIC] = { 0.17f, 0.14f, 0.13f },
 };
 
 static const float biomeRock[F3DS_BIOME_COUNT] = {
 	[F3DS_BIOME_HIGHLAND] = 0.18f, [F3DS_BIOME_ROCK] = 0.85f, [F3DS_BIOME_SNOW] = 0.25f,
 	[F3DS_BIOME_LAKE] = 0.35f, [F3DS_BIOME_RIVER] = 0.45f, [F3DS_BIOME_CITY] = 0.30f,
-	[F3DS_BIOME_INDUSTRY] = 0.45f,
+	[F3DS_BIOME_INDUSTRY] = 0.45f, [F3DS_BIOME_DESERT] = 0.22f, [F3DS_BIOME_TAIGA] = 0.10f,
+	[F3DS_BIOME_VOLCANIC] = 0.80f,
 };
 
 static F3DSColor biome_at(const F3DSWorld *w, float x, float z, float *rock)
 {
 	const F3DSBiome b = world_biome(w, x, z);
 	*rock = biomeRock[b];
+	if (b == F3DS_BIOME_VOLCANIC) {
+		/* Cooled lava flows: thin glowing veins in the black rock. */
+		const float vein = fabsf(noise2(w->seed ^ 0x1A7Au, x / 23.0f, z / 23.0f)) +
+			0.5f * fabsf(noise2(w->seed ^ 0x1A7Bu, x / 9.0f, z / 9.0f));
+		const F3DSColor rockBlack = biomeColour[b];
+		return vein < 0.07f ? RGBF(1.00f, 0.38f, 0.06f) : vein < 0.13f ? RGBF(0.55f, 0.20f, 0.08f) : rockBlack;
+	}
 	if (b != F3DS_BIOME_FARM)
 		return biomeColour[b];
 	/* A patchwork of fields. */
@@ -1593,6 +1604,8 @@ static void foliage_prepare(Build *c)
 		if ((tree && !(p->flags & F3DS_PROP_DENSE)) || p->kind == F3DS_PROP_ROCK ||
 		    p->kind == F3DS_PROP_CAR || p->kind == F3DS_PROP_HAY)
 			after += 6u;
+		else if (p->kind == F3DS_PROP_CACTUS)
+			after += 90u;
 		else if (p->kind == F3DS_PROP_LAMP)
 			after += 18u;
 	}
@@ -1718,7 +1731,7 @@ static bool grass_ground(F3DSBiome b)
 {
 	switch (b) {
 	case F3DS_BIOME_COAST: case F3DS_BIOME_PLAIN: case F3DS_BIOME_FARM: case F3DS_BIOME_FOREST:
-	case F3DS_BIOME_HIGHLAND: case F3DS_BIOME_VILLAGE:
+	case F3DS_BIOME_HIGHLAND: case F3DS_BIOME_VILLAGE: case F3DS_BIOME_TAIGA:
 		return true;
 	default:
 		return false;
@@ -1881,7 +1894,7 @@ static void boulder(Build *c, float x, float y, float z, float s, float yaw, uin
 	const F3DSBiome biome = c->w ? world_biome(c->w, x, z) : F3DS_BIOME_ROCK;
 	const bool snow = biome == F3DS_BIOME_SNOW;
 	const bool damp = biome == F3DS_BIOME_FOREST || biome == F3DS_BIOME_BAMBOO || biome == F3DS_BIOME_COAST ||
-		biome == F3DS_BIOME_PLAIN || biome == F3DS_BIOME_RIVER || biome == F3DS_BIOME_LAKE;
+		biome == F3DS_BIOME_PLAIN || biome == F3DS_BIOME_RIVER || biome == F3DS_BIOME_LAKE || biome == F3DS_BIOME_TAIGA;
 	const float tone = rng_range(&r, 0.88f, 1.08f);
 	const F3DSColor grey = RGBF(0.50f * tone, 0.47f * tone, 0.43f * tone);
 	const F3DSColor crown = snow ? RGBF(0.94f, 0.96f, 1.0f) :
@@ -2169,7 +2182,7 @@ static void part_solid(Build *c)
 		const bool wanted = p->kind == F3DS_PROP_ROCK ? fine || p->scale > 1.1f :
 			p->kind == F3DS_PROP_BOAT || (fine && (p->kind == F3DS_PROP_HAY ||
 			p->kind == F3DS_PROP_LAMP || p->kind == F3DS_PROP_POLE || p->kind == F3DS_PROP_SIGN ||
-			p->kind == F3DS_PROP_VENDING));
+			p->kind == F3DS_PROP_VENDING || p->kind == F3DS_PROP_CACTUS));
 		if (!wanted)
 			continue;
 		c->b->sun = sector_sun_visibility(c->w, p->x, p->y + 2.0f, p->z, c->sun);
@@ -2195,6 +2208,21 @@ static void part_solid(Build *c)
 				detail_spent(c, start);
 			}
 			break;
+		case F3DS_PROP_CACTUS: {
+			/* A ribbed trunk with an arm on each side. */
+			const F3DSColor green = RGBF(0.22f, 0.45f, 0.24f);
+			const float s = p->scale;
+			mb_cylinder(c->b, fvec3(o.x, o.y - 0.1f, o.z), 0.30f * s, 0.26f * s, 2.6f * s, 6, green, true);
+			mb_beam(c->b, fvec3(o.x + l.x * 0.25f * s, o.y + 1.2f * s, o.z + l.z * 0.25f * s),
+				fvec3(o.x + l.x * 0.95f * s, o.y + 1.4f * s, o.z + l.z * 0.95f * s), 0.15f * s, green);
+			mb_beam(c->b, fvec3(o.x + l.x * 0.95f * s, o.y + 1.4f * s, o.z + l.z * 0.95f * s),
+				fvec3(o.x + l.x * 0.95f * s, o.y + 2.2f * s, o.z + l.z * 0.95f * s), 0.14f * s, green);
+			mb_beam(c->b, fvec3(o.x - l.x * 0.25f * s, o.y + 1.7f * s, o.z - l.z * 0.25f * s),
+				fvec3(o.x - l.x * 0.85f * s, o.y + 1.9f * s, o.z - l.z * 0.85f * s), 0.14f * s, green);
+			mb_beam(c->b, fvec3(o.x - l.x * 0.85f * s, o.y + 1.9f * s, o.z - l.z * 0.85f * s),
+				fvec3(o.x - l.x * 0.85f * s, o.y + 2.5f * s, o.z - l.z * 0.85f * s), 0.13f * s, green);
+			break;
+		}
 		case F3DS_PROP_HAY:
 			mb_cylinder(c->b, fvec3(o.x, o.y - 0.15f, o.z), 0.75f * p->scale, 0.70f * p->scale, 1.35f, 7,
 				RGBF(0.88f, 0.70f, 0.25f), true);
@@ -2335,6 +2363,8 @@ static void part_shadow(Build *c)
 			blob_shadow(c, p->x, p->z, 2.6f, 0.3f, 0.9f);
 		} else if (p->kind == F3DS_PROP_HAY) {
 			blob_shadow(c, p->x, p->z, 1.2f, 0.2f, 1.1f);
+		} else if (p->kind == F3DS_PROP_CACTUS) {
+			blob_shadow(c, p->x, p->z, 1.0f * p->scale, 0.2f, 1.0f);
 		}
 	}
 }
@@ -2561,10 +2591,11 @@ void far_mesh_build_season(const F3DSWorld *w, FVec3 sun, int seasonStage, F3DSV
 				/* Tree tops, seen from above. */
 				const F3DSBiome biome = world_biome(w, x, z);
 				F3DSColor tops = biome == F3DS_BIOME_SNOW ? RGBF(0.34f, 0.46f, 0.46f) :
-					biome == F3DS_BIOME_BAMBOO ? RGBF(0.34f, 0.48f, 0.14f) : RGBF(0.13f, 0.28f, 0.09f);
+					biome == F3DS_BIOME_BAMBOO ? RGBF(0.34f, 0.48f, 0.14f) :
+					biome == F3DS_BIOME_TAIGA ? RGBF(0.10f, 0.24f, 0.14f) : RGBF(0.13f, 0.28f, 0.09f);
 				if (seasonal) {
 					const F3DSColor bare = RGBF(0.30f, 0.26f, 0.22f), white = RGBF(0.88f, 0.90f, 0.94f);
-					const bool conifer = biome == F3DS_BIOME_SNOW || biome == F3DS_BIOME_HIGHLAND;
+					const bool conifer = biome == F3DS_BIOME_SNOW || biome == F3DS_BIOME_HIGHLAND || biome == F3DS_BIOME_TAIGA;
 					F3DSColor leafy = RGBF(tops.r * look.foliage[0], tops.g * look.foliage[1], tops.b * look.foliage[2]);
 					if (!conifer)
 						leafy = mix(leafy, bare, look.leafless);
