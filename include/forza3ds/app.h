@@ -119,6 +119,7 @@ typedef struct {
 	F3DSScenery scenery;       /* obstacles around the car */
 	F3DSMapImages map;
 	bool worldReady;
+	volatile int loadPercent;  /* 0..99 while the island loads in the background, -1 otherwise */
 	F3DSRoadNet net;           /* roads as a graph, for traffic and races */
 	bool netReady;
 	F3DSGps gps;               /* route to the destination picked on the map */

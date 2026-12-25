@@ -143,6 +143,7 @@ typedef struct {
 	float brakeTemp[4];        /* degrees C, discs */
 	float draft;               /* 0..1 slipstream, set by whoever knows the other cars */
 	float engineTemp;          /* degrees C, coolant */
+	float airSpeed;            /* m/s of the air against the body: speed and wind */
 	float engineHealth;        /* 0.2..1, burnt by overheating */
 	float tirePressure[4];     /* 0..1 of the working pressure; a puncture lets it go */
 	float wheelAir[4];         /* s each wheel has been off the ground */

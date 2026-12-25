@@ -109,3 +109,24 @@ void weather_set_climate(F3DSWeather *w, float showerK, float strengthK, float f
 	w->fogK = isfinite(fogK) ? clampf(fogK, 0.0f, 2.5f) : 1.0f;
 	w->cloudBase = isfinite(cloudBase) ? clampf(cloudBase, 0.0f, 0.4f) : 0.0f;
 }
+
+/* Smooth value noise on a time axis: 0..1. */
+static float slow(uint32_t seed, uint32_t salt, float t)
+{
+	const float f = floorf(t);
+	const float u = t - f, k = u * u * (3.0f - 2.0f * u);
+	const uint32_t i = (uint32_t)(int32_t)f;
+	return unit(mix(seed + salt, i)) * (1.0f - k) + unit(mix(seed + salt, i + 1u)) * k;
+}
+
+void weather_wind(const F3DSWeather *w, uint32_t seed, float *windX, float *windZ)
+{
+	/* A breeze of 1 to 5 m/s that turns over about ten minutes. */
+	const float angle = 6.2831853f * slow(seed, 0x51u, w->clock / 600.0f);
+	float speed = 1.0f + 4.0f * slow(seed, 0x52u, w->clock / 420.0f);
+	/* Storms blow harder, in gusts of a few seconds. */
+	speed += w->rain * 5.0f;
+	speed *= 1.0f + 0.35f * (slow(seed, 0x53u, w->clock / 3.0f) - 0.5f) * (0.4f + w->rain);
+	*windX = cosf(angle) * speed;
+	*windZ = sinf(angle) * speed;
+}

@@ -15,6 +15,8 @@ typedef struct {
 	float (*water)(const void *ctx, float x, float z);
 	/* How wet the ground is, 0 dry .. 1 soaked: rain takes grip away. */
 	float wet;
+	/* The wind over the ground, m/s in world axes (0 without). */
+	float windX, windZ;
 } F3DSGround;
 
 /* Largest road wheel angle the controls ask for at a speed (m/s). Depends on

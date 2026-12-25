@@ -201,6 +201,49 @@ static void tires_and_temperature(void)
 	CHECK(s.car.tireTemp[0] < aero_tire_optimum(F3DS_TIRE_SEMISLICK));
 }
 
+static float flat_height(const void *ctx, float x, float z) { (void)ctx; (void)x; (void)z; return 0.0f; }
+static F3DSSurface flat_surface(const void *ctx, float x, float z) { (void)ctx; (void)x; (void)z; return F3DS_SURFACE_ASPHALT; }
+
+/* The air against the body is what cools: a headwind cools more than a tailwind, a car at
+ * speed runs cooler than one at a standstill, and wind slows or helps the car. */
+static void wind_cooling(void)
+{
+	float tire[2], engine[2], speedAfter[2];
+	for (int k = 0; k < 2; ++k) {
+		F3DSGround g = { .height = flat_height, .surface = flat_surface };
+		g.windZ = k == 0 ? -20.0f : 20.0f;   /* the car drives along +z: first a headwind, then a tailwind */
+		Rig r = rig(0);
+		physics_set_speed(&r.def, &r.car, 30.0f);
+		for (int i = 0; i < 4; ++i) {
+			r.car.tireTemp[i] = 120.0f;
+			r.car.brakeTemp[i] = 300.0f;
+		}
+		r.car.engineTemp = 100.0f;
+		r.in.throttle = 0.35f;
+		for (int i = 0; i < 60 * 20; ++i) {
+			physics_step(&r.def, &r.car, &r.in, &g, DT);
+			r.in.gearUp = r.in.gearDown = 0;
+		}
+		tire[k] = r.car.tireTemp[0];
+		engine[k] = r.car.engineTemp;
+		speedAfter[k] = r.car.speed;
+	}
+	CHECKF(tire[0] < tire[1] - 0.5f, "tires %f (head) vs %f (tail)", tire[0], tire[1]);
+	CHECKF(engine[0] < engine[1], "engine %f (head) vs %f (tail)", engine[0], engine[1]);
+	CHECKF(speedAfter[0] < speedAfter[1], "speed %f (head) vs %f (tail)", speedAfter[0], speedAfter[1]);
+	/* Standing still with the engine hot: cooler when moving on. */
+	Rig a = rig(0), b = rig(0);
+	a.car.engineTemp = b.car.engineTemp = 105.0f;
+	physics_set_speed(&b.def, &b.car, 40.0f);
+	a.in.throttle = b.in.throttle = 0.2f;
+	a.in.brake = 1.0f;
+	for (int i = 0; i < 60 * 15; ++i) {
+		step(&a);
+		step(&b);
+	}
+	CHECKF(b.car.engineTemp < a.car.engineTemp, "%f (moving) vs %f (standing)", b.car.engineTemp, a.car.engineTemp);
+}
+
 static void engine_heat(void)
 {
 	CHECK(aero_engine_thermal_power(90.0f, 1.0f) > 0.999f);
@@ -311,6 +354,7 @@ void test_aero(void)
 	brakes_heat_and_fade();
 	tires_and_temperature();
 	engine_heat();
+	wind_cooling();
 	punctures();
 	suspension_shape();
 }

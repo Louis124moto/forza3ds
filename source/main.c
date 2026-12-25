@@ -52,6 +52,64 @@ static void loading_progress(void *user, int percent, const char *step)
 	gfxScreenSwapBuffers(GFX_BOTTOM, false);
 }
 
+/* The island is made on another core while the menus are up. */
+#define LOADER_STACK (256 * 1024)
+static Thread s_loader;
+static volatile bool s_loaderDone, s_loaderOk;
+static volatile int s_loaderPercent;
+
+static void background_progress(void *user, int percent, const char *step)
+{
+	(void)user;
+	(void)step;
+	s_loaderPercent = percent;
+}
+
+static void loader_thread(void *arg)
+{
+	(void)arg;
+	s_loaderOk = app_load_world(&s_app, background_progress, NULL);
+	s_loaderDone = true;
+}
+
+static bool loader_start(bool isNew3DS)
+{
+	s_loaderDone = s_loaderOk = false;
+	s_loaderPercent = 0;
+	s_app.loadPercent = 0;
+	s32 priority = 0x30;
+	svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+	/* Core 3 is free on a New 3DS (2 builds the sectors); an Old 3DS shares the system core. */
+	s_loader = threadCreate(loader_thread, NULL, LOADER_STACK, priority + 1, isNew3DS ? 3 : 1, false);
+	if (!s_loader)
+		s_app.loadPercent = -1;
+	return s_loader != NULL;
+}
+
+static void loader_join(void)
+{
+	if (!s_loader)
+		return;
+	threadJoin(s_loader, U64_MAX);
+	threadFree(s_loader);
+	s_loader = NULL;
+	s_app.loadPercent = -1;
+}
+
+/* Screens that work without the island: menus, garage, atelier, settings. */
+static bool screen_without_island(int screen)
+{
+	switch (screen) {
+	case F3DS_SCREEN_MAIN: case F3DS_SCREEN_CARS: case F3DS_SCREEN_WORKSHOP:
+	case F3DS_SCREEN_WORKSHOP_PAGE: case F3DS_SCREEN_SETTINGS: case F3DS_SCREEN_AIDS:
+	case F3DS_SCREEN_ISLAND: case F3DS_SCREEN_MODELS: case F3DS_SCREEN_WHEELS:
+	case F3DS_SCREEN_ENGINES: case F3DS_SCREEN_CONFIRM_QUIT:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static bool load_island(void)
 {
 	/* The sector builder must not read the island being replaced. */
@@ -136,7 +194,11 @@ int main(void)
 
 	aptHookCookie hook;
 	aptHook(&hook, apt_hook, NULL);
-	bool failed = !load_island();
+	/* The menus come up at once; the island loads behind them (or here if no thread). */
+	bool failed = false;
+	const bool background = loader_start(platform.isNew3DS);
+	if (!background)
+		failed = !load_island();
 
 	u64 previous = svcGetSystemTick();
 	uint32_t drawnRevision = 0;
@@ -157,6 +219,34 @@ int main(void)
 		app_update(&s_app, &raw, elapsed);
 		if (s_app.quit)
 			break;
+		if (s_loader) {
+			const int percent = s_loaderPercent;
+			if (s_loaderDone) {
+				loader_join();
+				if (!s_loaderOk) {
+					failed = true;
+					break;
+				}
+				previous = svcGetSystemTick();
+				drawnRevision = 0;
+			} else if (!screen_without_island(s_app.screen) || s_app.loadPending) {
+				/* The island is needed now: wait for it, showing how far it is. */
+				while (!s_loaderDone && aptMainLoop()) {
+					loading_progress(NULL, s_loaderPercent, "Île en préparation");
+					svcSleepThread(100000000LL);
+				}
+				loader_join();
+				if (!s_loaderOk) {
+					failed = true;
+					break;
+				}
+				previous = svcGetSystemTick();
+				drawnRevision = 0;
+			} else if (percent != s_app.loadPercent) {
+				s_app.loadPercent = percent;
+				s_app.uiRevision++;
+			}
+		}
 		if (s_app.loadPending) {
 			failed = !load_island();
 			if (failed)
@@ -209,6 +299,12 @@ int main(void)
 	if (failed) {
 		engine_audio_pause(true);
 		fatal("Impossible de créer l'île\n(mémoire insuffisante).");
+	}
+	if (s_loader) {
+		/* Let the island finish: it is writing into the application. */
+		while (!s_loaderDone)
+			svcSleepThread(10000000LL);
+		loader_join();
 	}
 	app_shutdown(&s_app);
 	aptUnhook(&hook);

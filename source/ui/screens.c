@@ -79,6 +79,11 @@ static void draw_main(F3DSCanvas *c, const F3DSApp *app)
 	canvas_text(c, 18, 128, 1, C_TEXT, "Mode Libre : toutes les voitures,");
 	canvas_text(c, 18, 140, 1, C_TEXT, "atelier complet, sans économie.");
 	canvas_text(c, 18, 160, 1, C_DIM, "SELECT : carte de l'île");
+	if (app->loadPercent >= 0 && app->loadPercent < 100) {
+		char buf[48];
+		snprintf(buf, sizeof(buf), "Île en préparation : %d %%", app->loadPercent);
+		canvas_text(c, 18, 180, 1, C_CYAN, buf);
+	}
 }
 
 static void car_row(const void *ctx, int row, char *out, int size)

@@ -110,6 +110,7 @@ void app_ground(const F3DSApp *app, F3DSGround *out)
 	out->surface = groundref_surface;
 	out->water = groundref_water;
 	out->wet = season_slick(&app->season, app->weather.wet);
+	weather_wind(&app->weather, island_seed(app), &out->windX, &out->windZ);
 }
 
 /* "level" is the height the car is dropped from: it picks the floor of a
@@ -313,6 +314,7 @@ static void models_load_saved(F3DSApp *app)
 void app_init(F3DSApp *app, const char *dataDir)
 {
 	memset(app, 0, sizeof(*app));
+	app->loadPercent = -1;
 	season_neutral(&app->season);
 	app->eventHour = -1.0f;
 	app->eventWeather = -1;
@@ -438,6 +440,8 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	if (app->netReady)
 		courses_build(&app->courses, &app->world, &app->net);
 	app->courseChoice = 0;
+	/* Another core may be looking: everything above is in place before the flag. */
+	__sync_synchronize();
 	app->worldReady = true;
 	app->worldRevision++;
 	weather_reset(&app->weather);

@@ -263,8 +263,37 @@ static void check_tunnels(const F3DSWorld *w)
 	CHECK(flagged == covered);
 }
 
+
+/* Driving along a wheel track beside the middle of a road: no steps, as there were
+ * on the inside of bends where two segments overlapped. */
+static void check_wheel_tracks(const F3DSWorld *w)
+{
+	int bad = 0, total = 0;
+	for (int s = 0; s + 1 < w->sampleCount; s += 3) {
+		const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
+		if ((a->flags & (F3DS_SAMPLE_LAST | F3DS_SAMPLE_TUNNEL | F3DS_SAMPLE_BRIDGE | F3DS_SAMPLE_JUNCTION)))
+			continue;
+		const float dx = b->x - a->x, dz = b->z - a->z, len = hypotf(dx, dz);
+		if (len < 1.0f)
+			continue;
+		for (int side = -1; side <= 1; side += 2) {
+			const float ox = -dz / len * 1.8f * (float)side, oz = dx / len * 1.8f * (float)side;
+			float prev = world_height(w, a->x + ox, a->z + oz);
+			for (float t = 0.5f; t <= len; t += 0.5f) {
+				const float h = world_height(w, a->x + dx * t / len + ox, a->z + dz * t / len + oz);
+				const float slope = fabsf(b->y - a->y) / len * 0.5f;
+				++total;
+				bad += fabsf(h - prev) > slope + 0.05f;
+				prev = h;
+			}
+		}
+	}
+	CHECKF(bad * 2000 <= total, "seed %u %d km: %d of %d steps in the wheel tracks", w->seed, w->km, bad, total);
+}
+
 static void check_island(const F3DSWorld *w)
 {
+	check_wheel_tracks(w);
 	/* What grows with the island: past 12 km, content grows more slowly than the area. */
 	const int e = w->km <= 12 ? w->km : 12 + (w->km - 12) / 3;
 	check_tunnels(w);

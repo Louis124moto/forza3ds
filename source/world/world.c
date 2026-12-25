@@ -208,8 +208,11 @@ float world_height_at(const F3DSWorld *w, float x, float z, float refY)
 	}
 	float sum = 0.0f, weight = 0.0f, cover = 0.0f;
 	/* One candidate per stretch of road (segments of a cell are listed in
-	 * order), blended so that junctions have no step. */
+	 * order). Inside a bend the nearest segments of a stretch overlap and give
+	 * different heights, which would make steps: their heights are blended by
+	 * distance, so that the surface is continuous. */
 	F3DSRoadHit best = { .sample = -1 };
+	float bestY = 0.0f, blend = 0.0f, blendY = 0.0f;
 	int previous = -2;
 	for (uint32_t k = w->cellStart[c]; k <= w->cellStart[c + 1]; ++k) {
 		const bool end = k == w->cellStart[c + 1];
@@ -219,17 +222,19 @@ float world_height_at(const F3DSWorld *w, float x, float z, float refY)
 				const bool bridge = w->samples[best.sample].flags &
 					w->samples[best.sample + 1].flags & F3DS_SAMPLE_BRIDGE;
 				/* A deck high above the ground has no shoulder to slide down. */
-				const float high = bridge ? clampf((best.y - ground - 0.5f) / 1.5f, 0.0f, 1.0f) : 0.0f;
+				const float y = blend > 0.0f ? blendY / blend : bestY;
+				const float high = bridge ? clampf((y - ground - 0.5f) / 1.5f, 0.0f, 1.0f) : 0.0f;
 				const float edge = lerpf(SHOULDER, 0.3f, high);
 				const float reach = best.half + edge - best.distance;
 				if (reach > 0.0f) {
 					const float q = reach * reach;
-					sum += best.y * q;
+					sum += y * q;
 					weight += q;
 					cover = fmaxf(cover, clampf(reach / edge, 0.0f, 1.0f));
 				}
 				best.sample = -1;
 			}
+			blend = blendY = 0.0f;
 		}
 		if (end)
 			break;
@@ -238,8 +243,17 @@ float world_height_at(const F3DSWorld *w, float x, float z, float refY)
 		project(w, s, x, z, &h);
 		if (w->samples[s].flags & F3DS_SAMPLE_TUNNEL)
 			continue;
-		if (h.distance < h.half + SHOULDER && (best.sample < 0 || h.distance < best.distance))
-			best = h;
+		if (h.distance < h.half + SHOULDER) {
+			const float fade = clampf((h.half + SHOULDER - h.distance) * 0.5f, 0.0f, 1.0f);
+			const float d2 = h.distance * h.distance + 0.25f;
+			const float q = fade / (d2 * d2 * d2);
+			blend += q;
+			blendY += q * h.y;
+			if (best.sample < 0 || h.distance < best.distance) {
+				best = h;
+				bestY = h.y;
+			}
+		}
 	}
 	const float deck = weight > 0.0f ? lerpf(ground, sum / weight, cover) : ground;
 	const float ramp = world_ramp_height(w, x, z);

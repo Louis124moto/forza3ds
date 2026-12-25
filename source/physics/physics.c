@@ -410,7 +410,8 @@ static Drive powertrain(const F3DSVehicleDef *d, F3DSVehicleState *s, float peda
 			s->rpm * (2.0f * F3DS_PI / 60.0f);
 		const float waste = d->engineType == F3DS_ENGINE_ELECTRIC ? 0.22f : 0.5f;
 		const float heat = waste * mech + 0.06f * ref;
-		const float flow = 0.8f + 0.2f * fminf(fabsf(s->speed), 30.0f) / 30.0f;
+		/* A fan at a standstill; at speed the air rams through the radiator. */
+		const float flow = 0.7f + 0.9f * sqrtf(fminf(s->airSpeed, 60.0f) / 60.0f);
 		const float radiator = 0.3f + 0.7f * damage_engine(s);
 		const float cooling = 0.0082f * ref * flow * radiator * aero_thermostat(s->engineTemp);
 		s->engineTemp += dt * (heat - cooling * (s->engineTemp - aero_ambient(s->wet))) / (0.4f * ref);
@@ -669,7 +670,7 @@ static void tires(const Model *m, const F3DSVehicleDef *d, F3DSVehicleState *s,
 		float omega = before;
 		/* Tread and discs lose heat to the air, faster the faster it flows. */
 		const float massScale = d->mass * (1.0f / 1300.0f);
-		const float flow = fminf(travelSpeed, 90.0f);
+		const float flow = fminf(s->airSpeed, 90.0f);
 		const float ambient = aero_ambient(s->wet);
 		s->tireTemp[i] -= dt * (s->tireTemp[i] - ambient) * massScale *
 			(TIRE_COOL_BASE + TIRE_COOL_FLOW * flow) / (TIRE_HEAT_CAPACITY * massScale);
@@ -904,6 +905,8 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 	F3DSBasis b = quat_basis(s->orient);
 	FVec3 com = fvec3_add(s->pos, basis_to_world(&b, m->com));
 	FVec3 vel = fvec3(s->vx, s->vy, s->vz);
+	const FVec3 air = fvec3(vel.x - (g ? g->windX : 0.0f), vel.y, vel.z - (g ? g->windZ : 0.0f));
+	s->airSpeed = fvec3_len(air);
 	const FVec3 spin = basis_to_world(&b, s->omega);
 	const float u = fvec3_dot(vel, b.z), side = fvec3_dot(vel, b.x);
 
@@ -966,14 +969,15 @@ static void substep(const F3DSVehicleDef *d, F3DSVehicleState *s, const F3DSInpu
 
 	/* Air: thinner up high, thinner still in the wake of another car. */
 	const float speed = fvec3_len(vel);
+	const float airSpeed = s->airSpeed;
 	const float density = aero_air_density(s->pos.y);
 	const float wake = clampf(s->draft, 0.0f, 1.0f);
 	/* Downforce (negative for a body that lifts) grows with the square of
 	 * the speed. Pitching the nose down in braking loads the front wing and
 	 * unloads the rear; a wake starves the front first. */
-	const float df = aero_downforce(d, s, speed);
-	const float airDrag = aero_drag_coefficient(d, s, speed, dt);
-	acc.force = fvec3_sub(acc.force, fvec3_scale(vel, airDrag));
+	const float df = aero_downforce(d, s, airSpeed);
+	const float airDrag = aero_drag_coefficient(d, s, airSpeed, dt);
+	acc.force = fvec3_sub(acc.force, fvec3_scale(air, airDrag));
 	const float balance = clampf(d->aeroBalance - 4.0f * s->pitch - 0.12f * wake, 0.15f, 0.85f);
 	if (df != 0.0f) {
 		const FVec3 nose = fvec3_add(com, basis_to_world(&b,

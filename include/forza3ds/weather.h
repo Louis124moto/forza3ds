@@ -33,6 +33,10 @@ void weather_set_climate(F3DSWeather *w, float showerK, float strengthK, float f
 /* What the automatic mode wants for the fog at a time, 0..1: morning mist,
  * banks that last a few minutes. Never in the first slot. */
 float weather_fog_schedule(uint32_t seed, float clock);
+/* The wind at a time, m/s in world axes: a breeze that turns slowly, gusts, and
+ * more of both when it rains. Deterministic from the seed and the weather clock. */
+void weather_wind(const F3DSWeather *w, uint32_t seed, float *windX, float *windZ);
+
 /* How far one sees, 1 clear .. 0.1 : fog and heavy rain shorten it. */
 float weather_visibility(const F3DSWeather *w);
 
