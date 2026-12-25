@@ -113,7 +113,7 @@ static float lane_for(const F3DSTraffic *t, const F3DSTrafficCar *c)
 static float road_speed(const F3DSTraffic *t, const F3DSTrafficCar *c)
 {
 	const F3DSRoadSample *s = sample_at(t, c->road, (int)c->u);
-	float v = s->type == F3DS_ROAD_MAIN ? 22.0f : s->type == F3DS_ROAD_SECONDARY ? 16.0f : 11.0f;
+	float v = s->type == F3DS_ROAD_HIGHWAY ? 32.0f : s->type == F3DS_ROAD_MAIN ? 22.0f : s->type == F3DS_ROAD_SECONDARY ? 16.0f : 11.0f;
 	v *= c->cruise;
 	/* Bend: heading change over the next stretch. */
 	float x0, z0, x1, z1, x2, z2;

@@ -79,6 +79,7 @@ typedef enum {
 	F3DS_ROAD_STREET,
 	F3DS_ROAD_DIRT,
 	F3DS_ROAD_HIDDEN,
+	F3DS_ROAD_HIGHWAY,    /* four lanes between big cities, appended so older orders hold */
 	F3DS_ROAD_TYPE_COUNT
 } F3DSRoadType;
 
@@ -326,7 +327,11 @@ bool world_road_search(const F3DSWorld *w, float x, float z, F3DSRoadHit *hit);
 
 float road_half_width(int type);
 /* Height of the drawn road surface above the ground the wheels roll on. */
-static inline float road_deck_lift(int type) { return 0.09f + (F3DS_ROAD_HIDDEN - type) * 0.014f; }
+static inline float road_deck_lift(int type)
+{
+	return type == F3DS_ROAD_HIGHWAY ? 0.09f + (F3DS_ROAD_HIDDEN + 1) * 0.014f :
+		0.09f + (F3DS_ROAD_HIDDEN - type) * 0.014f;
+}
 /* The same at a point (decks and ramps), fading out just past the edges. */
 float world_deck_lift(const F3DSWorld *w, float x, float z);
 float world_deck_lift_at(const F3DSWorld *w, float x, float z, float refY);

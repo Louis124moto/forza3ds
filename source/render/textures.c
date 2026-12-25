@@ -482,13 +482,13 @@ static void road_column(Image *im, int column)
 			const float across = (i + 0.5f) / w;      /* 0 right edge .. 1 left edge */
 			const float along = (float)y / im->height; /* one repeat is 8 m */
 			/* Grains of about 13 x 25 cm on asphalt, square ones on tracks. */
-			const int grit = column >= F3DS_ROAD_DIRT ? 4 : 2;
+			const int grit = column >= F3DS_ROAD_DIRT && column != F3DS_ROAD_HIGHWAY ? 4 : 2;
 			const float speck = (random01(31, i / grit + column * 64, y) - 0.5f) * grain(im);
 			const float patch = (tile_fbm(32 + (uint32_t)column, across, along, 4, 3) - 0.5f) * grain(im);
 			/* Drawn asphalt is one flat tone: faint noise would only show as blocks. */
-			const float wear = flat(im) && column <= F3DS_ROAD_STREET ? 0.0f : 1.0f;
+			const float wear = flat(im) && (column <= F3DS_ROAD_STREET || column == F3DS_ROAD_HIGHWAY) ? 0.0f : 1.0f;
 			float r, g, b;
-			if (column <= F3DS_ROAD_STREET) {
+			if (column <= F3DS_ROAD_STREET || column == F3DS_ROAD_HIGHWAY) {
 				float s = 0.27f + wear * (speck * 0.09f + patch * 0.08f);
 				/* Darker wheel tracks. */
 				if (fabsf(across - 0.29f) < 0.07f || fabsf(across - 0.71f) < 0.07f)
@@ -542,10 +542,14 @@ static void road_column(Image *im, int column)
 					mr = mg = mb = 0.86f + speck * 0.12f;
 				if (column == F3DS_ROAD_MAIN && centre) {
 					mr = 0.93f; mg = 0.72f; mb = 0.18f;
-				} else if (column != F3DS_ROAD_MAIN && centre && along < 0.5f) {
+				} else if (column != F3DS_ROAD_MAIN && centre && (along < 0.5f || column == F3DS_ROAD_HIGHWAY)) {
 					mr = mg = mb = 0.84f + speck * 0.12f;
 				}
-				if ((line && column != F3DS_ROAD_STREET) || centre) {
+				const bool lane4 = column == F3DS_ROAD_HIGHWAY && along < 0.5f &&
+					(fabsf(across - 0.25f) < 0.014f || fabsf(across - 0.75f) < 0.014f);
+				if (lane4)
+					mr = mg = mb = 0.84f + speck * 0.12f;
+				if ((line && column != F3DS_ROAD_STREET) || centre || lane4) {
 					r = lerpf(r, mr, paint);
 					g = lerpf(g, mg, paint);
 					b = lerpf(b, mb, paint);

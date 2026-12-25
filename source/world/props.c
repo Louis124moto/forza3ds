@@ -417,7 +417,7 @@ static void roadside(const F3DSWorld *w, F3DSSector *s)
 				const float nx = -dz / len, nz = dx / len;
 				const float half = road_half_width(a->type);
 				const bool bridge = a->flags & b->flags & F3DS_SAMPLE_BRIDGE;
-				const bool paved = a->type <= F3DS_ROAD_STREET;
+				const bool paved = a->type <= F3DS_ROAD_STREET || a->type == F3DS_ROAD_HIGHWAY;
 				const bool town = settled(world_biome(w, a->x, a->z));
 
 				float radius = 1000.0f;

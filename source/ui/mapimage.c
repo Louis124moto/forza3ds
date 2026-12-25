@@ -59,10 +59,10 @@ static void paint(const F3DSWorld *w, uint16_t *px, int size, bool detail)
 	/* Small roads first, so that the main road stays on top. */
 	static const uint16_t colour[F3DS_ROAD_TYPE_COUNT] = {
 		RGB565C(255, 214, 90), RGB565C(246, 246, 246), RGB565C(224, 224, 228),
-		RGB565C(150, 96, 50), RGB565C(206, 180, 140)
+		RGB565C(150, 96, 50), RGB565C(206, 180, 140), RGB565C(255, 140, 40)
 	};
 	for (int type = F3DS_ROAD_TYPE_COUNT - 1; type >= 0; --type) {
-		const int width = detail && type <= F3DS_ROAD_SECONDARY ? 2 : 1;
+		const int width = detail && (type <= F3DS_ROAD_SECONDARY || type == F3DS_ROAD_HIGHWAY) ? 2 : 1;
 		for (int s = 0; s + 1 < w->sampleCount; ++s) {
 			const F3DSRoadSample *a = &w->samples[s], *b = a + 1;
 			if ((a->flags & F3DS_SAMPLE_LAST) || a->type != type || (a->flags & F3DS_SAMPLE_TUNNEL))

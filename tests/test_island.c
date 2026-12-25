@@ -322,6 +322,13 @@ static void check_island(const F3DSWorld *w)
 	CHECKF(kinds[F3DS_SITE_CITY] >= 1 && kinds[F3DS_SITE_CITY] <= 1 + (w->km > 12 ? 1 + (w->km - 12) / 8 : 0) &&
 		(w->km <= 12 ? kinds[F3DS_SITE_CITY] == 1 : kinds[F3DS_SITE_CITY] >= 2) &&
 		kinds[F3DS_SITE_INDUSTRY] == (w->km >= 4), "%d km: %d cities", w->km, kinds[F3DS_SITE_CITY]);
+	/* Motorways join the big cities, and only on large islands. */
+	int motorway = 0;
+	for (int i = 0; i < w->sampleCount; ++i)
+		if (w->samples[i].type == F3DS_ROAD_HIGHWAY && !(w->samples[i].flags & F3DS_SAMPLE_LAST))
+			++motorway;
+	CHECKF(w->km <= 12 ? motorway == 0 : motorway >= 300, "%d km: %d motorway samples", w->km, motorway);
+	CHECK(road_half_width(F3DS_ROAD_HIGHWAY) > road_half_width(F3DS_ROAD_MAIN));
 	CHECKF(kinds[F3DS_SITE_VILLAGE] >= (w->km > 12 ? 7 + (w->km - 12) * 3 / 2 : w->km <= 5 ? w->km - 1 : w->km == 6 ? 5 : w->km - 3) &&
 		kinds[F3DS_SITE_VIEWPOINT] == 1, "%d km: %d villages", w->km, kinds[F3DS_SITE_VILLAGE]);
 	CHECK(kinds[F3DS_SITE_LIGHTHOUSE] == 1 && kinds[F3DS_SITE_HARBOUR] == 1);

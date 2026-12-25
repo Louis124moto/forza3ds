@@ -348,6 +348,7 @@ sdmc:/3ds/forza3ds/models/cars/model-id/
 - [ ] Générer littoral, baies, vallées, crêtes, cols, plaines et reliefs secondaires.
 - [x] Déterminer les biomes selon altitude, climat fictif et distance à la mer.
 - [x] Grandes îles (> 12 km) : désert (sable, cactus, rochers), taïga (pins enneigés au nord) et zone volcanique (roche noire, filons de lave dessinés en couleur de sommet), plusieurs grandes villes avec gratte-ciel plus hauts. Visuel seulement : pas de relief de canyon ni de lave dynamique. Testé sur PC, non vu sur console.
+- [x] Autoroutes à 4 voies (17 m, marquages de voies, trafic à 32 m/s) reliant les grandes villes des îles > 12 km. Les cols, ponts et corniches reposent sur les routes de montagne, ponts et tunnels déjà générés : pas de génération dédiée en plus. Testé sur PC, non vu sur console.
 - [x] Générer forêts, bambouseraies, végétation côtière, campagnes et zones urbaines.
 - [x] Générer rivières, lacs et cascades uniquement lorsque la topologie le permet.
 - [ ] Ajouter des règles de cohérence géographique.

@@ -16,7 +16,7 @@
 #define ROUTE_POINT_MAX 9000
 
 /* Road types a route may use. */
-#define NET_PAVED ((1u << F3DS_ROAD_MAIN) | (1u << F3DS_ROAD_SECONDARY) | (1u << F3DS_ROAD_STREET))
+#define NET_PAVED ((1u << F3DS_ROAD_MAIN) | (1u << F3DS_ROAD_SECONDARY) | (1u << F3DS_ROAD_STREET) | (1u << F3DS_ROAD_HIGHWAY))
 #define NET_RACING (NET_PAVED | (1u << F3DS_ROAD_DIRT))
 
 typedef struct {

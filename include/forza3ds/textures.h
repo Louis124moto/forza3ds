@@ -22,7 +22,7 @@ typedef enum {
 } F3DSTextureId;
 
 /* Columns of the road atlas, in road type order, then the extra ones. */
-enum { F3DS_ROADTEX_CONCRETE = 5, F3DS_ROADTEX_STRIPES = 6 };
+enum { F3DS_ROADTEX_CONCRETE = 6, F3DS_ROADTEX_STRIPES = 7 };
 /* Columns of the building atlas. */
 enum {
 	F3DS_WALL_APARTMENT = 0, F3DS_WALL_TOWER, F3DS_WALL_HOUSE, F3DS_WALL_SHOP,

@@ -68,12 +68,12 @@ typedef struct {
 static const int dirX[DIRS] = { 1, 1, 0, -1, -1, -1, 0, 1 };
 static const int dirZ[DIRS] = { 0, 1, 1, 1, 0, -1, -1, -1 };
 
-static const float grade_limit[F3DS_ROAD_TYPE_COUNT] = { 0.105f, 0.135f, 0.08f, 0.19f, 0.23f };
-static const float radius_limit[F3DS_ROAD_TYPE_COUNT] = { 30.0f, 20.0f, 14.0f, 14.0f, 12.0f };
+static const float grade_limit[F3DS_ROAD_TYPE_COUNT] = { 0.105f, 0.135f, 0.08f, 0.19f, 0.23f, 0.07f };
+static const float radius_limit[F3DS_ROAD_TYPE_COUNT] = { 30.0f, 20.0f, 14.0f, 14.0f, 12.0f, 40.0f };
 
 float road_half_width(int type)
 {
-	static const float half[F3DS_ROAD_TYPE_COUNT] = { 6.5f, 5.5f, 5.5f, 4.0f, 3.1f };
+	static const float half[F3DS_ROAD_TYPE_COUNT] = { 6.5f, 5.5f, 5.5f, 4.0f, 3.1f, 8.5f };
 	return half[(unsigned)type < F3DS_ROAD_TYPE_COUNT ? type : 0];
 }
 
@@ -309,7 +309,7 @@ static bool beside_road(const Router *r, int m, int n)
 static int search(Router *r, int start, int goal, int type, uint32_t seed, int attempt)
 {
 	/* Shortcuts avoid the existing roads, everything else follows them. */
-	const float onRoad = type == F3DS_ROAD_HIDDEN ? 1.6f : 0.34f;
+	const float onRoad = type == F3DS_ROAD_HIDDEN || type == F3DS_ROAD_HIGHWAY ? 1.6f : 0.34f;
 	const float limit = grade_limit[type];
 	const float gx = node_x(r, goal), gz = node_z(r, goal);
 	for (int n = 0; n < r->nodes; ++n) {
@@ -1518,6 +1518,33 @@ static void lay_network(Router *r)
 	/* 3. Tunnels through the hills, joined to the settlements. */
 	gen_report(g, 64, "Tunnels");
 	tunnels(r, ring, ringCount, &route);
+
+	/* 3b. Motorways: every big city after the first is joined to the nearest
+	 * of the earlier ones by a four-lane road of its own, when there are
+	 * several (large islands). */
+	{
+		int cities[8], cityCount = 0;
+		for (int i = 0; i < w->siteCount && cityCount < 8; ++i)
+			if (w->sites[i].kind == F3DS_SITE_CITY)
+				cities[cityCount++] = i;
+		for (int k = 1; k < cityCount; ++k) {
+			const F3DSSite *b = &w->sites[cities[k]];
+			int best = 0;
+			float bestD = 1e30f;
+			for (int j = 0; j < k; ++j) {
+				const F3DSSite *a = &w->sites[cities[j]];
+				const float d = hypotf(a->x - b->x, a->z - b->z);
+				if (d < bestD) {
+					bestD = d;
+					best = j;
+				}
+			}
+			const F3DSSite *a = &w->sites[cities[best]];
+			if (!lay_route(r, open_node(r, a->x, a->z), open_node(r, b->x, b->z), F3DS_ROAD_HIGHWAY, route++))
+				w->routeFailures++;
+			gen_report(g, 65, "Autoroutes");
+		}
+	}
 
 	/* 4. Secondary roads: points of interest and a mountain crossing. */
 	const F3DSSite *view = NULL;

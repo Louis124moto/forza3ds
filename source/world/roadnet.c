@@ -10,6 +10,7 @@
 float roadnet_cost(int type)
 {
 	switch (type) {
+	case F3DS_ROAD_HIGHWAY: return 0.8f;
 	case F3DS_ROAD_MAIN: return 1.0f;
 	case F3DS_ROAD_SECONDARY: return 1.15f;
 	case F3DS_ROAD_STREET: return 1.5f;
