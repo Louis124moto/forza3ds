@@ -788,3 +788,6 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] « Forza Horizon » : végétation plus dense, voitures plus détaillées (vitres/phares), ciel/nuages plus dramatiques, route/sol (flaques, mouillé) : à faire.
 - [x] Textures photographiques CC0 (Calinou/seamless-textures) : sol herbe/terre en 512² depuis de vraies photos (plaque de détail), roche = blocs peints + grain réel ; sources et licence dans docs/TEXTURES.md ; outil tools/make_photo_plates.py (vérifié PC + ARM, pas sur console).
 - [ ] Bâtiments, feuillages, asphalte, eau, nuages : toujours peints par le code (pas de photo adaptée trouvée en CC0 sur GitHub à cette échelle).
+
+## Flou de vitesse (26/12)
+- [x] Réglage « Flou de vitesse » (0 aucun / 1 léger / 2 normal / 3 fort, défaut 2, réglages v23 avec migration v22) ; flou radial : la scène est dessinée dans une cible hors écran puis recopiée 4 fois en zoom croissant (centre net, bords étirés) dès ~100 km/h, plein à 250 km/h ; antialiasing limité à X2 quand le flou est actif. Cible en mémoire normale (la lecture d'une cible en VRAM plante l'émulateur). Vérifié : build ARM + émulateur (image dans le bon sens, sans plantage) ; coût GPU à mesurer sur console.

@@ -231,6 +231,8 @@ typedef struct {
 	float hazeStart, hazeReach;       /* share of the view distance */
 	bool reflections;
 	uint8_t postFx;      /* image effects: 0 none, 1 vignette, 2 stronger */
+	bool speedBlurOn;    /* the blur is allowed (the setting is not "none") */
+	float speedBlur;     /* 0..1 how strongly the picture is blurred now */
 	uint8_t shadowSoft;  /* rings of the soft shadow edge, 0 to 3 */
 	bool showDamage;                  /* crumpled bodywork */
 	int clouds;                       /* 0..2 layers */

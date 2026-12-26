@@ -147,6 +147,19 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 22 files gain the speed blur. */
+	snprintf(path, sizeof(path), "%s/v22.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 555;
+	a.speedLines = 3;
+	CHECK(save_write(path, 0x46334453u, 22u, &a, offsetof(F3DSSettings, speedBlur), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 555 && b.speedLines == 3 && b.speedBlur == 2);
+	b.speedBlur = 4;
+	CHECK(!settings_valid(&b));
+	b.speedBlur = -1;
+	CHECK(!settings_valid(&b));
+
 	/* Version 21 files gain the three parts of the sense of speed. */
 	snprintf(path, sizeof(path), "%s/v21.bin", dir);
 	settings_defaults(&a);

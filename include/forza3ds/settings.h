@@ -84,6 +84,8 @@ typedef struct {
 	int32_t speedFov;      /* the view opens with speed */
 	int32_t speedLines;    /* streaks at the edges of the picture */
 	int32_t speedShake;    /* vibration of the camera at speed */
+	/* Added in version 23. */
+	int32_t speedBlur;     /* radial blur of the picture at speed */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };

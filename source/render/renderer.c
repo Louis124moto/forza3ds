@@ -39,6 +39,14 @@ static Locations s_loc;
 static C3D_RenderTarget *s_target;
 static int s_antiAlias; /* the level asked for, F3DS_AA_* */
 static int s_level;     /* the level of the target in use */
+
+/* Speed blur: the scene is drawn into a texture, then drawn again on the screen
+ * target in a few copies zoomed about the centre of the picture, and averaged. */
+static C3D_Tex s_postTex;
+static C3D_RenderTarget *s_postTarget;
+static F3DSVertex *s_quad;       /* two triangles over the whole target, linear memory */
+static bool s_postFailed;        /* no video memory for it: the blur stays off */
+#define POST_TAPS 4
 static C3D_Tex s_textures[F3DS_TEX_COUNT];
 static int s_textureCount;
 static F3DSVertex *s_static, *s_streamVertices, *s_farVertices;
@@ -705,8 +713,19 @@ static void submit(void)
  * twice as large along one or both axes (the framebuffer is 240 wide and 400
  * long), and averaged down by the copy to the screen. Without the video memory
  * for a level the next lower one is used. Only between two frames. */
+static void post_free(void)
+{
+	if (s_postTarget) {
+		C3D_RenderTargetDelete(s_postTarget);
+		C3D_TexDelete(&s_postTex);
+		s_postTarget = NULL;
+	}
+}
+
 static bool target_set(int level)
 {
+	post_free();
+	s_postFailed = false;
 	if (s_target) {
 		/* Waits for the GPU and for the copy to the screen. */
 		C3D_RenderTargetDelete(s_target);
@@ -735,6 +754,99 @@ static void textures_bias(float bias)
 	s_textureBias = bias;
 }
 
+static unsigned pow2_up(unsigned v)
+{
+	unsigned p = 8;
+	while (p < v)
+		p <<= 1;
+	return p;
+}
+
+/* The offscreen target the scene is drawn into when the blur is on: the size of the screen target. */
+static bool post_ready(void)
+{
+	if (s_postTarget)
+		return true;
+	if (s_postFailed || !s_target)
+		return false;
+	if (!s_quad) {
+		s_quad = linearAlloc(6 * sizeof(F3DSVertex));
+		if (!s_quad) {
+			s_postFailed = true;
+			return false;
+		}
+		static const int8_t corner[6][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, -1 }, { 1, 1 }, { -1, 1 } };
+		for (int i = 0; i < 6; ++i) {
+			F3DSVertex *v = &s_quad[i];
+			memset(v, 0, sizeof(*v));
+			v->x = (float)corner[i][0];
+			v->y = (float)corner[i][1];
+			v->u = corner[i][0] > 0 ? (int16_t)F3DS_UV_ONE : 0;
+			v->v = corner[i][1] > 0 ? (int16_t)F3DS_UV_ONE : 0;
+			v->nz = 127;
+			v->r = v->g = v->b = v->a = 255;
+		}
+		GSPGPU_FlushDataCache(s_quad, 6 * sizeof(F3DSVertex));
+	}
+	const unsigned w = pow2_up((unsigned)s_target->frameBuf.width), h = pow2_up((unsigned)s_target->frameBuf.height);
+	/* In main memory: sampling a render target held in video memory stops the emulator, and the
+	 * picture is only a quarter of a megabyte. The depth buffer stays in video memory. */
+	if (!C3D_TexInit(&s_postTex, (u16)w, (u16)h, GPU_RGBA8)) {
+		s_postFailed = true;
+		return false;
+	}
+	C3D_TexSetFilter(&s_postTex, GPU_LINEAR, GPU_LINEAR);
+	C3D_TexSetWrap(&s_postTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+	s_postTarget = C3D_RenderTargetCreateFromTex(&s_postTex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24_STENCIL8);
+	if (!s_postTarget) {
+		C3D_TexDelete(&s_postTex);
+		s_postFailed = true;
+		return false;
+	}
+	return true;
+}
+
+/* Draws the scene texture over the screen target: POST_TAPS copies, each zoomed a little more. */
+static void post_draw(float blur)
+{
+	const float rawW = (float)s_target->frameBuf.width, rawH = (float)s_target->frameBuf.height;
+	const float fu = rawW / (float)s_postTex.width, fv = rawH / (float)s_postTex.height;
+	C3D_FrameDrawOn(s_target);
+	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+	C3D_TexBind(0, &s_postTex);
+	C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+	C3D_AlphaTest(false, GPU_ALWAYS, 0);
+	C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0xFF);
+	C3D_CullFace(GPU_CULL_NONE);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.reflective, false);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.shadowPass, false);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.cel, false);
+	C3D_Mtx identity;
+	Mtx_Identity(&identity);
+	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_loc.mvp, &identity);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.tint, 1.0f, 1.0f, 1.0f, 1.0f);
+	C3D_BufInfo *buf = C3D_GetBufInfo();
+	BufInfo_Init(buf);
+	BufInfo_Add(buf, s_quad, sizeof(F3DSVertex), 4, 0x3210);
+	const u32 weight = (u32)(255.0f / (float)POST_TAPS + 0.5f);
+	for (int i = 0; i < POST_TAPS; ++i) {
+		C3D_TexEnv *env = stage(0);
+		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_CONSTANT, 0);
+		C3D_TexEnvColor(env, weight | (weight << 8) | (weight << 16) | 0xFF000000u);
+		for (int k = 1; k < 5; ++k)
+			stage(k);
+		if (i == 0)
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+		else
+			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ONE);
+		/* Zoomed in about the centre: the edges smear outwards, the middle stays sharp. */
+		const float s = 1.0f - blur * 0.07f * (float)i / (float)(POST_TAPS - 1);
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, fu * s / F3DS_UV_ONE, fv * s / F3DS_UV_ONE,
+			fu * 0.5f * (1.0f - s), fv * 0.5f * (1.0f - s));
+		C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+	}
+}
+
 void renderer_render(const F3DSView *view, int fpsLimit)
 {
 	if (view->textureBias != s_textureBias)
@@ -744,8 +856,10 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		C3D_FrameRate(fpsLimit == 60 ? 60.0f : 30.0f);
 	}
 
-	if (view->antiAlias != s_antiAlias || !s_target) {
-		s_antiAlias = view->antiAlias;
+	/* The blur needs a second target: the finest anti-aliasing would not leave the video memory for it. */
+	const int wantAa = view->speedBlurOn && view->antiAlias > F3DS_AA_X2 ? F3DS_AA_X2 : view->antiAlias;
+	if (wantAa != s_antiAlias || !s_target) {
+		s_antiAlias = wantAa;
 		if (!target_set(s_antiAlias))
 			return;
 	}
@@ -776,8 +890,14 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	if (s_cel)
 		update_light_bands();
 	/* Bars are what the clear leaves outside the scissor: black. */
-	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, view->bars > 0.0f ? 0x000000FFu : s_scene.clearColor, 0);
-	C3D_FrameDrawOn(s_target);
+	const bool blurred = view->speedBlurOn && view->speedBlur > 0.02f && !view->garageScene && post_ready();
+	C3D_RenderTarget *drawTarget = blurred ? s_postTarget : s_target;
+	C3D_RenderTargetClear(drawTarget, C3D_CLEAR_ALL, view->bars > 0.0f ? 0x000000FFu : s_scene.clearColor, 0);
+	C3D_FrameDrawOn(drawTarget);
+	if (blurred) {
+		/* The texture is larger than the picture: draw in its corner. */
+		C3D_SetViewport(0, 0, s_target->frameBuf.width, s_target->frameBuf.height);
+	}
 	if (view->bars > 0.0f) {
 		/* The target is turned: its width is the height of the screen. */
 		const u32 bar = (u32)(view->bars * (float)s_target->frameBuf.width);
@@ -786,6 +906,8 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	}
 	submit();
+	if (blurred)
+		post_draw(view->speedBlur);
 	C3D_FrameEnd(0);
 }
 
@@ -913,6 +1035,11 @@ bool renderer_init(bool newModel)
 void renderer_exit(void)
 {
 	worker_stop();
+	post_free();
+	if (s_quad) {
+		linearFree(s_quad);
+		s_quad = NULL;
+	}
 	if (s_dvlb) {
 		shaderProgramFree(&s_program);
 		DVLB_Free(s_dvlb);

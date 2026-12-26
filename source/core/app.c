@@ -2416,6 +2416,15 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->shadows = app->settings.shadows;
 	v->shadowSoft = (uint8_t)app->settings.shadowSoft;
 	v->postFx = (uint8_t)app->settings.postFx;
+	v->speedBlurOn = app->settings.speedBlur > 0 && app->screen == F3DS_SCREEN_DRIVE;
+	{
+		/* From about 100 km/h, full at 250: the edges smear, the car in the middle stays sharp. */
+		const float fast = clampf((fabsf(app->car.speed) - 28.0f) / 42.0f, 0.0f, 1.0f);
+		v->speedBlur = v->speedBlurOn ? fast * settings_speed_scale(app->settings.speedBlur) *
+			(1.0f - app->camera.cineBlend) : 0.0f;
+		if (v->speedBlur > 1.0f)
+			v->speedBlur = 1.0f;
+	}
 	v->textureBias = settings_texture_bias(&app->settings);
 	v->cel = app->settings.style == F3DS_STYLE_CEL;
 	v->outlines = v->cel && app->settings.outlines;
