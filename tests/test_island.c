@@ -276,6 +276,12 @@ static void check_wheel_tracks(const F3DSWorld *w)
 		const float dx = b->x - a->x, dz = b->z - a->z, len = hypotf(dx, dz);
 		if (len < 1.0f)
 			continue;
+		/* Jump ramps stand beside the track on purpose. */
+		bool nearRamp = false;
+		for (int k = 0; k < w->rampCount && !nearRamp; ++k)
+			nearRamp = hypotf(w->ramps[k].x - a->x, w->ramps[k].z - a->z) < 40.0f;
+		if (nearRamp)
+			continue;
 		for (int side = -1; side <= 1; side += 2) {
 			const float ox = -dz / len * 1.8f * (float)side, oz = dx / len * 1.8f * (float)side;
 			float prev = world_height(w, a->x + ox, a->z + oz);
@@ -322,6 +328,21 @@ static void check_island(const F3DSWorld *w)
 	CHECKF(kinds[F3DS_SITE_CITY] >= 1 && kinds[F3DS_SITE_CITY] <= 1 + (w->km > 12 ? 1 + (w->km - 12) / 8 : 0) &&
 		(w->km <= 12 ? kinds[F3DS_SITE_CITY] == 1 : kinds[F3DS_SITE_CITY] >= 2) &&
 		kinds[F3DS_SITE_INDUSTRY] == (w->km >= 4), "%d km: %d cities", w->km, kinds[F3DS_SITE_CITY]);
+	/* Corniches: some of the high secondary roads run above the sea. */
+	int corniche = 0;
+	for (int i = 0; i < w->sampleCount; ++i) {
+		const F3DSRoadSample *p = &w->samples[i];
+		if (p->type != F3DS_ROAD_SECONDARY || p->y < 5.0f)
+			continue;
+		for (int k = 0; k < 8; ++k) {
+			const float x = p->x + 110.0f * cosf((float)k * 0.785f), z = p->z + 110.0f * sinf((float)k * 0.785f);
+			if (world_water_level(w, x, z) != WORLD_DRY && world_terrain_height(w, x, z) < 1.0f) {
+				++corniche;
+				break;
+			}
+		}
+	}
+	CHECKF(w->km < 6 || corniche >= 20, "%d km: %d corniche samples", w->km, corniche);
 	/* Motorways join the big cities, and only on large islands. */
 	int motorway = 0;
 	for (int i = 0; i < w->sampleCount; ++i)

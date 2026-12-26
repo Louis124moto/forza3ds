@@ -63,6 +63,7 @@ typedef struct {
 	int heapCount, heapCapacity;
 	int32_t *path;
 	float *px, *pz, *py, *sx, *sz;
+	int scenic;            /* 0 plain, 1 corniche (hugs the sea cliffs), 2 pass (seeks the heights) */
 } Router;
 
 static const int dirX[DIRS] = { 1, 1, 0, -1, -1, -1, 0, 1 };
@@ -304,12 +305,32 @@ static bool beside_road(const Router *r, int m, int n)
 	return false;
 }
 
+/* Cost factor of a new stretch of scenic road at a node: a corniche keeps to
+ * the high ground just above the sea, a pass to the mountains. */
+static float scenic_factor(const Router *r, int m)
+{
+	const float h = r->height[m];
+	if (r->scenic == 1) {
+		if (h < 5.0f || h > 140.0f * r->g->w->relief)
+			return 1.0f;
+		const int x = m % r->rn, z = m / r->rn;
+		for (int k = 0; k < DIRS; ++k) {
+			const int a = x + 2 * dirX[k], b = z + 2 * dirZ[k];
+			if (a >= 0 && b >= 0 && a < r->rn && b < r->rn && r->blocked[b * r->rn + a] &&
+			    !r->river[b * r->rn + a])
+				return 0.3f;
+		}
+		return 1.0f;
+	}
+	return h > 70.0f * r->g->w->relief ? 0.65f : 1.0f;
+}
+
 /* Cheapest path between two nodes, left in r->path; returns its length in
  * nodes, or 0. */
 static int search(Router *r, int start, int goal, int type, uint32_t seed, int attempt)
 {
 	/* Shortcuts avoid the existing roads, everything else follows them. */
-	const float onRoad = type == F3DS_ROAD_HIDDEN || type == F3DS_ROAD_HIGHWAY ? 1.6f : 0.34f;
+	const float onRoad = type == F3DS_ROAD_HIDDEN || type == F3DS_ROAD_HIGHWAY ? 1.6f : r->scenic == 1 ? 0.9f : 0.34f;
 	const float limit = grade_limit[type];
 	const float gx = node_x(r, goal), gz = node_z(r, goal);
 	for (int n = 0; n < r->nodes; ++n) {
@@ -366,8 +387,11 @@ static int search(Router *r, int start, int goal, int type, uint32_t seed, int a
 			f += (q * q * 2.2f + (q > 1.0f ? (q - 1.0f) * (22.0f + 20.0f * attempt) : 0.0f));
 			if (r->river[m] && !existing)
 				f += 5.0f;
+
 			if (r->height[m] < 2.2f && !existing)
 				f += 0.8f;
+			if (!existing && r->scenic)
+				f *= scenic_factor(r, m);
 			if (existing)
 				f *= onRoad;
 			else if (r->mask[n] && r->mask[m])
@@ -1557,8 +1581,12 @@ static void lay_network(Router *r)
 		    s->kind != F3DS_SITE_HARBOUR && s->kind != F3DS_SITE_BEACH &&
 		    s->kind != F3DS_SITE_LAKE)
 			continue;
+		/* Roads to the sea sites keep to the cliffs above the water: corniches. */
+		r->scenic = s->kind == F3DS_SITE_HARBOUR || s->kind == F3DS_SITE_LIGHTHOUSE ||
+			s->kind == F3DS_SITE_BEACH ? 1 : 0;
 		if (!join_site(r, ring, ringCount, s->x, s->z, F3DS_ROAD_SECONDARY, &route))
 			w->routeFailures++;
+		r->scenic = 0;
 		gen_report(g, 66, "Routes secondaires");
 	}
 	if (view && ringCount > 2) {
@@ -1575,8 +1603,10 @@ static void lay_network(Router *r)
 				far = ring[k];
 			}
 		}
+		r->scenic = 0;
 		lay_route(r, open_node(r, view->x, view->z),
 			open_node(r, w->sites[far].x, w->sites[far].z), F3DS_ROAD_SECONDARY, route++);
+		r->scenic = 0;
 	}
 	gen_report(g, 70, "Pistes de rallye");
 

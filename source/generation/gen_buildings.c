@@ -104,11 +104,21 @@ static void push(F3DSWorld *w, int kind, float x, float z, float y, float hx, fl
 	o->variant = (uint8_t)variant;
 }
 
+#define SECTOR_BUILDING_MAX 60
+
 static bool try_place(F3DSGen *g, int kind, float x, float z, float hx, float hz, float height,
 	float yaw, int variant)
 {
 	F3DSWorld *w = g->w;
 	if (w->buildingCount >= w->buildingMax)
+		return false;
+	/* A sector mesh has a vertex budget: no more than this many buildings in one. */
+	int inSector = 0;
+	const int sx = (int)floorf((x + w->half) / WORLD_SECTOR), sz = (int)floorf((z + w->half) / WORLD_SECTOR);
+	for (int i = 0; i < w->buildingCount; ++i)
+		inSector += (int)floorf((w->buildings[i].x + w->half) / WORLD_SECTOR) == sx &&
+			(int)floorf((w->buildings[i].z + w->half) / WORLD_SECTOR) == sz;
+	if (inSector >= SECTOR_BUILDING_MAX)
 		return false;
 	const Box b = make_box(x, z, hx, hz, yaw);
 	float base;

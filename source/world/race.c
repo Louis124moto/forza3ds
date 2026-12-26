@@ -495,6 +495,7 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 	route_at(rt, a->progress + look, &tx, &tz, &yaw);
 	const float fx = sinf(c->yaw), fz = cosf(c->yaw);
 	float side = a->lateral + a->lane;
+	bool rampAhead = false;
 	/* A jump ramp takes one side of the road: drivers keep to the other. */
 	const F3DSWorld *world = a->ref.world;
 	for (int i = 0; world && i < world->rampCount; ++i) {
@@ -502,7 +503,7 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 		const float mx = ramp->x + sinf(ramp->yaw) * ramp->length * 0.5f - c->pos.x;
 		const float mz = ramp->z + cosf(ramp->yaw) * ramp->length * 0.5f - c->pos.z;
 		const float ahead = mx * fx + mz * fz;
-		if (ahead < -6.0f || ahead > look + 14.0f || hypotf(mx, mz) > look + 20.0f)
+		if (ahead < -6.0f || ahead > look + 50.0f || hypotf(mx, mz) > look + 56.0f)
 			continue;
 		float rx, rz, ryaw;
 		route_at(rt, a->progress + fmaxf(ahead, 0.0f), &rx, &rz, &ryaw);
@@ -511,6 +512,9 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 		if (hypotf(px, pz) > 9.0f)
 			continue;
 		const float l = px * cosf(ryaw) - pz * sinf(ryaw);
+		rampAhead = true;
+		if (ahead > look + 14.0f)
+			continue;   /* far: only slow down for now */
 		const float keep = l >= 0.0f ? -2.0f : 2.0f;
 		if ((side - keep) * (l >= 0.0f ? 1.0f : -1.0f) > 0.0f)
 			side = keep;
@@ -526,13 +530,15 @@ static void drive(const F3DSRoute *rt, F3DSRacer *a, F3DSRaceState state, float 
 	in->steer = clampf(-wanted / lock - 0.12f * c->yawRate / lock * 0.0f, -1.0f, 1.0f);
 
 	/* Speed: the bend ahead, as far as the brakes need to see. */
-	const int ahead = a->index + 1 + (int)(speed * 0.3f / 8.0f);
+	const int ahead = a->index + 1 + (int)(speed * 0.8f / 8.0f);   /* the brakes lag behind the profile */
 	const int last = rt->count - 1;
 	float target = a->limit[ahead > last ? last : ahead];
 	target *= 1.0f - 0.22f * wet;
 	if (a->mistake > 0.0f)
 		target *= 1.0f + 0.14f * fminf(a->mistake, 1.0f);   /* too much speed into the bend */
 	target = fminf(target, a->cap);
+	if (rampAhead)
+		target = fminf(target, 16.0f);   /* a ramp beside the line: no clipping it at full speed */
 	if (a->finishTime >= 0.0f) {
 		target = 0.0f;
 		in->steer *= 0.3f;
