@@ -147,6 +147,22 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 21 files gain the three parts of the sense of speed. */
+	snprintf(path, sizeof(path), "%s/v21.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 321;
+	a.postFx = 2;
+	CHECK(save_write(path, 0x46334453u, 21u, &a, offsetof(F3DSSettings, speedFov), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 321 && b.postFx == 2 && b.speedFov == 2 && b.speedLines == 2 && b.speedShake == 2);
+	b.speedLines = 4;
+	CHECK(!settings_valid(&b));
+	CHECK(settings_speed_scale(0) == 0.0f && settings_speed_scale(2) == 1.0f && settings_speed_scale(3) > 1.0f);
+	/* An island saved when 40 km was allowed still loads, and is played at the new limit. */
+	settings_defaults(&a);
+	a.islandKm = 40;
+	CHECK(settings_valid(&a));
+
 	/* Version 20 files gain the image effects and the realistic look. */
 	snprintf(path, sizeof(path), "%s/v20.bin", dir);
 	settings_defaults(&a);
@@ -413,7 +429,7 @@ static void settings_files(const char *dir)
 		{ &a.lodNear, F3DS_LOD_NEAR_MIN, F3DS_LOD_NEAR_MAX },
 		{ &a.lodMid, F3DS_LOD_MID_MIN, F3DS_LOD_MID_MAX },
 		{ &a.viewDistance, F3DS_VIEW_MIN, F3DS_VIEW_MAX },
-		{ &a.islandKm, WORLD_KM_MIN, WORLD_KM_MAX },
+		{ &a.islandKm, WORLD_KM_MIN, WORLD_KM_SAVED_MAX },
 		{ &a.style, 0, F3DS_STYLE_COUNT - 1 },
 		{ &a.outlines, 0, 1 },
 		{ &a.antiAlias, 0, F3DS_AA_COUNT - 1 },

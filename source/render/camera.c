@@ -20,6 +20,7 @@ void camera_init(F3DSCamera *cam)
 	cam->eye = fvec3(0.0f, 5.0f, -10.0f);
 	cam->up = fvec3(0.0f, 1.0f, 0.0f);
 	cam->fov = F3DS_FOV_BASE;
+	cam->fovScale = cam->shakeScale = 1.0f;
 	cam->cineKind = F3DS_CINE_NONE;
 }
 
@@ -176,7 +177,7 @@ void camera_feel(F3DSCamera *cam, const F3DSVehicleState *s, float strength, flo
 	/* The world rushes: the field of view opens with speed. */
 	const float wide = fast * fast * (3.0f - 2.0f * fminf(fast, 1.0f));
 	/* A real lens does not zoom: the sense of speed is a few degrees of peripheral stretch. */
-	cam->fov = approachf(cam->fov, baseFov + fx * 0.07f * fminf(wide, 1.0f), 0.8f * dt);
+	cam->fov = approachf(cam->fov, baseFov + fx * 0.10f * cam->fovScale * fminf(wide, 1.0f), 0.8f * dt);
 
 	/* Ground roughness under the wheels, felt more the faster the car goes. */
 	float bumps = 0.0f;
@@ -187,7 +188,7 @@ void camera_feel(F3DSCamera *cam, const F3DSVehicleState *s, float strength, flo
 			++touching;
 		}
 	bumps = touching ? bumps / (float)touching : 0.0f;
-	const float rough = (bumps * 0.55f * clampf(speed / 20.0f, 0.0f, 1.5f) + 0.0016f * fast * fast) * fx;
+	const float rough = (bumps * 0.55f * clampf(speed / 20.0f, 0.0f, 1.5f) + 0.0024f * cam->shakeScale * fast * fast) * fx;
 	cam->rough = approachf(cam->rough, rough, 6.0f * dt);
 
 	/* Landings and collisions leave a kick that dies away. */

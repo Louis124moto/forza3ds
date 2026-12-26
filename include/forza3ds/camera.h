@@ -41,6 +41,7 @@ typedef struct {
 	float rough;         /* m: shake of the ground under the wheels */
 	float lastImpact;
 	bool wasAirborne;
+	float fovScale, shakeScale; /* the player's settings for the sense of speed */
 	float lean;          /* 0..1 how hard the car is pushed sideways, smoothed */
 	/* The chase view follows between the heading and the direction of travel. */
 	bool headingReady;

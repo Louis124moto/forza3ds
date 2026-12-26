@@ -521,7 +521,7 @@ static bool valid(const void *p)
 {
 	const File *f = p;
 	const F3DSCareerData *d = &f->d;
-	if (d->genVersion == 0 || d->islandKm < WORLD_KM_MIN || d->islandKm > WORLD_KM_MAX ||
+	if (d->genVersion == 0 || d->islandKm < WORLD_KM_MIN || d->islandKm > WORLD_KM_SAVED_MAX ||
 	    d->money < 0 || d->money > CAREER_MONEY_MAX || d->wreckCount < 0 || d->wreckCount > CAREER_WRECKS_MAX ||
 	    d->ownedCars == 0 || (F3DS_CAR_COUNT < 32 && (d->ownedCars >> F3DS_CAR_COUNT) != 0) || d->races < 0 || d->wins < 0 || (F3DS_CAR_COUNT < 32 && (d->engineOwned >> F3DS_CAR_COUNT) != 0) ||
 	    f->selected < 0 || f->selected >= F3DS_CAR_COUNT || !(d->ownedCars >> f->selected & 1u))

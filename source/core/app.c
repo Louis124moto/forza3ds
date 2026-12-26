@@ -37,7 +37,8 @@ static uint32_t island_seed(const F3DSApp *app)
 
 static int island_km(const F3DSApp *app)
 {
-	return app->career.active ? app->career.d.islandKm : app->settings.islandKm;
+	const int km = app->career.active ? app->career.d.islandKm : app->settings.islandKm;
+	return km > WORLD_KM_MAX ? WORLD_KM_MAX : km;
 }
 
 int app_car_rows(const F3DSApp *app, int out[F3DS_CAR_COUNT])
@@ -356,7 +357,7 @@ void app_init(F3DSApp *app, const char *dataDir)
 	records_load(&app->records, app->recordsPath);
 	race_init(&app->race);
 	app->seedChoice = app->settings.worldSeed;
-	app->sizeChoice = app->settings.islandKm;
+	app->sizeChoice = app->settings.islandKm > WORLD_KM_MAX ? WORLD_KM_MAX : app->settings.islandKm;
 	app->hour = settings_hour(app->settings.timeMode);
 	core_loop_init(&app->loop, settings_sim_dt(&app->settings), MAX_CATCH_UP);
 	camera_init(&app->camera);
@@ -1233,7 +1234,7 @@ static void update_main(F3DSApp *app)
 		break;
 	case MAIN_ISLAND:
 		app->seedChoice = app->settings.worldSeed;
-		app->sizeChoice = app->settings.islandKm;
+		app->sizeChoice = app->settings.islandKm > WORLD_KM_MAX ? WORLD_KM_MAX : app->settings.islandKm;
 		go(app, F3DS_SCREEN_ISLAND, ISLAND_SEED);
 		break;
 	case MAIN_PROGRESSION: go(app, F3DS_SCREEN_PROGRESSION, 0); break;
@@ -2351,6 +2352,8 @@ void app_update(F3DSApp *app, const F3DSRawInput *raw, float elapsed)
 		camera_motion(&app->camera, app->car.vx, app->car.vz);
 		camera_update(&app->camera, catalog_visual(v.carId), v.pos, v.orient, app->car.speed,
 			&app->input, dt);
+		app->camera.fovScale = settings_speed_scale(app->settings.speedFov);
+		app->camera.shakeScale = settings_speed_scale(app->settings.speedShake);
 		camera_feel(&app->camera, &app->car, settings_camera_strength(&app->settings), dt);
 		/* The race cameras: the start line during the countdown, the finish line after it. */
 		F3DSCineKind cine = F3DS_CINE_NONE;
@@ -2500,8 +2503,8 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->fov = camera_view_fov(&app->camera);
 	{
 		/* Only well above 150 km/h, and faint: a trace of motion at the edges. */
-		const float fast = clampf((fabsf(app->car.speed) - 42.0f) / 45.0f, 0.0f, 1.0f);
-		v->speedLines = app->screen == F3DS_SCREEN_DRIVE ? fast * 0.55f * settings_camera_strength(&app->settings) *
+		const float fast = clampf((fabsf(app->car.speed) - 30.0f) / 40.0f, 0.0f, 1.0f);
+		v->speedLines = app->screen == F3DS_SCREEN_DRIVE ? fast * 0.55f * settings_speed_scale(app->settings.speedLines) *
 			(1.0f - app->camera.cineBlend) : 0.0f;
 	}
 	v->eye = app->camera.eye;

@@ -15,7 +15,8 @@
 
 /* The side is chosen in "kilometres" of 1024 m, four sectors each. */
 #define WORLD_KM_MIN 2
-#define WORLD_KM_MAX 40
+#define WORLD_KM_MAX 24
+#define WORLD_KM_SAVED_MAX 40   /* older saves may name a bigger island: it is brought back to WORLD_KM_MAX */
 #define WORLD_KM_DEFAULT 8
 #define WORLD_KM 1024.0f
 /* Grid spacing of an island of 12 km or less; larger islands use a multiple of it

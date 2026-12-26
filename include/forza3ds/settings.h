@@ -80,6 +80,10 @@ typedef struct {
 	int32_t shadowSoft;    /* 0 hard edge, 1 soft, 2 softer, 3 finest penumbra */
 	/* Added in version 21. */
 	int32_t postFx;        /* image effects: 0 none, 1 vignette, 2 stronger */
+	/* Added in version 22: the sense of speed, each part on its own (0 off, 1 light, 2 normal, 3 strong). */
+	int32_t speedFov;      /* the view opens with speed */
+	int32_t speedLines;    /* streaks at the edges of the picture */
+	int32_t speedShake;    /* vibration of the camera at speed */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };
@@ -133,6 +137,8 @@ int settings_profile(const F3DSSettings *s);
 void settings_apply_profile(F3DSSettings *s, int profile);
 /* Strength of the camera effects, 0..1. */
 float settings_camera_strength(const F3DSSettings *s);
+/* Scale of one part of the sense of speed: 0, 0.6, 1.0 or 1.5. */
+float settings_speed_scale(int level);
 
 void settings_defaults(F3DSSettings *s);
 bool settings_valid(const F3DSSettings *s);

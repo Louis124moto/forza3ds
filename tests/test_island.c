@@ -724,7 +724,7 @@ void test_island(void)
 		world_free(&w);
 	}
 	/* Every size of island. */
-	static const int sizes[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 24, 40 };
+	static const int sizes[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 16, 24 };
 	for (size_t si = 0; si < sizeof(sizes) / sizeof(sizes[0]); ++si) {
 		const int km = sizes[si];
 		for (uint32_t seed = 3u; seed <= (km == WORLD_KM_DEFAULT || km > 12 ? 3u : 5u); seed += 2u) {
