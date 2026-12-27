@@ -40,13 +40,23 @@ static C3D_RenderTarget *s_target;
 static int s_antiAlias; /* the level asked for, F3DS_AA_* */
 static int s_level;     /* the level of the target in use */
 
-/* Speed blur: the scene is drawn into a texture, then drawn again on the screen
- * target in a few copies zoomed about the centre of the picture, and averaged. */
-static C3D_Tex s_postTex;
-static C3D_RenderTarget *s_postTarget;
+/* Image effects (speed blur, bloom). The scene is drawn into the screen target as usual, then copied as
+ * it is (a colour buffer has the layout of a texture) by the copy engine into a texture in main memory:
+ * sampling a texture held in video memory stops the emulator that checks this code, and the library
+ * refuses a target in main memory. The copy is drawn back over the target in a few zoomed taps for the
+ * blur; for the bloom the bright parts are drawn into three small targets, each from the one before,
+ * copied to textures, and added back. */
+#define BLOOM_LEVELS 3
+static C3D_Tex s_capTex;          /* the picture as the target holds it, in a texture of powers of two */
+static float s_capFu, s_capFv;   /* the share of the texture the picture covers */
+static C3D_RenderTarget *s_brightTarget[BLOOM_LEVELS];
+static C3D_Tex s_bloomTex[BLOOM_LEVELS];
 static F3DSVertex *s_quad;       /* two triangles over the whole target, linear memory */
-static bool s_postFailed;        /* no video memory for it: the blur stays off */
+static bool s_postReady, s_postFailed;
+static bool s_bloomReady, s_bloomFailed;
 #define POST_TAPS 4
+#define BLOOM_W 64
+#define BLOOM_H 128
 static C3D_Tex s_textures[F3DS_TEX_COUNT];
 static int s_textureCount;
 static F3DSVertex *s_static, *s_streamVertices, *s_farVertices;
@@ -715,17 +725,24 @@ static void submit(void)
  * for a level the next lower one is used. Only between two frames. */
 static void post_free(void)
 {
-	if (s_postTarget) {
-		C3D_RenderTargetDelete(s_postTarget);
-		C3D_TexDelete(&s_postTex);
-		s_postTarget = NULL;
+	if (s_bloomReady) {
+		for (int i = 0; i < BLOOM_LEVELS; ++i) {
+			C3D_RenderTargetDelete(s_brightTarget[i]);
+			C3D_TexDelete(&s_bloomTex[i]);
+			s_brightTarget[i] = NULL;
+		}
+		s_bloomReady = false;
 	}
+	if (s_postReady) {
+		C3D_TexDelete(&s_capTex);
+		s_postReady = false;
+	}
+	s_postFailed = s_bloomFailed = false;
 }
 
 static bool target_set(int level)
 {
 	post_free();
-	s_postFailed = false;
 	if (s_target) {
 		/* Waits for the GPU and for the copy to the screen. */
 		C3D_RenderTargetDelete(s_target);
@@ -754,18 +771,9 @@ static void textures_bias(float bias)
 	s_textureBias = bias;
 }
 
-static unsigned pow2_up(unsigned v)
-{
-	unsigned p = 8;
-	while (p < v)
-		p <<= 1;
-	return p;
-}
-
-/* The offscreen target the scene is drawn into when the blur is on: the size of the screen target. */
 static bool post_ready(void)
 {
-	if (s_postTarget)
+	if (s_postReady)
 		return true;
 	if (s_postFailed || !s_target)
 		return false;
@@ -788,32 +796,60 @@ static bool post_ready(void)
 		}
 		GSPGPU_FlushDataCache(s_quad, 6 * sizeof(F3DSVertex));
 	}
-	const unsigned w = pow2_up((unsigned)s_target->frameBuf.width), h = pow2_up((unsigned)s_target->frameBuf.height);
-	/* In main memory: sampling a render target held in video memory stops the emulator, and the
-	 * picture is only a quarter of a megabyte. The depth buffer stays in video memory. */
-	if (!C3D_TexInit(&s_postTex, (u16)w, (u16)h, GPU_RGBA8)) {
+	const unsigned w = (unsigned)s_target->frameBuf.width, h = (unsigned)s_target->frameBuf.height;
+	unsigned pw = 8, ph = 8;
+	while (pw < w)
+		pw <<= 1;
+	while (ph < h)
+		ph <<= 1;
+	if (!C3D_TexInit(&s_capTex, (u16)pw, (u16)ph, GPU_RGBA8)) {
 		s_postFailed = true;
 		return false;
 	}
-	C3D_TexSetFilter(&s_postTex, GPU_LINEAR, GPU_LINEAR);
-	C3D_TexSetWrap(&s_postTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-	s_postTarget = C3D_RenderTargetCreateFromTex(&s_postTex, GPU_TEXFACE_2D, 0, GPU_RB_DEPTH24_STENCIL8);
-	if (!s_postTarget) {
-		C3D_TexDelete(&s_postTex);
-		s_postFailed = true;
-		return false;
-	}
+	s_capFu = (float)w / (float)pw;
+	s_capFv = (float)h / (float)ph;
+	C3D_TexSetFilter(&s_capTex, GPU_LINEAR, GPU_LINEAR);
+	C3D_TexSetWrap(&s_capTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+	s_postReady = true;
 	return true;
 }
 
-/* Draws the scene texture over the screen target: POST_TAPS copies, each zoomed a little more. */
-static void post_draw(float blur)
+static bool bloom_ready(void)
 {
-	const float rawW = (float)s_target->frameBuf.width, rawH = (float)s_target->frameBuf.height;
-	const float fu = rawW / (float)s_postTex.width, fv = rawH / (float)s_postTex.height;
-	C3D_FrameDrawOn(s_target);
+	if (s_bloomReady)
+		return true;
+	if (s_bloomFailed)
+		return false;
+	int made = 0;
+	for (; made < BLOOM_LEVELS; ++made) {
+		s_brightTarget[made] = C3D_RenderTargetCreate(BLOOM_W >> made, BLOOM_H >> made, GPU_RB_RGBA8, -1);
+		if (!s_brightTarget[made])
+			break;
+		if (!C3D_TexInit(&s_bloomTex[made], BLOOM_W >> made, BLOOM_H >> made, GPU_RGBA8)) {
+			C3D_RenderTargetDelete(s_brightTarget[made]);
+			s_brightTarget[made] = NULL;
+			break;
+		}
+		C3D_TexSetFilter(&s_bloomTex[made], GPU_LINEAR, GPU_LINEAR);
+		C3D_TexSetWrap(&s_bloomTex[made], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+	}
+	if (made < BLOOM_LEVELS) {
+		for (int i = 0; i < made; ++i) {
+			C3D_RenderTargetDelete(s_brightTarget[i]);
+			C3D_TexDelete(&s_bloomTex[i]);
+			s_brightTarget[i] = NULL;
+		}
+		s_bloomFailed = true;
+		return false;
+	}
+	s_bloomReady = true;
+	return true;
+}
+
+/* The state every pass over a quad shares. */
+static void quad_state(void)
+{
 	C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-	C3D_TexBind(0, &s_postTex);
 	C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 	C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0xFF);
@@ -828,22 +864,127 @@ static void post_draw(float blur)
 	C3D_BufInfo *buf = C3D_GetBufInfo();
 	BufInfo_Init(buf);
 	BufInfo_Add(buf, s_quad, sizeof(F3DSVertex), 4, 0x3210);
-	const u32 weight = (u32)(255.0f / (float)POST_TAPS + 0.5f);
-	for (int i = 0; i < POST_TAPS; ++i) {
-		C3D_TexEnv *env = stage(0);
-		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_CONSTANT, 0);
-		C3D_TexEnvColor(env, weight | (weight << 8) | (weight << 16) | 0xFF000000u);
-		for (int k = 1; k < 5; ++k)
-			stage(k);
-		if (i == 0)
-			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+}
+
+/* One copy of a texture over the target. The picture fills the share fu x fv of the texture from its
+ * first row, which the GPU reads at the top of its vertical texture coordinate (the quad's lower edge
+ * is the first row of the target); it is enlarged by zoom about its centre and shifted by ou, ov. */
+static void quad_tap(C3D_Tex *tex, float fu, float fv, float zoom, float ou, float ov, bool add)
+{
+	const float scaleU = fu * zoom, scaleV = -fv * zoom;
+	const float offU = fu * 0.5f * (1.0f - zoom) + ou, offV = 1.0f - fv * 0.5f * (1.0f - zoom) + ov;
+	C3D_TexBind(0, tex);
+	if (add)
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ONE);
+	else
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, scaleU / F3DS_UV_ONE, scaleV / F3DS_UV_ONE, offU, offV);
+	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+}
+
+static u32 grey(float v)
+{
+	const u32 c = (u32)(clampf(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+	return c | (c << 8) | (c << 16) | 0xFF000000u;
+}
+
+/* Texture times a grey. */
+static void env_weight(float w)
+{
+	C3D_TexEnv *env = stage(0);
+	combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_CONSTANT, 0);
+	C3D_TexEnvColor(env, grey(w));
+	for (int k = 1; k < 5; ++k)
+		stage(k);
+}
+
+/* Brightest parts only: (colour - threshold) times four, times the weight of the tap. */
+static void env_bright(float threshold, float w)
+{
+	C3D_TexEnv *env = stage(0);
+	combine(env, C3D_Both, GPU_SUBTRACT, GPU_TEXTURE0, GPU_CONSTANT, 0);
+	C3D_TexEnvColor(env, grey(threshold));
+	for (int k = 1; k < 4; ++k) {
+		env = stage(k);
+		if (k < 3)
+			combine(env, C3D_Both, GPU_ADD, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+	}
+	env = stage(4);
+	combine(env, C3D_Both, GPU_MODULATE, GPU_PREVIOUS, GPU_CONSTANT, 0);
+	C3D_TexEnvColor(env, grey(w));
+}
+
+/* The picture of the target into the texture: whole rows of tiles, with the texture's wider rows skipped. */
+static void capture_scene(void)
+{
+	const u32 w = (u32)s_target->frameBuf.width, h = (u32)s_target->frameBuf.height;
+	const u32 pw = s_capTex.width;
+	/* A row of tiles is w * 8 pixels of 4 bytes; the engine counts in 16 bytes. */
+	C3D_SyncTextureCopy((u32 *)s_target->frameBuf.colorBuf, GX_BUFFER_DIM(w * 2u, 0),
+		(u32 *)s_capTex.data, GX_BUFFER_DIM(w * 2u, (pw - w) * 2u), w * h * 4u, 8);
+}
+
+/* The glow: the bright parts into a 64 x 128 target, then each smaller from the one before (a quarter, an
+ * eighth, a sixteenth of the size of the picture's long side), each copied to its texture. */
+static void bloom_build(void)
+{
+	for (int level = 0; level < BLOOM_LEVELS; ++level) {
+		C3D_Tex *src = level ? &s_bloomTex[level - 1] : &s_capTex;
+		const float fu = level ? 1.0f : s_capFu, fv = level ? 1.0f : s_capFv;
+		/* Two texels from the centre for the first, much larger step down; one for the halvings. */
+		const float reach = level ? 1.0f : 2.0f;
+		const float du = reach / (float)src->width, dv = reach / (float)src->height;
+		C3D_FrameDrawOn(s_brightTarget[level]);
+		quad_state();
+		if (level)
+			env_weight(0.25f);
 		else
-			C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ONE);
-		/* Zoomed in about the centre: the edges smear outwards, the middle stays sharp. */
-		const float s = 1.0f - blur * 0.07f * (float)i / (float)(POST_TAPS - 1);
-		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, fu * s / F3DS_UV_ONE, fv * s / F3DS_UV_ONE,
-			fu * 0.5f * (1.0f - s), fv * 0.5f * (1.0f - s));
-		C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+			env_bright(0.72f, 0.25f);
+		for (int i = 0; i < 4; ++i)
+			quad_tap(src, fu, fv, 1.0f, (i & 1) ? du : -du, (i & 2) ? dv : -dv, i > 0);
+		C3D_SyncTextureCopy((u32 *)s_brightTarget[level]->frameBuf.colorBuf, 0, (u32 *)s_bloomTex[level].data, 0,
+			(u32)(s_bloomTex[level].width * s_bloomTex[level].height * 4u), 8);
+		/* A second pass over the small picture, half a texel off: without it the glow shows its texels.
+		 * (Any wider and the four copies stand apart.) */
+		const float su = 1.0f / (float)s_bloomTex[level].width, sv = 1.0f / (float)s_bloomTex[level].height;
+		C3D_FrameDrawOn(s_brightTarget[level]);
+		quad_state();
+		env_weight(0.25f);
+		for (int i = 0; i < 4; ++i)
+			quad_tap(&s_bloomTex[level], 1.0f, 1.0f, 1.0f, (i & 1) ? 0.5f * su : -0.5f * su,
+				(i & 2) ? 0.5f * sv : -0.5f * sv, i > 0);
+		C3D_SyncTextureCopy((u32 *)s_brightTarget[level]->frameBuf.colorBuf, 0, (u32 *)s_bloomTex[level].data, 0,
+			(u32)(s_bloomTex[level].width * s_bloomTex[level].height * 4u), 8);
+	}
+}
+
+/* The effects over the finished scene: the copy of the picture in POST_TAPS zooms (blur), then the glow. */
+static void post_draw(float blur, float bloom, u32 bar)
+{
+	capture_scene();
+	if (bloom > 0.0f)
+		bloom_build();
+	C3D_FrameDrawOn(s_target);
+	quad_state();
+	/* The black bars of the photo mode stay black: the effects only draw between them. */
+	if (bar)
+		C3D_SetScissor(GPU_SCISSOR_NORMAL, bar, 0, s_target->frameBuf.width - bar, s_target->frameBuf.height);
+	const int taps = blur > 0.02f ? POST_TAPS : 0;
+	if (taps) {
+		env_weight(1.0f / (float)taps);
+		for (int i = 0; i < taps; ++i) {
+			/* Zoomed in about the centre: the edges smear outwards, the middle stays sharp. */
+			const float z = 1.0f - blur * 0.07f * (float)i / (float)(taps - 1);
+			quad_tap(&s_capTex, s_capFu, s_capFv, z, 0.0f, 0.0f, i > 0);
+		}
+	}
+	if (bloom > 0.0f) {
+		/* The three sizes of the glow, wide ones lighter: each bilinearly enlarged from a small picture. */
+		static const float level[BLOOM_LEVELS] = { 0.5f, 0.35f, 0.25f };
+		for (int i = 0; i < BLOOM_LEVELS; ++i) {
+			env_weight(clampf(bloom * level[i], 0.0f, 1.0f));
+			quad_tap(&s_bloomTex[i], 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, true);
+		}
 	}
 }
 
@@ -856,8 +997,7 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		C3D_FrameRate(fpsLimit == 60 ? 60.0f : 30.0f);
 	}
 
-	/* The blur needs a second target: the finest anti-aliasing would not leave the video memory for it. */
-	const int wantAa = view->speedBlurOn && view->antiAlias > F3DS_AA_X2 ? F3DS_AA_X2 : view->antiAlias;
+	const int wantAa = view->antiAlias;
 	if (wantAa != s_antiAlias || !s_target) {
 		s_antiAlias = wantAa;
 		if (!target_set(s_antiAlias))
@@ -890,24 +1030,22 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	if (s_cel)
 		update_light_bands();
 	/* Bars are what the clear leaves outside the scissor: black. */
-	const bool blurred = view->speedBlurOn && view->speedBlur > 0.02f && !view->garageScene && post_ready();
-	C3D_RenderTarget *drawTarget = blurred ? s_postTarget : s_target;
-	C3D_RenderTargetClear(drawTarget, C3D_CLEAR_ALL, view->bars > 0.0f ? 0x000000FFu : s_scene.clearColor, 0);
-	C3D_FrameDrawOn(drawTarget);
-	if (blurred) {
-		/* The texture is larger than the picture: draw in its corner. */
-		C3D_SetViewport(0, 0, s_target->frameBuf.width, s_target->frameBuf.height);
-	}
-	if (view->bars > 0.0f) {
-		/* The target is turned: its width is the height of the screen. */
-		const u32 bar = (u32)(view->bars * (float)s_target->frameBuf.width);
+	const bool wantBlur = view->speedBlurOn && view->speedBlur > 0.02f;
+	const bool wantBloom = view->bloom > 0.02f;
+	const bool post = (wantBlur || wantBloom) && !view->garageScene && post_ready();
+	const bool glow = post && wantBloom && bloom_ready();
+	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, view->bars > 0.0f ? 0x000000FFu : s_scene.clearColor, 0);
+	C3D_FrameDrawOn(s_target);
+	/* The target is turned: its width is the height of the screen. */
+	const u32 bar = view->bars > 0.0f ? (u32)(view->bars * (float)s_target->frameBuf.width) : 0;
+	if (bar) {
 		C3D_SetScissor(GPU_SCISSOR_NORMAL, bar, 0, s_target->frameBuf.width - bar, s_target->frameBuf.height);
 	} else {
 		C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	}
 	submit();
-	if (blurred)
-		post_draw(view->speedBlur);
+	if (post && (wantBlur || glow))
+		post_draw(wantBlur ? view->speedBlur : 0.0f, glow ? view->bloom : 0.0f, bar);
 	C3D_FrameEnd(0);
 }
 

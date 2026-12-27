@@ -147,6 +147,19 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 23 files gain the glow around bright parts. */
+	snprintf(path, sizeof(path), "%s/v23.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 777;
+	a.speedBlur = 1;
+	CHECK(save_write(path, 0x46334453u, 23u, &a, offsetof(F3DSSettings, bloom), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 777 && b.speedBlur == 1 && b.bloom == 2);
+	b.bloom = 4;
+	CHECK(!settings_valid(&b));
+	b.bloom = -1;
+	CHECK(!settings_valid(&b));
+
 	/* Version 22 files gain the speed blur. */
 	snprintf(path, sizeof(path), "%s/v22.bin", dir);
 	settings_defaults(&a);

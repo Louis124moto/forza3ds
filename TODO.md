@@ -790,4 +790,10 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Bâtiments, feuillages, asphalte, eau, nuages : toujours peints par le code (pas de photo adaptée trouvée en CC0 sur GitHub à cette échelle).
 
 ## Flou de vitesse (26/12)
-- [x] Réglage « Flou de vitesse » (0 aucun / 1 léger / 2 normal / 3 fort, défaut 2, réglages v23 avec migration v22) ; flou radial : la scène est dessinée dans une cible hors écran puis recopiée 4 fois en zoom croissant (centre net, bords étirés) dès ~100 km/h, plein à 250 km/h ; antialiasing limité à X2 quand le flou est actif. Cible en mémoire normale (la lecture d'une cible en VRAM plante l'émulateur). Vérifié : build ARM + émulateur (image dans le bon sens, sans plantage) ; coût GPU à mesurer sur console.
+- [x] Réglage « Flou de vitesse » (aucun / léger / normal / fort, défaut normal, réglages v23) ; flou radial : l'image rendue est recopiée par le moteur de copie du GPU dans une texture en mémoire normale puis redessinée 4 fois en zoom croissant (centre net, bords étirés) dès ~100 km/h, plein à 250 km/h. La première version (cible hors écran) ne s'activait jamais : citro3d refuse une cible hors VRAM. Vérifié : émulateur (flou forcé à l'arrêt, garage) ; coût GPU à mesurer sur console.
+
+## Graphismes (27/12, ordre choisi)
+- [x] Halo lumineux (bloom) : réglage aucun / léger / normal / fort (défaut normal, réglages v24) ; parties vives sur trois petites cibles (64x128, 32x64, 16x32) lissées puis ajoutées à l'image ; conduite et mode photo, bandes cinéma préservées. Vérifié : émulateur (garage, halo forcé) ; pas vu de nuit avec les phares ni sur console.
+- [ ] Éclairage par pixel de la carrosserie (spéculaire, Fresnel)
+- [ ] Asphalte détaillé et route mouillée
+- [ ] Profondeur de champ et étalonnage

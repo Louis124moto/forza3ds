@@ -2425,6 +2425,7 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		if (v->speedBlur > 1.0f)
 			v->speedBlur = 1.0f;
 	}
+	v->bloom = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PHOTO ? settings_speed_scale(app->settings.bloom) : 0.0f;
 	v->textureBias = settings_texture_bias(&app->settings);
 	v->cel = app->settings.style == F3DS_STYLE_CEL;
 	v->outlines = v->cel && app->settings.outlines;

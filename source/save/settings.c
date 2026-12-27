@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 23u
+#define SETTINGS_VERSION 24u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
@@ -28,6 +28,7 @@
 #define SETTINGS_V20_SIZE offsetof(F3DSSettings, postFx)
 #define SETTINGS_V21_SIZE offsetof(F3DSSettings, speedFov)
 #define SETTINGS_V22_SIZE offsetof(F3DSSettings, speedBlur)
+#define SETTINGS_V23_SIZE offsetof(F3DSSettings, bloom)
 
 /* On-disk layout written by the previous release. */
 typedef struct {
@@ -72,6 +73,7 @@ void settings_defaults(F3DSSettings *s)
 	s->shadowSoft = 2;
 	s->postFx = 1;
 	s->speedFov = s->speedLines = s->speedShake = s->speedBlur = 2;
+	s->bloom = 2;
 	s->worldSeed = 2027;
 	s->timeMode = F3DS_TIME_CYCLE;
 	s->lodNear = 130;
@@ -134,7 +136,8 @@ bool settings_valid(const F3DSSettings *s)
 		s->shadowSoft >= 0 && s->shadowSoft <= 3 &&
 		s->postFx >= 0 && s->postFx <= 2 &&
 		s->speedFov >= 0 && s->speedFov <= 3 && s->speedLines >= 0 && s->speedLines <= 3 &&
-		s->speedShake >= 0 && s->speedShake <= 3 && s->speedBlur >= 0 && s->speedBlur <= 3;
+		s->speedShake >= 0 && s->speedShake <= 3 && s->speedBlur >= 0 && s->speedBlur <= 3 &&
+		s->bloom >= 0 && s->bloom <= 3;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -177,6 +180,22 @@ static bool valid_v5(const void *payload)
 	F3DSSettings s;
 	upgrade(&s, payload, SETTINGS_V5_SIZE);
 	return settings_valid(&s);
+}
+
+static bool valid_v23(const void *payload)
+{
+	F3DSSettings s;
+	upgrade(&s, payload, SETTINGS_V23_SIZE);
+	return settings_valid(&s);
+}
+
+static bool migrate_v23(F3DSSettings *s, const char *path)
+{
+	uint8_t old[SETTINGS_V23_SIZE];
+	if (!save_read(path, SETTINGS_MAGIC, 23u, old, sizeof(old), valid_v23))
+		return false;
+	upgrade(s, old, sizeof(old));
+	return true;
 }
 
 static bool valid_v22(const void *payload)
@@ -516,7 +535,7 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 bool settings_load(F3DSSettings *s, const char *path)
 {
 	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v22(s, path) || migrate_v21(s, path) || migrate_v20(s, path) || migrate_v19(s, path) || migrate_v18(s, path) || migrate_v17(s, path) || migrate_v16(s, path) || migrate_v15(s, path) || migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+		migrate_v23(s, path) || migrate_v22(s, path) || migrate_v21(s, path) || migrate_v20(s, path) || migrate_v19(s, path) || migrate_v18(s, path) || migrate_v17(s, path) || migrate_v16(s, path) || migrate_v15(s, path) || migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)
@@ -539,7 +558,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_TEXSHARP, ITEM_GUIDE, ITEM_LIGHTNING, ITEM_TREES, ITEM_GRASS, ITEM_SHADOWSOFT, ITEM_POSTFX, ITEM_SPEEDFOV, ITEM_SPEEDLINES, ITEM_SPEEDSHAKE, ITEM_SPEEDBLUR, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_TEXSHARP, ITEM_GUIDE, ITEM_LIGHTNING, ITEM_TREES, ITEM_GRASS, ITEM_SHADOWSOFT, ITEM_POSTFX, ITEM_SPEEDFOV, ITEM_SPEEDLINES, ITEM_SPEEDSHAKE, ITEM_SPEEDBLUR, ITEM_BLOOM, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -568,7 +587,7 @@ const char *settings_page_help(int page)
 static const int PAGE_DRIVING[] = { ITEM_AIDS, ITEM_SIM, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_TRAFFIC, ITEM_GUIDE };
 static const int PAGE_CAMERA[] = { ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_CAMFX, ITEM_SPEEDFOV, ITEM_SPEEDLINES, ITEM_SPEEDBLUR, ITEM_SPEEDSHAKE };
 static const int PAGE_GRAPHICS[] = { ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_SHADOWS, ITEM_SHADOWSOFT,
-	ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_HAZE, ITEM_TEXSHARP, ITEM_POSTFX };
+	ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_HAZE, ITEM_TEXSHARP, ITEM_POSTFX, ITEM_BLOOM };
 static const int PAGE_DISTANCE[] = { ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_TREES, ITEM_GRASS };
 static const int PAGE_WORLD[] = { ITEM_TIME, ITEM_WEATHER, ITEM_LIGHTNING };
 static const int PAGE_SOUND[] = { ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME,
@@ -667,6 +686,7 @@ const char *settings_item_help(int item)
 	case ITEM_SPEEDLINES: return "Traînées sur les bords de l'image";
 	case ITEM_SPEEDSHAKE: return "Caméra qui vibre à grande vitesse";
 	case ITEM_SPEEDBLUR: return "Flou sur les bords à grande vitesse";
+	case ITEM_BLOOM: return "Halo autour des lumières vives";
 	case ITEM_TREES: return "Arbres en volume de près";
 	default: return "";
 	}
@@ -790,6 +810,11 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 			item == ITEM_SPEEDLINES ? "Traînées de vitesse" : item == ITEM_SPEEDBLUR ? "Flou de vitesse" : "Vibrations de vitesse", lv[(unsigned)v < 4 ? v : 2]);
 		break;
 	}
+	case ITEM_BLOOM: {
+		static const char *const lv[4] = { "aucun", "léger", "normal", "fort" };
+		snprintf(out, size, "Halo lumineux : %s", lv[(unsigned)s->bloom < 4 ? s->bloom : 2]);
+		break;
+	}
 	case ITEM_POSTFX: {
 		static const char *const names[3] = { "aucun", "vignettage", "fort" };
 		snprintf(out, size, "Effets d'image : %s", names[(unsigned)s->postFx < 3 ? s->postFx : 1]);
@@ -911,6 +936,7 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_GRASS: s->grass = (s->grass + dir + 3) % 3; break;
 	case ITEM_SHADOWSOFT: s->shadowSoft = (s->shadowSoft + dir + 4) % 4; break;
 	case ITEM_POSTFX: s->postFx = (s->postFx + dir + 3) % 3; break;
+	case ITEM_BLOOM: s->bloom = (s->bloom + dir + 4) % 4; break;
 	case ITEM_SPEEDFOV: s->speedFov = (s->speedFov + dir + 4) % 4; break;
 	case ITEM_SPEEDLINES: s->speedLines = (s->speedLines + dir + 4) % 4; break;
 	case ITEM_SPEEDSHAKE: s->speedShake = (s->speedShake + dir + 4) % 4; break;
@@ -991,6 +1017,7 @@ void settings_apply_profile(F3DSSettings *s, int profile)
 	s->treeDetail = profile == F3DS_PROFILE_MAXIMUM ? 2 : profile == F3DS_PROFILE_QUALITY ? 1 : 0;
 	s->shadowSoft = profile == F3DS_PROFILE_MAXIMUM ? 3 : profile == F3DS_PROFILE_QUALITY ? 2 : 1;
 	s->postFx = profile == F3DS_PROFILE_MAXIMUM ? 2 : profile == F3DS_PROFILE_QUALITY ? 1 : 0;
+	s->bloom = profile == F3DS_PROFILE_MAXIMUM ? 3 : profile == F3DS_PROFILE_QUALITY ? 2 : 0;
 	if (profile != F3DS_PROFILE_PERFORMANCE)
 		s->style = F3DS_STYLE_REAL; /* Forza Horizon look; cel shading stays a choice in the style item */
 	if (profile == F3DS_PROFILE_MAXIMUM) {
