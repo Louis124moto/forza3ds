@@ -18,6 +18,7 @@ typedef enum {
 	F3DS_TEX_SPRITE,    /* left: soft disc, right: sun disc with halo */
 	F3DS_TEX_CLOUD,
 	F3DS_TEX_FOG,       /* alpha: fog curve by u; colour: cel light bands by v */
+	F3DS_TEX_ASPHALT,   /* road close up: RGB tangent space normal of the grain, alpha puddles */
 	F3DS_TEX_COUNT
 } F3DSTextureId;
 

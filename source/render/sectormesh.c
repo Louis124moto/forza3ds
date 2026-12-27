@@ -2458,6 +2458,31 @@ static void part_glow(Build *c)
 	}
 }
 
+/* On a wet road each lamp draws a long streak along the carriageway, the way a
+ * low glance sees it. The disc of the glow texture stretched is the streak. */
+static void part_wetglow(Build *c)
+{
+	if (c->lod != SECTOR_LOD0)
+		return;
+	const F3DSColor amber = RGBF(1.0f, 0.82f, 0.50f);
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		if (p->kind != F3DS_PROP_LAMP || !in_quad(c, p->x, p->z))
+			continue;
+		/* The arm points at the road, so the road runs across it. */
+		const FVec3 f = yaw_forward(p->yaw), a = yaw_left(p->yaw);
+		const float gx = p->x + f.x * 2.6f, gz = p->z + f.z * 2.6f;
+		FVec3 q[4];
+		static const float along[4] = { -1, 1, 1, -1 }, across[4] = { -1, -1, 1, 1 };
+		for (int n = 0; n < 4; ++n) {
+			const float x = gx + a.x * 10.0f * along[n] + f.x * 0.55f * across[n];
+			const float z = gz + a.z * 10.0f * along[n] + f.z * 0.55f * across[n];
+			q[n] = local(c, x, world_height(c->w, x, z) + 0.24f, z);
+		}
+		mb_quad_uv(c->b, q[0], q[1], q[2], q[3], 0.0f, 0.0f, 0.5f, 1.0f, fvec3(0.0f, 1.0f, 0.0f), amber);
+	}
+}
+
 /* ------------------------------------------------------------- assembly -- */
 
 bool sector_mesh_build(const F3DSWorld *w, const F3DSSector *props, int sx, int sz, int lod,
@@ -2488,7 +2513,7 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 	static void (*const emit[SPART_COUNT])(Build *) = {
 		[SPART_ROAD] = part_road, [SPART_BUILDING] = part_building, [SPART_SOLID] = part_solid,
 		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
-		[SPART_GLOW] = part_glow, [SPART_OUTLINE] = part_outline, [SPART_INK] = part_ink,
+		[SPART_GLOW] = part_glow, [SPART_WETGLOW] = part_wetglow, [SPART_OUTLINE] = part_outline, [SPART_INK] = part_ink,
 		[SPART_GROUND] = tunnel_ground_part, [SPART_TUNNEL] = tunnel_inside_part
 	};
 	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,

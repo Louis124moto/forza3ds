@@ -235,6 +235,7 @@ typedef struct {
 	float speedBlur;     /* 0..1 how strongly the picture is blurred now */
 	float bloom;         /* 0 off, else the strength of the glow around bright parts */
 	float carShine;      /* 0 per vertex, else the strength of the per-pixel glint */
+	float roadDetail;    /* 0 plain road, else per-pixel grain, puddles and glints */
 	uint8_t shadowSoft;  /* rings of the soft shadow edge, 0 to 3 */
 	bool showDamage;                  /* crumpled bodywork */
 	int clouds;                       /* 0..2 layers */

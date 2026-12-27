@@ -795,5 +795,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 ## Graphismes (27/12, ordre choisi)
 - [x] Halo lumineux (bloom) : réglage aucun / léger / normal / fort (défaut normal, réglages v24) ; parties vives sur trois petites cibles (64x128, 32x64, 16x32) lissées puis ajoutées à l'image ; conduite et mode photo, bandes cinéma préservées. Vérifié : émulateur (garage, halo forcé) ; pas vu de nuit avec les phares ni sur console.
 - [x] Éclairage par pixel de la carrosserie : éclat du soleil (lobe net + halo) calculé par fragment sur peinture, vitres et jantes, Fresnel par table ; réglage « Reflets voitures » (simples / légers / normaux / forts, défaut normaux, réglages v25). Sans effet en cel shading. Vérifié : émulateur (garage) ; pas vu en extérieur ni sur console.
-- [ ] Asphalte détaillé et route mouillée
+- [x] Asphalte détaillé et route mouillée : grain en relief (normal map) éclairé par pixel, flaques qui foncent la chaussée et reflètent le ciel à incidence rasante, éclat du soleil et de la lune, traînées des lampadaires la nuit sous la pluie ; réglage « Route détaillée » (simple / légère / normale / forte, défaut normale, réglages v26). Sans effet en cel shading. Vérifié : émulateur (ville, sec, mouillé forcé, nuit forcée) ; pas vu sur console, coût GPU non mesuré.
 - [ ] Profondeur de champ et étalonnage

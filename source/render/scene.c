@@ -1408,6 +1408,11 @@ static void add_island(Ctx *c)
 	if (c->day.night > 0.05f) {
 		const float glow[4] = { 1.0f, 1.0f, 1.0f, 0.75f * c->day.night };
 		add_part(c, shown, count, SPART_GLOW, F3DS_MAT_GLOW, glow);
+		if (c->v->roadDetail > 0.0f && c->v->wet > 0.15f) {
+			const float streak[4] = { 1.0f, 1.0f, 1.0f, 0.55f * c->day.night *
+				clampf(c->v->wet, 0.0f, 1.0f) * clampf(c->v->roadDetail, 0.0f, 1.0f) };
+			add_part(c, shown, count, SPART_WETGLOW, F3DS_MAT_GLOW, streak);
+		}
 	}
 	add_vehicle_lights(c);
 	add_effects(c, F3DS_MAT_PARTICLE);

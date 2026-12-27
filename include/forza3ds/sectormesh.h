@@ -21,6 +21,7 @@ enum {
 	SPART_SHADOW,     /* cast onto the ground by the sun */
 	SPART_WATER,      /* lakes and rivers */
 	SPART_GLOW,       /* lamp light at night */
+	SPART_WETGLOW,    /* the lamps mirrored in a wet road */
 	SPART_INK,        /* hulls around the solid trees, drawn black from inside, after the foliage */
 	SPART_COUNT
 };

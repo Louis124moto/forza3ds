@@ -18,6 +18,7 @@ static const F3DSTextureInfo info[F3DS_TEX_COUNT] = {
 	[F3DS_TEX_SPRITE]   = { 128, 64, F3DS_FMT_A8, 1, 0, 0 },
 	[F3DS_TEX_CLOUD]    = { 256, 256, F3DS_FMT_A8, 5, 1, 1 },
 	[F3DS_TEX_FOG]      = { 128, 32, F3DS_FMT_RGBA8, 1, 0, 0 },
+	[F3DS_TEX_ASPHALT]  = { 256, 256, F3DS_FMT_RGBA8, 6, 1, 1 },
 };
 
 const F3DSTextureInfo *texture_info(F3DSTextureId id)
@@ -1062,6 +1063,54 @@ static void ink_outlines(Image *im, int cellWidth, int cellHeight)
 	}
 }
 
+/* ------------------------------------------------------------- asphalt -- */
+
+/* Wrapping value noise with its own number of cells along each axis. */
+static float tile_noise2(uint32_t seed, float u, float v, int cu, int cv)
+{
+	const float x = u * cu, y = v * cv;
+	const int ix = (int)floorf(x), iy = (int)floorf(y);
+	const float fx = x - ix, fy = y - iy;
+	const float a = fx * fx * (3.0f - 2.0f * fx), b = fy * fy * (3.0f - 2.0f * fy);
+	const int x0 = ((ix % cu) + cu) % cu, y0 = ((iy % cv) + cv) % cv;
+	const int x1 = (x0 + 1) % cu, y1 = (y0 + 1) % cv;
+	return lerpf(lerpf(random01(seed, x0, y0), random01(seed, x1, y0), a),
+		lerpf(random01(seed, x0, y1), random01(seed, x1, y1), a), b);
+}
+
+/* One tile is the width of the road by 32 m of it. */
+static float puddle(float u, float v)
+{
+	const float n = 0.55f * tile_noise2(61, u, v, 3, 12) + 0.30f * tile_noise2(62, u, v, 7, 27) +
+		0.15f * tile_noise2(63, u, v, 17, 64);
+	/* Water gathers in the wheel ruts and along the verges. */
+	const float rut = fmaxf(1.0f - fabsf(u - 0.27f) / 0.10f, 1.0f - fabsf(u - 0.73f) / 0.10f);
+	const float side = fmaxf(1.0f - u / 0.09f, 1.0f - (1.0f - u) / 0.09f);
+	return smoothstepf((n + 0.07f * fmaxf(rut, 0.0f) + 0.09f * fmaxf(side, 0.0f) - 0.56f) / 0.09f);
+}
+
+/* Height of the stones of the surface, per texel. */
+static float stone(int x, int y)
+{
+	x &= 255;
+	y &= 255;
+	return 0.6f * tile_noise(64, x / 2.0f, y / 2.0f, 128) + 0.4f * random01(65, x, y);
+}
+
+static void paint_asphalt(Image *im)
+{
+	for (int y = 0; y < im->height; ++y)
+		for (int x = 0; x < im->width; ++x) {
+			const float wet = puddle((x + 0.5f) / im->width, (y + 0.5f) / im->height);
+			/* Under water the surface is smooth. */
+			const float bump = 0.28f * (1.0f - 0.92f * wet);
+			const float nx = (stone(x - 1, y) - stone(x + 1, y)) * bump;
+			const float ny = (stone(x, y - 1) - stone(x, y + 1)) * bump;
+			const float k = 1.0f / sqrtf(nx * nx + ny * ny + 1.0f);
+			put(im, x, y, 0.5f + 0.5f * nx * k, 0.5f + 0.5f * ny * k, 0.5f + 0.5f * k, wet);
+		}
+}
+
 void texture_paint(F3DSTextureId id, unsigned look, uint8_t *rgba)
 {
 	const F3DSTextureInfo *t = texture_info(id);
@@ -1081,6 +1130,7 @@ void texture_paint(F3DSTextureId id, unsigned look, uint8_t *rgba)
 	case F3DS_TEX_SPRITE: paint_sprite(&im); break;
 	case F3DS_TEX_CLOUD: paint_cloud(&im); break;
 	case F3DS_TEX_FOG: paint_fog(&im); break;
+	case F3DS_TEX_ASPHALT: paint_asphalt(&im); break;
 	default: break; /* white */
 	}
 	if (!flat(&im))

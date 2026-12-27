@@ -30,7 +30,7 @@
 
 typedef struct {
 	int mvp, tint, sunDir, sunCol, ambCol, upDir, sideDir, eye, uvScale, shadowOff, hemi, refl, fog;
-	int reflective, shadowPass, cel;
+	int reflective, shadowPass, cel, glossy, detail;
 } Locations;
 
 static DVLB_s *s_dvlb;
@@ -60,7 +60,8 @@ static bool s_bloomReady, s_bloomFailed;
 /* Per-pixel lighting of the cars: one environment for each of paint, glass and rim, with its own
  * glint width and Fresnel curve. Only the specular colour and the Fresnel factor are used; the diffuse
  * light stays in the vertex shader. */
-#define SHINE_COUNT 3
+#define SHINE_COUNT 4
+#define SHINE_ROAD 3
 typedef struct {
 	C3D_LightEnv env;
 	C3D_Light light;
@@ -69,6 +70,9 @@ typedef struct {
 } Shine;
 static Shine s_shine[SHINE_COUNT];
 static float s_carShine;       /* 0: off, the glint is per vertex */
+static float s_roadDetail;     /* 0: off, the road is the plain texture */
+static float s_roadWet;        /* 0 dry to 1 soaked */
+static bool s_roadSky;         /* wet asphalt may mirror the sky */
 static C3D_Tex s_textures[F3DS_TEX_COUNT];
 static int s_textureCount;
 static F3DSVertex *s_static, *s_streamVertices, *s_farVertices;
@@ -463,12 +467,57 @@ static int cel_environment(int material)
 
 static int shine_of(int material)
 {
-	if (s_carShine <= 0.0f || s_cel)
+	if (s_cel)
+		return -1;
+	if (material == F3DS_MAT_ROAD)
+		return s_roadDetail > 0.0f ? SHINE_ROAD : -1;
+	if (s_carShine <= 0.0f)
 		return -1;
 	return material == F3DS_MAT_PAINT ? 0 : material == F3DS_MAT_GLASS ? 1 : material == F3DS_MAT_RIM ? 2 : -1;
 }
 
 static void finish_environment(int material, int used);
+
+/* Asphalt up close: grain lit through its normal map, and when it rains water in
+ * patches that darkens the stones and mirrors the sky at grazing angles. The
+ * first texture unit is the road, the second the grain and the puddles. */
+static int road_environment(void)
+{
+	const F3DSScene *s = &s_scene;
+	const float strength = clampf(s_roadDetail, 0.0f, 1.5f);
+	const float puddles = clampf(s_roadWet * 0.55f * strength, 0.0f, 0.85f);
+	C3D_TexEnv *env = stage(0);
+	combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+	/* Alpha carries the water from stage to stage. */
+	combine(env, C3D_Alpha, GPU_MODULATE, GPU_TEXTURE1, GPU_CONSTANT, 0);
+	C3D_TexEnvColor(env, (u32)(puddles * 255.0f + 0.5f) << 24);
+	/* The stones: the tilt of the normal brightens one side of each. */
+	env = stage(1);
+	combine(env, C3D_RGB, GPU_ADD_SIGNED, GPU_PREVIOUS, GPU_TEXTURE1, 0);
+	C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_R, GPU_TEVOP_RGB_SRC_COLOR);
+	/* Water darkens what lies under it. The reflection factor that follows is
+	 * the Fresnel factor times the water plus a film over the whole road. */
+	env = stage(2);
+	static const float deep[3] = { 0.03f, 0.04f, 0.05f };
+	combine(env, C3D_RGB, GPU_INTERPOLATE, GPU_CONSTANT, GPU_PREVIOUS, GPU_PREVIOUS);
+	C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+	combine(env, C3D_Alpha, GPU_ADD_MULTIPLY, GPU_PREVIOUS, GPU_CONSTANT, GPU_FRAGMENT_SECONDARY_COLOR);
+	C3D_TexEnvColor(env, colour(deep, clampf(s_roadWet * 0.22f * strength, 0.0f, 0.4f)));
+	env = stage(3);
+	float sky[3];
+	for (int i = 0; i < 3; ++i)
+		sky[i] = s_roadSky ? s->envTint[i] * 0.68f : deep[i];
+	combine(env, C3D_RGB, GPU_INTERPOLATE, GPU_CONSTANT, GPU_PREVIOUS, GPU_PREVIOUS);
+	C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+	C3D_TexEnvColor(env, colour(sky, 1.0f));
+	/* The glint of the sun or the moon, where it reaches. */
+	env = stage(4);
+	combine(env, C3D_RGB, GPU_MULTIPLY_ADD, GPU_FRAGMENT_SECONDARY_COLOR, GPU_PRIMARY_COLOR, GPU_PREVIOUS);
+	C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, GPU_TEVOP_RGB_SRC_COLOR);
+	combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+	C3D_TexEnvColor(env, 0xFF000000u);
+	return 5;
+}
 
 static void texture_environment(int material)
 {
@@ -549,6 +598,10 @@ static void texture_environment(int material)
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
 		break;
 	case F3DS_MAT_ROAD:
+		if (shine_of(material) == SHINE_ROAD) {
+			used = road_environment();
+			break;
+		}
 		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		sheen_stage(1);
 		used = 2;
@@ -587,7 +640,7 @@ static void finish_environment(int material, int used)
 		(light->fog[0] != 0.0f || light->fog[1] != 0.0f);
 	if (fog)
 		fog_stage(used++, s->fogColor);
-	while (used < 5)
+	while (used < 6)
 		stage(used++);
 }
 
@@ -625,7 +678,8 @@ static float fresnel_curve(float nv, float grazing)
 static void shine_init(void)
 {
 	/* Paint: a tight hard glint over a wide soft one; glass tighter; rims broad. */
-	static const float sharp[SHINE_COUNT] = { 90.0f, 180.0f, 30.0f }, wide[SHINE_COUNT] = { 24.0f, 40.0f, 10.0f };
+	static const float sharp[SHINE_COUNT] = { 90.0f, 180.0f, 30.0f, 70.0f },
+		wide[SHINE_COUNT] = { 24.0f, 40.0f, 10.0f, 14.0f };
 	static const C3D_Material black = { { 0, 0, 0 }, { 0, 0, 0 }, { 1, 1, 1 }, { 1, 1, 1 }, { 0, 0, 0 } };
 	for (int i = 0; i < SHINE_COUNT; ++i) {
 		Shine *h = &s_shine[i];
@@ -638,9 +692,31 @@ static void shine_init(void)
 		C3D_LightEnvLut(&h->env, GPU_LUT_D1, GPU_LUTINPUT_NH, false, &h->sheen);
 		C3D_LightEnvFresnel(&h->env, GPU_SEC_ALPHA_FRESNEL);
 		C3D_LightEnvClampHighlights(&h->env, true);
+		if (i == SHINE_ROAD) {
+			C3D_LightEnvBumpSel(&h->env, 1);
+			C3D_LightEnvBumpMode(&h->env, GPU_BUMP_AS_BUMP);
+		}
 		C3D_LightInit(&h->light, &h->env);
 		h->base = h->grazing = -1.0f;
 	}
+}
+
+/* The road: a faint glaze when dry, a mirror of the sun when wet. */
+static void road_apply(const F3DSMaterialLight *l)
+{
+	Shine *h = &s_shine[SHINE_ROAD];
+	if (h->base != 0.04f) {
+		h->base = 0.04f;
+		s_fresnelBase = h->base;
+		LightLut_FromFunc(&h->fresnel, fresnel_curve, 0.96f, false);
+		C3D_LightEnvLut(&h->env, GPU_LUT_FR, GPU_LUTINPUT_NV, false, &h->fresnel);
+	}
+	const float strength = clampf(s_roadDetail, 0.0f, 1.5f);
+	const float k = (0.05f + 0.55f * s_roadWet) * strength, wide = (0.05f + 0.12f * s_roadWet) * strength;
+	C3D_LightSpecular0(&h->light, clampf(l->sun[0] * k, 0.0f, 1.0f), clampf(l->sun[1] * k, 0.0f, 1.0f),
+		clampf(l->sun[2] * k, 0.0f, 1.0f));
+	C3D_LightSpecular1(&h->light, clampf(l->sun[0] * wide, 0.0f, 1.0f), clampf(l->sun[1] * wide, 0.0f, 1.0f),
+		clampf(l->sun[2] * wide, 0.0f, 1.0f));
 }
 
 /* The colour of the sun and the Fresnel curve of the hour. */
@@ -670,7 +746,8 @@ static void apply_material(int material)
 		material == F3DS_MAT_RIM || material == F3DS_MAT_SEA || material == F3DS_MAT_WATER;
 
 	C3D_TexBind(0, main_texture(material));
-	C3D_TexBind(1, &s_textures[reflective ? F3DS_TEX_ENV :
+	const int shine = shine_of(material);
+	C3D_TexBind(1, &s_textures[reflective ? F3DS_TEX_ENV : shine == SHINE_ROAD ? F3DS_TEX_ASPHALT :
 		material == F3DS_MAT_TERRAIN ? F3DS_TEX_ROCK : F3DS_TEX_WHITE]);
 	C3D_TexBind(2, &s_textures[F3DS_TEX_FOG]);
 	texture_environment(material);
@@ -681,9 +758,17 @@ static void apply_material(int material)
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.sunCol, l->sun[0], l->sun[1], l->sun[2], 0.0f);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.ambCol, l->ambient[0], l->ambient[1], l->ambient[2], 1.0f);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.hemi, l->hemi[0], l->hemi[1], 0.0f, 0.0f);
-	const int shine = shine_of(material);
-	if (shine >= 0)
+	if (shine == SHINE_ROAD)
+		road_apply(l);
+	else if (shine >= 0)
 		shine_apply(shine, l);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.glossy, shine == SHINE_ROAD);
+	/* The second coordinates: rock detail, or the grain tile of the road (one
+	 * tile across the road, 32 m along it). */
+	if (material == F3DS_MAT_ROAD)
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.detail, 8.0f, 0.25f, 0.0f, 0.0f);
+	else
+		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.detail, 0.73f, 0.73f, 0.0f, 0.0f);
 	C3D_LightEnvBind(shine >= 0 ? &s_shine[shine].env : NULL);
 	/* The per-vertex glint gives way to the per-pixel one. */
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.refl, l->reflect[0], l->reflect[1], shine >= 0 ? 0.0f : l->reflect[2],
@@ -946,6 +1031,7 @@ static void quad_state(void)
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.reflective, false);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.shadowPass, false);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.cel, false);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.glossy, false);
 	C3D_Mtx identity;
 	Mtx_Identity(&identity);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_loc.mvp, &identity);
@@ -1112,6 +1198,9 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	}
 	s_cel = (s_look & F3DS_LOOK_CEL) != 0;
 	s_carShine = view->carShine;
+	s_roadDetail = view->roadDetail;
+	s_roadWet = clampf(view->wet, 0.0f, 1.0f);
+	s_roadSky = view->reflections;
 	update_stream(view);
 	scene_build(&s_scene, &s_meshes, view->garageScene || !view->world ? NULL : s_stream, view);
 	if (s_scene.fxCount)
@@ -1247,7 +1336,8 @@ bool renderer_init(bool newModel)
 	s_loc = (Locations){ location("mvp"), location("tint"), location("sunDir"), location("sunCol"),
 		location("ambCol"), location("upDir"), location("sideDir"), location("eye"),
 		location("uvScale"), location("shadowOff"), location("hemi"), location("refl"), location("fog"),
-		location("reflective"), location("shadowPass"), location("cel") };
+		location("reflective"), location("shadowPass"), location("cel"),
+		location("glossy"), location("detail") };
 
 	C3D_AttrInfo *attr = C3D_GetAttrInfo();
 	AttrInfo_Init(attr);

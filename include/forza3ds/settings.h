@@ -90,6 +90,7 @@ typedef struct {
 	int32_t bloom;         /* glow around the bright parts of the picture, 0 to 3 */
 	/* Added in version 25. */
 	int32_t carShine;      /* per-pixel glint and Fresnel on the cars, 0 to 3 */
+	int32_t roadDetail;    /* asphalt grain, puddles and wet reflections, 0 to 3 */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };

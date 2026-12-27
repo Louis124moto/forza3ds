@@ -23,6 +23,7 @@
 .fvec sideDir                ; camera right in model space
 .fvec eye                    ; camera position in model space
 .fvec uvScale                ; xy: scale, zw: offset
+.fvec detail                 ; xy: scale of the second texture coordinates (not reflective)
 .fvec shadowOff              ; xy: horizontal shadow offset per metre of height
 .fvec hemi                   ; x: sky light by n.up, y: constant part
 .fvec refl                   ; x: base reflection, y: grazing, z: highlight
@@ -31,9 +32,10 @@
 .bool reflective
 .bool shadowPass
 .bool cel
+.bool glossy                 ; not reflective, but lit per pixel: the road
 
 .constf unit(1.0, 0.00392156862, 0.00787401575, 0.5)
-.constf misc(0.0, 0.73, 0.15, 0.0)
+.constf misc(0.0, 0.0, 0.15, 0.0)
 .constf lumw(0.30, 0.59, 0.11, 0.0)
 .constf qbase(0.0, 0.0, 0.0, 1.02)
 .constf vivid(0.30, 0.30, 0.30, 0.0)
@@ -42,7 +44,6 @@
 .alias  inv127  unit.zzzz
 .alias  half    unit.wwww
 .alias  zeros   misc.xxxx
-.alias  rockUv  misc.yyyy
 .alias  lift    misc.zzzz
 
 .out outpos position
@@ -173,9 +174,27 @@
 			.end
 			nop                     ; two blocks may not end together
 		.else
-			; A second scale of the same coordinates, for rock detail.
-			mul r12.xy, rockUv, r3.xy
+			; A second scale of the same coordinates, for rock and road detail.
+			mul r12.xy, detail.xy, r3.xy
 			mov outtc1, r12
+			ifu glossy
+				add r9, eye, -r0        ; towards the camera
+				dp3 r10.x, r9, r9
+				rsq r10.x, r10.x
+				mul r9, r9, r10.xxxx
+				; View vector and normal turned (x, y, z) -> (z, x, y), as above.
+				mov r7.x, r9.z
+				mov r7.y, r9.x
+				mov r7.z, r9.y
+				mov r2.x, -r4.x
+				mov r2.y, r4.z
+				add r2.w, qbase.w, r4.y
+				dp4 r10.x, r2, r2
+				rsq r10.x, r10.x
+				mul r2, r2, r10.xxxx
+				mov r8.w, r5.wwww       ; the sun reaches this point
+			.end
+			nop                     ; two blocks may not end together
 		.end
 		mov outclr, r8
 	.end
