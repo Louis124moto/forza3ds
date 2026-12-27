@@ -57,6 +57,18 @@ static bool s_bloomReady, s_bloomFailed;
 #define POST_TAPS 4
 #define BLOOM_W 64
 #define BLOOM_H 128
+/* Per-pixel lighting of the cars: one environment for each of paint, glass and rim, with its own
+ * glint width and Fresnel curve. Only the specular colour and the Fresnel factor are used; the diffuse
+ * light stays in the vertex shader. */
+#define SHINE_COUNT 3
+typedef struct {
+	C3D_LightEnv env;
+	C3D_Light light;
+	C3D_LightLut glint, sheen, fresnel;
+	float base, grazing;      /* what the Fresnel table holds */
+} Shine;
+static Shine s_shine[SHINE_COUNT];
+static float s_carShine;       /* 0: off, the glint is per vertex */
 static C3D_Tex s_textures[F3DS_TEX_COUNT];
 static int s_textureCount;
 static F3DSVertex *s_static, *s_streamVertices, *s_farVertices;
@@ -449,6 +461,13 @@ static int cel_environment(int material)
 	return 2;
 }
 
+static int shine_of(int material)
+{
+	if (s_carShine <= 0.0f || s_cel)
+		return -1;
+	return material == F3DS_MAT_PAINT ? 0 : material == F3DS_MAT_GLASS ? 1 : material == F3DS_MAT_RIM ? 2 : -1;
+}
+
 static void finish_environment(int material, int used);
 
 static void texture_environment(int material)
@@ -475,10 +494,18 @@ static void texture_environment(int material)
 		env = stage(1);
 		combine(env, C3D_RGB, GPU_MODULATE, GPU_PREVIOUS, GPU_PRIMARY_COLOR, 0);
 		C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA, GPU_TEVOP_RGB_SRC_COLOR);
+		if (shine_of(material) >= 0)
+			C3D_TexEnvSrc(env, C3D_RGB, GPU_PREVIOUS, GPU_FRAGMENT_SECONDARY_COLOR, 0);
 		/* Added to the lit paint. */
 		env = stage(2);
 		combine(env, C3D_RGB, GPU_MULTIPLY_ADD, GPU_TEXTURE0, GPU_PRIMARY_COLOR, GPU_PREVIOUS);
 		used = 3;
+		if (shine_of(material) >= 0) {
+			/* The glint of the sun on top. */
+			env = stage(3);
+			combine(env, C3D_RGB, GPU_ADD, GPU_PREVIOUS, GPU_FRAGMENT_SECONDARY_COLOR, 0);
+			used = 4;
+		}
 		break;
 	}
 	case F3DS_MAT_SEA:
@@ -586,6 +613,55 @@ static C3D_Tex *main_texture(int material)
 	}
 }
 
+/* The Fresnel factor seen at n.v = x: base + grazing * (1 - x)^2, as the vertex shader has it. */
+static float s_fresnelBase;
+
+static float fresnel_curve(float nv, float grazing)
+{
+	const float a = 1.0f - nv;
+	return clampf(s_fresnelBase + a * a * grazing, 0.0f, 1.0f);
+}
+
+static void shine_init(void)
+{
+	/* Paint: a tight hard glint over a wide soft one; glass tighter; rims broad. */
+	static const float sharp[SHINE_COUNT] = { 90.0f, 180.0f, 30.0f }, wide[SHINE_COUNT] = { 24.0f, 40.0f, 10.0f };
+	static const C3D_Material black = { { 0, 0, 0 }, { 0, 0, 0 }, { 1, 1, 1 }, { 1, 1, 1 }, { 0, 0, 0 } };
+	for (int i = 0; i < SHINE_COUNT; ++i) {
+		Shine *h = &s_shine[i];
+		C3D_LightEnvInit(&h->env);
+		C3D_LightEnvMaterial(&h->env, &black);
+		C3D_LightEnvAmbient(&h->env, 0.0f, 0.0f, 0.0f);
+		LightLut_Phong(&h->glint, sharp[i]);
+		LightLut_Phong(&h->sheen, wide[i]);
+		C3D_LightEnvLut(&h->env, GPU_LUT_D0, GPU_LUTINPUT_NH, false, &h->glint);
+		C3D_LightEnvLut(&h->env, GPU_LUT_D1, GPU_LUTINPUT_NH, false, &h->sheen);
+		C3D_LightEnvFresnel(&h->env, GPU_SEC_ALPHA_FRESNEL);
+		C3D_LightEnvClampHighlights(&h->env, true);
+		C3D_LightInit(&h->light, &h->env);
+		h->base = h->grazing = -1.0f;
+	}
+}
+
+/* The colour of the sun and the Fresnel curve of the hour. */
+static void shine_apply(int which, const F3DSMaterialLight *l)
+{
+	Shine *h = &s_shine[which];
+	if (h->base != l->reflect[0] || h->grazing != l->reflect[1]) {
+		h->base = l->reflect[0];
+		h->grazing = l->reflect[1];
+		s_fresnelBase = h->base;
+		LightLut_FromFunc(&h->fresnel, fresnel_curve, h->grazing, false);
+		C3D_LightEnvLut(&h->env, GPU_LUT_FR, GPU_LUTINPUT_NV, false, &h->fresnel);
+	}
+	/* White light on top of the colour: more than this washes the paint out. */
+	const float k = l->reflect[2] * s_carShine * 0.55f;
+	C3D_LightSpecular0(&h->light, clampf(l->sun[0] * k, 0.0f, 1.0f), clampf(l->sun[1] * k, 0.0f, 1.0f),
+		clampf(l->sun[2] * k, 0.0f, 1.0f));
+	C3D_LightSpecular1(&h->light, clampf(l->sun[0] * k * 0.10f, 0.0f, 1.0f),
+		clampf(l->sun[1] * k * 0.10f, 0.0f, 1.0f), clampf(l->sun[2] * k * 0.10f, 0.0f, 1.0f));
+}
+
 static void apply_material(int material)
 {
 	const F3DSScene *s = &s_scene;
@@ -605,7 +681,13 @@ static void apply_material(int material)
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.sunCol, l->sun[0], l->sun[1], l->sun[2], 0.0f);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.ambCol, l->ambient[0], l->ambient[1], l->ambient[2], 1.0f);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.hemi, l->hemi[0], l->hemi[1], 0.0f, 0.0f);
-	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.refl, l->reflect[0], l->reflect[1], l->reflect[2], 0.0f);
+	const int shine = shine_of(material);
+	if (shine >= 0)
+		shine_apply(shine, l);
+	C3D_LightEnvBind(shine >= 0 ? &s_shine[shine].env : NULL);
+	/* The per-vertex glint gives way to the per-pixel one. */
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.refl, l->reflect[0], l->reflect[1], shine >= 0 ? 0.0f : l->reflect[2],
+		0.0f);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.fog, l->fog[0], l->fog[1], 0.0f, 0.0f);
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.shadowOff, s->shadowOff[0], s->shadowOff[1], 0.0f, 0.0f);
 
@@ -708,6 +790,12 @@ static void submit(void)
 		set_vector(s_loc.sideDir, d->sideDir);
 		set_vector(s_loc.eye, d->eye);
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, d->uv[0], d->uv[1], d->uv[2], d->uv[3]);
+		const int shine = shine_of(material);
+		if (shine >= 0) {
+			/* The sun of this body, turned like the normals in the vertex shader. */
+			C3D_FVec sun = FVec4_New(d->sunDir[2], d->sunDir[0], d->sunDir[1], 0.0f);
+			C3D_LightPosition(&s_shine[shine].light, &sun);
+		}
 		if (d->flags & F3DS_DRAW_INDEXED) {
 			const uint16_t *indices = buffer == F3DS_BUF_FAR ? s_farIndices :
 				s_terrain[s_stream->slot[buffer - F3DS_BUF_SLOT].mesh.lod];
@@ -854,6 +942,7 @@ static void quad_state(void)
 	C3D_AlphaTest(false, GPU_ALWAYS, 0);
 	C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0xFF);
 	C3D_CullFace(GPU_CULL_NONE);
+	C3D_LightEnvBind(NULL);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.reflective, false);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.shadowPass, false);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.cel, false);
@@ -1022,6 +1111,7 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		textures_paint(look, inkOnly ? (1u << F3DS_TEX_FOLIAGE) | (1u << F3DS_TEX_BUILDING) : ~0u);
 	}
 	s_cel = (s_look & F3DS_LOOK_CEL) != 0;
+	s_carShine = view->carShine;
 	update_stream(view);
 	scene_build(&s_scene, &s_meshes, view->garageScene || !view->world ? NULL : s_stream, view);
 	if (s_scene.fxCount)
@@ -1150,6 +1240,7 @@ bool renderer_init(bool newModel)
 		renderer_exit();
 		return false;
 	}
+	shine_init();
 	shaderProgramInit(&s_program);
 	shaderProgramSetVsh(&s_program, &s_dvlb->DVLE[0]);
 	C3D_BindProgram(&s_program);

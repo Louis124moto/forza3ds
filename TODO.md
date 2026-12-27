@@ -794,6 +794,6 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 
 ## Graphismes (27/12, ordre choisi)
 - [x] Halo lumineux (bloom) : réglage aucun / léger / normal / fort (défaut normal, réglages v24) ; parties vives sur trois petites cibles (64x128, 32x64, 16x32) lissées puis ajoutées à l'image ; conduite et mode photo, bandes cinéma préservées. Vérifié : émulateur (garage, halo forcé) ; pas vu de nuit avec les phares ni sur console.
-- [ ] Éclairage par pixel de la carrosserie (spéculaire, Fresnel)
+- [x] Éclairage par pixel de la carrosserie : éclat du soleil (lobe net + halo) calculé par fragment sur peinture, vitres et jantes, Fresnel par table ; réglage « Reflets voitures » (simples / légers / normaux / forts, défaut normaux, réglages v25). Sans effet en cel shading. Vérifié : émulateur (garage) ; pas vu en extérieur ni sur console.
 - [ ] Asphalte détaillé et route mouillée
 - [ ] Profondeur de champ et étalonnage

@@ -147,6 +147,17 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 24 files gain the per-pixel glint of the cars. */
+	snprintf(path, sizeof(path), "%s/v24.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 888;
+	a.bloom = 1;
+	CHECK(save_write(path, 0x46334453u, 24u, &a, offsetof(F3DSSettings, carShine), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 888 && b.bloom == 1 && b.carShine == 2);
+	b.carShine = 4;
+	CHECK(!settings_valid(&b));
+
 	/* Version 23 files gain the glow around bright parts. */
 	snprintf(path, sizeof(path), "%s/v23.bin", dir);
 	settings_defaults(&a);

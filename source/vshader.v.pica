@@ -35,6 +35,7 @@
 .constf unit(1.0, 0.00392156862, 0.00787401575, 0.5)
 .constf misc(0.0, 0.73, 0.15, 0.0)
 .constf lumw(0.30, 0.59, 0.11, 0.0)
+.constf qbase(0.0, 0.0, 0.0, 1.02)
 .constf vivid(0.30, 0.30, 0.30, 0.0)
 .alias  ones    unit.xxxx
 .alias  inv255  unit.yyyy
@@ -49,6 +50,10 @@
 .out outtc0 texcoord0
 .out outtc1 texcoord1
 .out outtc2 texcoord2
+; Per-pixel lighting of the cars: in model space turned so that up is the third axis
+; (the quaternion is then only ill-defined for normals pointing straight down).
+.out outnq normalquat
+.out outview view
 
 .alias inpos v0
 .alias inuv  v1
@@ -56,6 +61,8 @@
 .alias inclr v3
 
 .proc main
+	mov r2, qbase
+	mov r7, qbase
 	mov r0.xyz, inpos
 	mov r0.w,   ones
 	mul r4, inv127, innrm       ; normal and factor
@@ -125,6 +132,17 @@
 			dp3 r10.x, r9, r9
 			rsq r10.x, r10.x
 			mul r9, r9, r10.xxxx
+			; View vector and the rotation from +z to the normal, both turned (x, y, z) -> (z, x, y).
+			mov r7.x, r9.z
+			mov r7.y, r9.x
+			mov r7.z, r9.y
+			mov r2.xyzw, qbase
+			mov r2.x, -r4.x
+			mov r2.y, r4.z
+			add r2.w, qbase.w, r4.y
+			dp4 r10.x, r2, r2
+			rsq r10.x, r10.x
+			mul r2, r2, r10.xxxx
 			dp3 r10.x, r4, r9       ; n.v
 			add r10.y, r10.x, r10.x
 			mul r11, r10.yyyy, r4
@@ -162,5 +180,7 @@
 		mov outclr, r8
 	.end
 	mov outtc2, r15
+	mov outnq, r2
+	mov outview, r7
 	end
 .end
