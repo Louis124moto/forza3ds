@@ -2428,6 +2428,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->bloom = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PHOTO ? settings_speed_scale(app->settings.bloom) : 0.0f;
 	v->carShine = settings_speed_scale(app->settings.carShine);
 	v->roadDetail = settings_speed_scale(app->settings.roadDetail);
+	v->depthBlur = app->screen == F3DS_SCREEN_DRIVE || app->screen == F3DS_SCREEN_PHOTO ?
+		settings_speed_scale(app->settings.depthBlur) : 0.0f;
+	v->colorGrade = settings_speed_scale(app->settings.colorGrade);
 	v->textureBias = settings_texture_bias(&app->settings);
 	v->cel = app->settings.style == F3DS_STYLE_CEL;
 	v->outlines = v->cel && app->settings.outlines;

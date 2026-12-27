@@ -23,7 +23,7 @@
 .fvec sideDir                ; camera right in model space
 .fvec eye                    ; camera position in model space
 .fvec uvScale                ; xy: scale, zw: offset
-.fvec detail                 ; xy: scale of the second texture coordinates (not reflective)
+.fvec detail                 ; xy: scale, zw: offset of the second coordinates (not reflective)
 .fvec shadowOff              ; xy: horizontal shadow offset per metre of height
 .fvec hemi                   ; x: sky light by n.up, y: constant part
 .fvec refl                   ; x: base reflection, y: grazing, z: highlight
@@ -176,6 +176,7 @@
 		.else
 			; A second scale of the same coordinates, for rock and road detail.
 			mul r12.xy, detail.xy, r3.xy
+			add r12.xy, detail.zw, r12.xy
 			mov outtc1, r12
 			ifu glossy
 				add r9, eye, -r0        ; towards the camera

@@ -54,6 +54,12 @@ static C3D_Tex s_bloomTex[BLOOM_LEVELS];
 static F3DSVertex *s_quad;       /* two triangles over the whole target, linear memory */
 static bool s_postReady, s_postFailed;
 static bool s_bloomReady, s_bloomFailed;
+/* The far distance out of focus: a half size blurred copy of the picture and a copy of the depth. */
+#define DOF_W 128
+#define DOF_H 256
+static C3D_RenderTarget *s_dofTarget;
+static C3D_Tex s_dofTex, s_depthTex;
+static bool s_dofReady, s_dofFailed;
 #define POST_TAPS 4
 #define BLOOM_W 64
 #define BLOOM_H 128
@@ -906,11 +912,18 @@ static void post_free(void)
 		}
 		s_bloomReady = false;
 	}
+	if (s_dofReady) {
+		C3D_RenderTargetDelete(s_dofTarget);
+		C3D_TexDelete(&s_dofTex);
+		C3D_TexDelete(&s_depthTex);
+		s_dofTarget = NULL;
+		s_dofReady = false;
+	}
 	if (s_postReady) {
 		C3D_TexDelete(&s_capTex);
 		s_postReady = false;
 	}
-	s_postFailed = s_bloomFailed = false;
+	s_postFailed = s_bloomFailed = s_dofFailed = false;
 }
 
 static bool target_set(int level)
@@ -1019,6 +1032,33 @@ static bool bloom_ready(void)
 	return true;
 }
 
+static bool dof_ready(void)
+{
+	if (s_dofReady)
+		return true;
+	if (s_dofFailed)
+		return false;
+	s_dofTarget = C3D_RenderTargetCreate(DOF_W, DOF_H, GPU_RB_RGBA8, -1);
+	if (s_dofTarget && C3D_TexInit(&s_dofTex, DOF_W, DOF_H, GPU_RGBA8)) {
+		/* The depth buffer has the layout of the picture, so the same size of texture. */
+		if (C3D_TexInit(&s_depthTex, s_capTex.width, s_capTex.height, GPU_RGBA8)) {
+			C3D_TexSetFilter(&s_dofTex, GPU_LINEAR, GPU_LINEAR);
+			C3D_TexSetWrap(&s_dofTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+			/* Depth bytes must not be mixed: neighbouring texels only. */
+			C3D_TexSetFilter(&s_depthTex, GPU_NEAREST, GPU_NEAREST);
+			C3D_TexSetWrap(&s_depthTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+			s_dofReady = true;
+			return true;
+		}
+		C3D_TexDelete(&s_dofTex);
+	}
+	if (s_dofTarget)
+		C3D_RenderTargetDelete(s_dofTarget);
+	s_dofTarget = NULL;
+	s_dofFailed = true;
+	return false;
+}
+
 /* The state every pass over a quad shares. */
 static void quad_state(void)
 {
@@ -1069,7 +1109,7 @@ static void env_weight(float w)
 	C3D_TexEnv *env = stage(0);
 	combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_CONSTANT, 0);
 	C3D_TexEnvColor(env, grey(w));
-	for (int k = 1; k < 5; ++k)
+	for (int k = 1; k < 6; ++k)
 		stage(k);
 }
 
@@ -1087,6 +1127,7 @@ static void env_bright(float threshold, float w)
 	env = stage(4);
 	combine(env, C3D_Both, GPU_MODULATE, GPU_PREVIOUS, GPU_CONSTANT, 0);
 	C3D_TexEnvColor(env, grey(w));
+	stage(5);
 }
 
 /* The picture of the target into the texture: whole rows of tiles, with the texture's wider rows skipped. */
@@ -1133,10 +1174,90 @@ static void bloom_build(void)
 	}
 }
 
+/* The blurred picture at half size. */
+static void dof_build(void)
+{
+	const float du = 1.0f / (float)s_capTex.width, dv = 1.0f / (float)s_capTex.height;
+	C3D_FrameDrawOn(s_dofTarget);
+	quad_state();
+	env_weight(0.25f);
+	for (int i = 0; i < 4; ++i)
+		quad_tap(&s_capTex, s_capFu, s_capFv, 1.0f, (i & 1) ? du : -du, (i & 2) ? dv : -dv, i > 0);
+	C3D_SyncTextureCopy((u32 *)s_dofTarget->frameBuf.colorBuf, 0, (u32 *)s_dofTex.data, 0,
+		(u32)(DOF_W * DOF_H * 4), 8);
+	/* A second pass over the small picture: without it the four copies show apart. */
+	const float su = 0.75f / (float)DOF_W, sv = 0.75f / (float)DOF_H;
+	C3D_FrameDrawOn(s_dofTarget);
+	quad_state();
+	env_weight(0.25f);
+	for (int i = 0; i < 4; ++i)
+		quad_tap(&s_dofTex, 1.0f, 1.0f, 1.0f, (i & 1) ? su : -su, (i & 2) ? sv : -sv, i > 0);
+	C3D_SyncTextureCopy((u32 *)s_dofTarget->frameBuf.colorBuf, 0, (u32 *)s_dofTex.data, 0,
+		(u32)(DOF_W * DOF_H * 4), 8);
+	const u32 w = (u32)s_target->frameBuf.width, h = (u32)s_target->frameBuf.height;
+	C3D_SyncTextureCopy((u32 *)s_target->frameBuf.depthBuf, GX_BUFFER_DIM(w * 2u, 0),
+		(u32 *)s_depthTex.data, GX_BUFFER_DIM(w * 2u, (s_depthTex.width - w) * 2u), w * h * 4u, 8);
+}
+
+/* The blurred picture laid over the far parts. The top byte of the depth (the green of the copy) is
+ * about 100 / distance in metres: 0 past 100 m, 1 past 50 m and so on. 64 times it, taken from one,
+ * is the share of blur: full past 100 m, a quarter at 30 m, nothing nearer. */
+static void dof_draw(float amount)
+{
+	C3D_TexEnv *env = stage(0);
+	combine(env, C3D_RGB, GPU_REPLACE, GPU_TEXTURE1, 0, 0);
+	combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
+	C3D_TexEnvOpAlpha(env, GPU_TEVOP_A_SRC_G, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA);
+	C3D_TexEnvScale(env, C3D_Alpha, GPU_TEVSCALE_4);
+	for (int k = 1; k < 3; ++k) {
+		env = stage(k);
+		C3D_TexEnvScale(env, C3D_Alpha, GPU_TEVSCALE_4);
+	}
+	env = stage(3);
+	combine(env, C3D_Alpha, GPU_MODULATE, GPU_PREVIOUS, GPU_CONSTANT, 0);
+	C3D_TexEnvOpAlpha(env, GPU_TEVOP_A_ONE_MINUS_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA, GPU_TEVOP_A_SRC_ALPHA);
+	C3D_TexEnvColor(env, (u32)(clampf(amount, 0.0f, 1.0f) * 255.0f + 0.5f) << 24);
+	stage(4);
+	stage(5);
+	C3D_TexBind(1, &s_dofTex);
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+	/* The depth copy is read like the picture; the second coordinates cover the whole blurred one. */
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.detail, 1.0f / s_capFu, 1.0f / s_capFv, 0.0f, 1.0f - 1.0f / s_capFv);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, s_capFu / F3DS_UV_ONE, -s_capFv / F3DS_UV_ONE, 0.0f, 1.0f);
+	C3D_TexBind(0, &s_depthTex);
+	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+}
+
+/* Cinema colours, straight on the picture: a little black taken off (more red than blue, so the
+ * shadows turn cool), then a gain (more red than blue, so the lights turn warm). */
+static void grade_draw(float strength)
+{
+	static const float off[3] = { 0.045f, 0.030f, 0.004f }, gain[3] = { 0.13f, 0.09f, 0.02f };
+	float o[3], g[3];
+	for (int i = 0; i < 3; ++i) {
+		o[i] = off[i] * strength;
+		g[i] = gain[i] * strength;
+	}
+	C3D_FrameDrawOn(s_target);
+	quad_state();
+	C3D_TexEnv *env = stage(0);
+	combine(env, C3D_Both, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+	for (int k = 1; k < 6; ++k)
+		stage(k);
+	C3D_TexEnvColor(env, colour(o, 1.0f));
+	C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ZERO, GPU_ONE);
+	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+	C3D_TexEnvColor(env, colour(g, 1.0f));
+	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ONE, GPU_ZERO, GPU_ONE);
+	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+}
+
 /* The effects over the finished scene: the copy of the picture in POST_TAPS zooms (blur), then the glow. */
-static void post_draw(float blur, float bloom, u32 bar)
+static void post_draw(float blur, float bloom, float depth, u32 bar)
 {
 	capture_scene();
+	if (depth > 0.0f)
+		dof_build();
 	if (bloom > 0.0f)
 		bloom_build();
 	C3D_FrameDrawOn(s_target);
@@ -1152,6 +1273,12 @@ static void post_draw(float blur, float bloom, u32 bar)
 			const float z = 1.0f - blur * 0.07f * (float)i / (float)(taps - 1);
 			quad_tap(&s_capTex, s_capFu, s_capFv, z, 0.0f, 0.0f, i > 0);
 		}
+	}
+	/* Over the speed blur: what is far stays out of focus. */
+	if (depth > 0.0f) {
+		dof_draw(depth);
+		for (int k = 0; k < 6; ++k)
+			stage(k);
 	}
 	if (bloom > 0.0f) {
 		/* The three sizes of the glow, wide ones lighter: each bilinearly enlarged from a small picture. */
@@ -1211,8 +1338,12 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	/* Bars are what the clear leaves outside the scissor: black. */
 	const bool wantBlur = view->speedBlurOn && view->speedBlur > 0.02f;
 	const bool wantBloom = view->bloom > 0.02f;
-	const bool post = (wantBlur || wantBloom) && !view->garageScene && post_ready();
-	const bool glow = post && wantBloom && bloom_ready();
+	const bool wantDepth = view->depthBlur > 0.02f;
+	const bool wantGrade = view->colorGrade > 0.02f;
+	const bool post = (wantBlur || wantBloom || wantDepth || wantGrade) && post_ready();
+	const bool world = post && !view->garageScene;
+	const bool glow = world && wantBloom && bloom_ready();
+	const bool depth = world && wantDepth && dof_ready();
 	C3D_RenderTargetClear(s_target, C3D_CLEAR_ALL, view->bars > 0.0f ? 0x000000FFu : s_scene.clearColor, 0);
 	C3D_FrameDrawOn(s_target);
 	/* The target is turned: its width is the height of the screen. */
@@ -1223,8 +1354,13 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
 	}
 	submit();
-	if (post && (wantBlur || glow))
-		post_draw(wantBlur ? view->speedBlur : 0.0f, glow ? view->bloom : 0.0f, bar);
+	if (world && (wantBlur || glow || depth)) {
+		/* From the cockpit the near plane is closer and the same depth is nearer. */
+		const float soft = view->depthBlur * 0.6f * (view->cockpit || view->closeView ? 0.5f : 1.0f);
+		post_draw(wantBlur ? view->speedBlur : 0.0f, glow ? view->bloom : 0.0f, depth ? soft : 0.0f, bar);
+	}
+	if (post && wantGrade)
+		grade_draw(clampf(view->colorGrade, 0.0f, 1.5f));
 	C3D_FrameEnd(0);
 }
 

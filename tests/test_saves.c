@@ -147,6 +147,20 @@ static void settings_files(const char *dir)
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
 		b.antiAlias == F3DS_AA_OFF);
 
+	/* Version 26 files gain the far blur and the grading. */
+	snprintf(path, sizeof(path), "%s/v26.bin", dir);
+	settings_defaults(&a);
+	a.worldSeed = 1111;
+	a.roadDetail = 1;
+	CHECK(save_write(path, 0x46334453u, 26u, &a, offsetof(F3DSSettings, depthBlur), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 1111 && b.roadDetail == 1 && b.depthBlur == 2 && b.colorGrade == 2);
+	b.depthBlur = 4;
+	CHECK(!settings_valid(&b));
+	b.depthBlur = 2;
+	b.colorGrade = -1;
+	CHECK(!settings_valid(&b));
+
 	/* Version 25 files gain the detail of the road. */
 	snprintf(path, sizeof(path), "%s/v25.bin", dir);
 	settings_defaults(&a);
