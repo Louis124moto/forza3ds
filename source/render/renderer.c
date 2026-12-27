@@ -1082,12 +1082,13 @@ static void quad_state(void)
 }
 
 /* One copy of a texture over the target. The picture fills the share fu x fv of the texture from its
- * first row, which the GPU reads at the top of its vertical texture coordinate (the quad's lower edge
- * is the first row of the target); it is enlarged by zoom about its centre and shifted by ou, ov. */
+ * first row, which is the top of the vertical texture coordinate and also the top of the quad (the GPU
+ * stores a target and a texture the same way, v = 0 last); it is enlarged by zoom about its centre and
+ * shifted by ou, ov. The vertical axis of the quad runs across the screen: the wrong sign mirrors it. */
 static void quad_tap(C3D_Tex *tex, float fu, float fv, float zoom, float ou, float ov, bool add)
 {
-	const float scaleU = fu * zoom, scaleV = -fv * zoom;
-	const float offU = fu * 0.5f * (1.0f - zoom) + ou, offV = 1.0f - fv * 0.5f * (1.0f - zoom) + ov;
+	const float scaleU = fu * zoom, scaleV = fv * zoom;
+	const float offU = fu * 0.5f * (1.0f - zoom) + ou, offV = 1.0f - fv * 0.5f * (1.0f + zoom) + ov;
 	C3D_TexBind(0, tex);
 	if (add)
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ONE);
@@ -1223,7 +1224,8 @@ static void dof_draw(float amount)
 	C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
 	/* The depth copy is read like the picture; the second coordinates cover the whole blurred one. */
 	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.detail, 1.0f / s_capFu, 1.0f / s_capFv, 0.0f, 1.0f - 1.0f / s_capFv);
-	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, s_capFu / F3DS_UV_ONE, -s_capFv / F3DS_UV_ONE, 0.0f, 1.0f);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, s_capFu / F3DS_UV_ONE, s_capFv / F3DS_UV_ONE, 0.0f,
+		1.0f - s_capFv);
 	C3D_TexBind(0, &s_depthTex);
 	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
 }
