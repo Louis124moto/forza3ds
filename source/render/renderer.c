@@ -541,7 +541,9 @@ static void texture_environment(int material)
 		static const float dark[3] = { 0.62f, 0.70f, 0.82f };
 		float tint[3];
 		for (int i = 0; i < 3; ++i)
-			tint[i] = s->envTint[i] * (material == F3DS_MAT_GLASS ? dark[i] : 1.0f);
+			/* The paint takes less of the sky than glass and rims, or it looks milky and pink. */
+			tint[i] = s->envTint[i] * (material == F3DS_MAT_GLASS ? dark[i] :
+				material == F3DS_MAT_PAINT ? 0.62f : 1.0f);
 		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE1, GPU_CONSTANT, 0);
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
 		C3D_TexEnvColor(env, colour(tint, 1.0f));
@@ -737,7 +739,7 @@ static void shine_apply(int which, const F3DSMaterialLight *l)
 		C3D_LightEnvLut(&h->env, GPU_LUT_FR, GPU_LUTINPUT_NV, false, &h->fresnel);
 	}
 	/* White light on top of the colour: more than this washes the paint out. */
-	const float k = l->reflect[2] * s_carShine * 0.55f;
+	const float k = l->reflect[2] * s_carShine * 0.32f;
 	C3D_LightSpecular0(&h->light, clampf(l->sun[0] * k, 0.0f, 1.0f), clampf(l->sun[1] * k, 0.0f, 1.0f),
 		clampf(l->sun[2] * k, 0.0f, 1.0f));
 	C3D_LightSpecular1(&h->light, clampf(l->sun[0] * k * 0.10f, 0.0f, 1.0f),
@@ -1122,8 +1124,13 @@ static void env_bright(float threshold, float w)
 	C3D_TexEnvColor(env, grey(threshold));
 	for (int k = 1; k < 4; ++k) {
 		env = stage(k);
-		if (k < 3)
+		if (k < 3) {
 			combine(env, C3D_Both, GPU_ADD, GPU_PREVIOUS, GPU_PREVIOUS, 0);
+		} else {
+			/* Weighted by the green of the picture: white and yellow lights glow, red paint does not. */
+			combine(env, C3D_RGB, GPU_MODULATE, GPU_PREVIOUS, GPU_TEXTURE0, 0);
+			C3D_TexEnvOpRgb(env, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_G, GPU_TEVOP_RGB_SRC_COLOR);
+		}
 	}
 	env = stage(4);
 	combine(env, C3D_Both, GPU_MODULATE, GPU_PREVIOUS, GPU_CONSTANT, 0);
@@ -1156,7 +1163,7 @@ static void bloom_build(void)
 		if (level)
 			env_weight(0.25f);
 		else
-			env_bright(0.72f, 0.25f);
+			env_bright(0.80f, 0.25f);
 		for (int i = 0; i < 4; ++i)
 			quad_tap(src, fu, fv, 1.0f, (i & 1) ? du : -du, (i & 2) ? dv : -dv, i > 0);
 		C3D_SyncTextureCopy((u32 *)s_brightTarget[level]->frameBuf.colorBuf, 0, (u32 *)s_bloomTex[level].data, 0,

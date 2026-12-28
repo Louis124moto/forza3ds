@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 27u
+#define SETTINGS_VERSION 28u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
@@ -68,7 +68,7 @@ void settings_defaults(F3DSSettings *s)
 	s->windVolume = 0.6f;
 	s->soundView = F3DS_SOUNDVIEW_AUTO;
 	s->audioQuality = 1;
-	s->textureSharpness = 1;
+	s->textureSharpness = F3DS_TEXSHARP_COUNT - 1;
 	s->guidance = 2;
 	s->lightning = 1;
 	s->treeDetail = 1;
@@ -79,18 +79,18 @@ void settings_defaults(F3DSSettings *s)
 	s->bloom = 2;
 	s->carShine = 2;
 	s->roadDetail = 2;
-	s->depthBlur = 2;
+	s->depthBlur = 1;
 	s->colorGrade = 2;
 	s->worldSeed = 2027;
 	s->timeMode = F3DS_TIME_CYCLE;
-	s->lodNear = 130;
-	s->lodMid = 450;
-	s->viewDistance = 2200;
+	s->lodNear = 250;
+	s->lodMid = 800;
+	s->viewDistance = 3500;
 	s->vegetation = 100;
 	s->islandKm = WORLD_KM_DEFAULT;
 	s->style = F3DS_STYLE_REAL;
 	s->outlines = 1;
-	s->antiAlias = F3DS_AA_OFF;
+	s->antiAlias = F3DS_AA_X4;
 	s->weather = F3DS_WEATHER_AUTO;
 	s->cameraEffects = 1;
 	s->haze = 2;
@@ -589,10 +589,36 @@ static bool migrate_v2(F3DSSettings *s, const char *path)
 	return true;
 }
 
+/* Records older than 28 get the sharp picture once, but only where they still hold the old default:
+ * smoothed edges, crisp textures, detail pushed further and a lighter far blur. */
+static void sharpen(F3DSSettings *s)
+{
+	if (s->antiAlias == F3DS_AA_OFF)
+		s->antiAlias = F3DS_AA_X4;
+	if (s->textureSharpness == 1)
+		s->textureSharpness = F3DS_TEXSHARP_COUNT - 1;
+	if (s->depthBlur == 2)
+		s->depthBlur = 1;
+	if ((s->lodNear == 130 || s->lodNear == 250) && s->lodMid == 450 && s->viewDistance == 2200) {
+		s->lodNear = 250;
+		s->lodMid = 800;
+		s->viewDistance = 3500;
+	}
+}
+
+static bool migrate_v27(F3DSSettings *s, const char *path)
+{
+	return save_read(path, SETTINGS_MAGIC, 27u, s, sizeof(*s), valid_payload);
+}
+
 bool settings_load(F3DSSettings *s, const char *path)
 {
-	return save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload) ||
-		migrate_v26(s, path) || migrate_v25(s, path) || migrate_v24(s, path) || migrate_v23(s, path) || migrate_v22(s, path) || migrate_v21(s, path) || migrate_v20(s, path) || migrate_v19(s, path) || migrate_v18(s, path) || migrate_v17(s, path) || migrate_v16(s, path) || migrate_v15(s, path) || migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path);
+	if (save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload))
+		return true;
+	if (!(migrate_v27(s, path) || migrate_v26(s, path) || migrate_v25(s, path) || migrate_v24(s, path) || migrate_v23(s, path) || migrate_v22(s, path) || migrate_v21(s, path) || migrate_v20(s, path) || migrate_v19(s, path) || migrate_v18(s, path) || migrate_v17(s, path) || migrate_v16(s, path) || migrate_v15(s, path) || migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path)))
+		return false;
+	sharpen(s);
+	return true;
 }
 
 bool settings_save(const F3DSSettings *s, const char *path)

@@ -143,9 +143,9 @@ static void settings_files(const char *dir)
 	CHECK(save_write(path, 0x46334453u, 5u, &a, offsetof(F3DSSettings, lodNear), NULL));
 	CHECK(settings_load(&b, path));
 	CHECK(b.worldSeed == 77 && !b.esc && b.drawDistance == F3DS_DRAW_FAR);
-	CHECK(b.lodNear == 130 && b.lodMid == 625 && b.viewDistance == 3000 && b.vegetation == 100);
+	CHECK(b.lodNear == 250 && b.lodMid == 625 && b.viewDistance == 3000 && b.vegetation == 100);
 	CHECK(b.islandKm == WORLD_KM_DEFAULT && b.style == F3DS_STYLE_REAL && b.outlines == 1 &&
-		b.antiAlias == F3DS_AA_OFF);
+		b.antiAlias == F3DS_AA_X4);
 
 	/* Version 26 files gain the far blur and the grading. */
 	snprintf(path, sizeof(path), "%s/v26.bin", dir);
@@ -154,7 +154,7 @@ static void settings_files(const char *dir)
 	a.roadDetail = 1;
 	CHECK(save_write(path, 0x46334453u, 26u, &a, offsetof(F3DSSettings, depthBlur), NULL));
 	CHECK(settings_load(&b, path));
-	CHECK(b.worldSeed == 1111 && b.roadDetail == 1 && b.depthBlur == 2 && b.colorGrade == 2);
+	CHECK(b.worldSeed == 1111 && b.roadDetail == 1 && b.depthBlur == 1 && b.colorGrade == 2);
 	b.depthBlur = 4;
 	CHECK(!settings_valid(&b));
 	b.depthBlur = 2;
@@ -330,8 +330,10 @@ static void settings_files(const char *dir)
 	a.audioQuality = 0;
 	CHECK(save_write(path, 0x46334453u, 14u, &a, offsetof(F3DSSettings, textureSharpness), NULL));
 	CHECK(settings_load(&b, path));
-	CHECK(b.worldSeed == 99 && b.audioQuality == 0 && b.textureSharpness == 1);
-	CHECK(settings_texture_bias(&b) == 0.0f);
+	CHECK(b.worldSeed == 99 && b.audioQuality == 0 && b.textureSharpness == 2);
+	CHECK(settings_texture_bias(&b) < 0.0f);
+	b.textureSharpness = 1;
+	CHECK(settings_valid(&b) && settings_texture_bias(&b) == 0.0f);
 	b.textureSharpness = 0;
 	CHECK(settings_valid(&b) && settings_texture_bias(&b) > 0.0f);
 	b.textureSharpness = 2;
@@ -349,11 +351,32 @@ static void settings_files(const char *dir)
 	}
 	CHECK(found >= 0 && settings_item_row(F3DS_SPAGE_GRAPHICS, found) >= 0);
 	settings_adjust(&a, found, 1);
-	CHECK(a.textureSharpness == 2);
-	settings_adjust(&a, found, 1);
 	CHECK(a.textureSharpness == 0);
+	settings_adjust(&a, found, 1);
+	CHECK(a.textureSharpness == 1);
 	settings_adjust(&a, found, -1);
-	CHECK(a.textureSharpness == 2);
+	CHECK(a.textureSharpness == 0);
+
+	/* Version 27 files are sharpened once, choices away from the old defaults are kept. */
+	snprintf(path, sizeof(path), "%s/v27.bin", dir);
+	settings_defaults(&a);
+	a.antiAlias = F3DS_AA_OFF;
+	a.textureSharpness = 1;
+	a.depthBlur = 2;
+	a.lodNear = 130;
+	a.lodMid = 450;
+	a.viewDistance = 2200;
+	CHECK(save_write(path, 0x46334453u, 27u, &a, sizeof(a), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.antiAlias == F3DS_AA_X4 && b.textureSharpness == 2 && b.depthBlur == 1);
+	CHECK(b.lodNear == 250 && b.lodMid == 800 && b.viewDistance == 3500);
+	a.antiAlias = F3DS_AA_X2;
+	a.textureSharpness = 0;
+	a.depthBlur = 3;
+	a.viewDistance = 1600;
+	CHECK(save_write(path, 0x46334453u, 27u, &a, sizeof(a), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.antiAlias == F3DS_AA_X2 && b.textureSharpness == 0 && b.depthBlur == 3 && b.viewDistance == 1600);
 
 	/* Version 13 files had one volume for the tyres, the wind, the rain and the nature. */
 	snprintf(path, sizeof(path), "%s/v13.bin", dir);

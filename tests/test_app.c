@@ -581,7 +581,7 @@ static void flow(const char *dir)
 	CHECK(a.settings.style == F3DS_STYLE_REAL);
 	a.settings.style = F3DS_STYLE_CEL;
 	app_view(&a, &view);
-	CHECK(view.cel && view.outlines && view.antiAlias == F3DS_AA_OFF);
+	CHECK(view.cel && view.outlines && view.antiAlias == F3DS_AA_X4);
 	goto_setting(&a, pi, ink);
 	press(&a, KEY_DRIGHT);
 	app_view(&a, &view);
@@ -599,21 +599,21 @@ static void flow(const char *dir)
 	press(&a, KEY_DLEFT);
 	app_view(&a, &view);
 	CHECK(view.cel && view.outlines);
-	/* Anti-aliasing: off, x2, x4 and off again. */
+	/* Anti-aliasing: x4 to start with, then off, x2 and x4 again. */
 	goto_setting(&a, pm, smooth);
 	for (int level = 1; level <= F3DS_AA_COUNT; ++level) {
 		press(&a, KEY_DRIGHT);
 		app_view(&a, &view);
-		CHECK(view.antiAlias == level % F3DS_AA_COUNT);
+		CHECK(view.antiAlias == (F3DS_AA_X4 + level) % F3DS_AA_COUNT);
 	}
 	press(&a, KEY_DLEFT);
-	CHECK(a.settings.antiAlias == F3DS_AA_X4);
+	CHECK(a.settings.antiAlias == F3DS_AA_X2);
 	press(&a, KEY_DRIGHT);
 	const uint32_t revision = a.worldRevision;
 	goto_setting(&a, pn, near);
 	press(&a, KEY_DRIGHT);
 	app_view(&a, &view);
-	CHECK(a.settings.lodNear == 140 && view.lodNear == 140.0f && view.lodMid == (float)a.settings.lodMid);
+	CHECK(a.settings.lodNear == 260 && view.lodNear == 260.0f && view.lodMid == (float)a.settings.lodMid);
 	press(&a, KEY_DLEFT);
 	goto_setting(&a, pv, veg);
 	press(&a, KEY_DLEFT);
