@@ -102,7 +102,7 @@ static void geometry(void)
 	for (int i = 0; i < F3DS_CAR_COUNT; ++i) {
 		const F3DSCarMesh *c = &s_meshes.cars[i];
 		const F3DSRange parts[] = { c->paint, c->glass, c->trim, c->heads, c->tails,
-			c->cockpitPaint, c->cockpitTrim, c->cockpitGlow, c->steering, c->parkedWheels };
+			c->cockpitPaint, c->cockpitTrim, c->cockpitGlow, c->steering, c->parkedWheels, c->hull };
 		for (unsigned r = 0; r < sizeof(parts) / sizeof(parts[0]); ++r)
 			CHECKF(parts[r].count && inside(parts[r]), "car %d part %u", i, r);
 		/* Decals: flat quads on the bodywork, within its box. */

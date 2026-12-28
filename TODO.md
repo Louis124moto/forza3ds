@@ -801,7 +801,7 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 ## Graphismes, demandes du 28/12 (dans cet ordre)
 - [x] Démarrage en plein midi (le cycle jour/nuit continue) et route lisse et propre. Vérifié : tests PC, émulateur ; pas sur console.
 - [ ] Façades à l'ombre encore très sombres à midi ; marquage au sol encore en blocs de près.
-- [ ] Voitures : carrosseries plus arrondies et détaillées, jantes et pneus, phares, vitres et intérieur, peinture métallisée sobre.
+- [x] Voitures : flancs et épaules arrondis, toit bombé, pare-brise et lunette courbes, pneus à épaules et jantes avec branches en relief (24 côtés), boîtiers de phares, cerclages chromés, antibrouillards, troisième feu stop, intérieur plus détaillé, peinture métallisée sobre, ombre portée calculée sur une coque légère. Réserve de sommets 340 000 (306 000 utilisés). Vérifié : tests PC, émulateur (garage, ville) ; vue intérieure non contrôlée à l'image, pas sur console. Les vitres restent opaques de l'extérieur.
 - [ ] Nature : arbres plus réalistes, beaucoup plus d'herbe, vent, fleurs, buissons, rochers.
 - [ ] Ciel et eau : nuages en volume, vagues et écume, reflet du soleil, montagnes au loin.
 - [ ] Ville : façades plus détaillées, formes variées, enseignes et mobilier urbain.

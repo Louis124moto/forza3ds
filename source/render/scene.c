@@ -867,9 +867,7 @@ static void add_car_shadows(Ctx *c)
 	const float tint[4] = { c->day.shade[0] * cool, c->day.shade[1] * cool, c->day.shade[2] * cool, c->day.shadow };
 	C3D_Mtx projected;
 	Mtx_Multiply(&projected, &flat, &body);
-	add_static(c, F3DS_MAT_CAR_SHADOW, cm->paint, &projected, tint, 0);
-	add_static(c, F3DS_MAT_CAR_SHADOW, cm->trim, &projected, tint, 0);
-	add_static(c, F3DS_MAT_CAR_SHADOW, cm->glass, &projected, tint, 0);
+	add_static(c, F3DS_MAT_CAR_SHADOW, cm->hull, &projected, tint, 0);
 	for (int axle = 0; axle < 2; ++axle)
 		for (int side = -1; side <= 1; side += 2) {
 			C3D_Mtx wheel;
@@ -877,7 +875,7 @@ static void add_car_shadows(Ctx *c)
 			Mtx_Multiply(&projected, &flat, &wheel);
 			add_static(c, F3DS_MAT_CAR_SHADOW, c->m->tyre, &projected, tint, 0);
 		}
-	shadow_penumbra(c, n, groundPoint, &body, cm->paint, tint);
+	shadow_penumbra(c, n, groundPoint, &body, cm->hull, tint);
 }
 
 /* ------------------------------------------------------------------ sky -- */
@@ -1298,10 +1296,9 @@ static void add_others(Ctx *c)
 				const float cool = v->atmosphere >= 1 ? 0.5f : 0.0f;
 				const float stint[4] = { c->day.shade[0] * cool, c->day.shade[1] * cool, c->day.shade[2] * cool,
 					c->day.shadow };
-				add_static(c, F3DS_MAT_CAR_SHADOW, cm->paint, &projected, stint, 0);
-				add_static(c, F3DS_MAT_CAR_SHADOW, cm->glass, &projected, stint, 0);
+				add_static(c, F3DS_MAT_CAR_SHADOW, cm->hull, &projected, stint, 0);
 				if (dist < OTHERS_SHADOW * 0.5f)
-					shadow_penumbra(c, n, gp, &base, cm->paint, stint);
+					shadow_penumbra(c, n, gp, &base, cm->hull, stint);
 			}
 		}
 	}
