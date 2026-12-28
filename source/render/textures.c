@@ -490,42 +490,14 @@ static void road_column(Image *im, int column)
 			const float wear = flat(im) && (column <= F3DS_ROAD_STREET || column == F3DS_ROAD_HIGHWAY) ? 0.0f : 1.0f;
 			float r, g, b;
 			if (column <= F3DS_ROAD_STREET || column == F3DS_ROAD_HIGHWAY) {
-				float s = 0.27f + wear * (speck * 0.09f + patch * 0.08f);
+				/* A new, smooth surface: a fine even grain, no cracks or patches. */
+				float s = 0.27f + wear * (speck * 0.022f + patch * 0.025f);
 				/* Darker wheel tracks. */
 				if (fabsf(across - 0.29f) < 0.07f || fabsf(across - 0.71f) < 0.07f)
 					s -= 0.025f;
-				if (!flat(im)) {
-					/* Tar seams across the road, thin cracks, repaired patches and
-					 * oil dripped between the wheel tracks. */
-					if (y == 0)
-						s -= 0.045f;
-					if (fabsf(tile_fbm(37 + (uint32_t)column, across, along, 7, 3) - 0.5f) < 0.010f)
-						s -= 0.07f;
-					if (random01(38 + (uint32_t)column, 3, y / 9) > 0.93f && across > 0.12f && across < 0.45f)
-						s -= 0.028f;
-					if ((fabsf(across - 0.29f) < 0.05f || fabsf(across - 0.71f) < 0.05f) &&
-					    tile_fbm(39, across, along, 5, 3) > 0.62f)
-						s -= 0.035f;
-				}
-				if (!flat(im)) {
-					/* Dark patches of repair with straight edges, and wide oil
-					 * stains where cars wait. */
-					const int cell = (int)(along * 12.0f);
-					if (random01(42 + (uint32_t)column, 5, cell) > 0.90f) {
-						const float lo = 0.10f + 0.5f * random01(43, 1, cell), hi = lo + 0.28f;
-						const float inCell = along * 12.0f - (float)cell;
-						if (across > lo && across < hi && inCell > 0.15f && inCell < 0.85f)
-							s -= 0.032f;
-					}
-					const float oil = tile_fbm(44 + (uint32_t)column, across, along, 3, 3);
-					if (oil > 0.66f)
-						s -= (oil - 0.66f) * 0.35f;
-					/* The shoulder is dusty and gritty beyond the line. */
-					if (across < 0.035f || across > 0.965f) {
-						const float grit = random01(45, i, y / 2);
-						s += (grit - 0.5f) * 0.16f + 0.03f;
-					}
-				}
+				/* The shoulder is a little gritty beyond the line. */
+				if (!flat(im) && (across < 0.035f || across > 0.965f))
+					s += (random01(45, i, y / 2) - 0.5f) * 0.06f + 0.03f;
 				r = s; g = s; b = s + 0.015f;
 				if (!flat(im) && (across < 0.035f || across > 0.965f)) {
 					r += 0.018f; g += 0.008f; b -= 0.012f;
@@ -536,8 +508,7 @@ static void road_column(Image *im, int column)
 				/* Paint wears away in patches and is scuffed by tyres. */
 				float paint = 1.0f;
 				if (!flat(im))
-					paint = 1.0f - 0.36f * smoothstepf((tile_fbm(46 + (uint32_t)column, across * 0.5f + 0.1f, along, 6, 3) - 0.56f) / 0.14f) -
-						0.10f * random01(47, i, y);
+					paint = 1.0f - 0.10f * smoothstepf((tile_fbm(46 + (uint32_t)column, across * 0.5f + 0.1f, along, 6, 3) - 0.56f) / 0.14f);
 				float mr = r, mg = g, mb = b;
 				if (column != F3DS_ROAD_STREET && line)
 					mr = mg = mb = 0.86f + speck * 0.12f;
@@ -1103,7 +1074,7 @@ static void paint_asphalt(Image *im)
 		for (int x = 0; x < im->width; ++x) {
 			const float wet = puddle((x + 0.5f) / im->width, (y + 0.5f) / im->height);
 			/* Under water the surface is smooth. */
-			const float bump = 0.28f * (1.0f - 0.92f * wet);
+			const float bump = 0.07f * (1.0f - 0.92f * wet);
 			const float nx = (stone(x - 1, y) - stone(x + 1, y)) * bump;
 			const float ny = (stone(x, y - 1) - stone(x, y + 1)) * bump;
 			const float k = 1.0f / sqrtf(nx * nx + ny * ny + 1.0f);

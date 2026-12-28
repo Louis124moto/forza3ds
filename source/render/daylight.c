@@ -34,7 +34,7 @@ void daylight_compute(float hour, F3DSDaylight *o)
 	static const float sunLow[3] = { 1.00f, 0.47f, 0.15f }, sunHigh[3] = { 1.20f, 1.08f, 0.88f };
 	static const float moonLight[3] = { 0.13f, 0.17f, 0.28f };
 	static const float ambNight[3] = { 0.17f, 0.20f, 0.31f }, ambDusk[3] = { 0.40f, 0.31f, 0.46f };
-	static const float ambDay[3] = { 0.26f, 0.34f, 0.50f };
+	static const float ambDay[3] = { 0.38f, 0.42f, 0.52f };
 	static const float zenNight[3] = { 0.015f, 0.025f, 0.075f }, zenDusk[3] = { 0.13f, 0.24f, 0.55f };
 	static const float zenDay[3] = { 0.11f, 0.34f, 0.78f };
 	static const float horNight[3] = { 0.055f, 0.080f, 0.160f }, horDusk[3] = { 1.00f, 0.55f, 0.25f };

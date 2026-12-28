@@ -633,7 +633,7 @@ float settings_sim_dt(const F3DSSettings *s)
 
 float settings_hour(int timeMode)
 {
-	static const float hour[F3DS_TIME_COUNT] = { 17.0f, 8.0f, 13.0f, 16.8f, 23.0f };
+	static const float hour[F3DS_TIME_COUNT] = { 13.0f, 8.0f, 13.0f, 16.8f, 23.0f };
 	return hour[(unsigned)timeMode < F3DS_TIME_COUNT ? timeMode : 0];
 }
 

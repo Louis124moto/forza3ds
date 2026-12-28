@@ -797,3 +797,13 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Éclairage par pixel de la carrosserie : éclat du soleil (lobe net + halo) calculé par fragment sur peinture, vitres et jantes, Fresnel par table ; réglage « Reflets voitures » (simples / légers / normaux / forts, défaut normaux, réglages v25). Sans effet en cel shading. Vérifié : émulateur (garage) ; pas vu en extérieur ni sur console.
 - [x] Asphalte détaillé et route mouillée : grain en relief (normal map) éclairé par pixel, flaques qui foncent la chaussée et reflètent le ciel à incidence rasante, éclat du soleil et de la lune, traînées des lampadaires la nuit sous la pluie ; réglage « Route détaillée » (simple / légère / normale / forte, défaut normale, réglages v26). Sans effet en cel shading. Vérifié : émulateur (ville, sec, mouillé forcé, nuit forcée) ; pas vu sur console, coût GPU non mesuré.
 - [x] Profondeur de champ et étalonnage : lointain légèrement flou (copie de la profondeur, netteté jusqu'à environ 25 m, flou complet au-delà de 100 m, moitié moins en vue cockpit ; conduite et mode photo), étalonnage cinéma (ombres froides, lumières chaudes) ; réglages « Flou du lointain » et « Étalonnage cinéma » (aucun / léger / normal / fort, défaut normal, réglages v27). Vérifié : tests PC, émulateur (garage, ville) ; pas vu sur console, coût GPU non mesuré.
+
+## Graphismes, demandes du 28/12 (dans cet ordre)
+- [x] Démarrage en plein midi (le cycle jour/nuit continue) et route lisse et propre. Vérifié : tests PC, émulateur ; pas sur console.
+- [ ] Façades à l'ombre encore très sombres à midi ; marquage au sol encore en blocs de près.
+- [ ] Voitures : carrosseries plus arrondies et détaillées, jantes et pneus, phares, vitres et intérieur, peinture métallisée sobre.
+- [ ] Nature : arbres plus réalistes, beaucoup plus d'herbe, vent, fleurs, buissons, rochers.
+- [ ] Ciel et eau : nuages en volume, vagues et écume, reflet du soleil, montagnes au loin.
+- [ ] Ville : façades plus détaillées, formes variées, enseignes et mobilier urbain.
+- [ ] Immersion : vue intérieure détaillée, plus de circulation et de vie, poussière, fumée, particules.
+- [ ] Soleil « qui suit la voiture » : à revérifier sur console après le correctif du miroir.
