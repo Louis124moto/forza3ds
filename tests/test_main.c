@@ -30,6 +30,7 @@ static void load_plates(void)
 	}
 }
 
+void test_trees(void);
 int main(void)
 {
 	load_plates();
@@ -68,6 +69,7 @@ int main(void)
 	test_weather();
 	test_season();
 	test_ambience();
+	test_trees();
 	test_camera_feel();
 	test_bodydent();
 	test_bodyhealth();

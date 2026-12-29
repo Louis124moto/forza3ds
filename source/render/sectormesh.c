@@ -1,4 +1,5 @@
 #include "sectorbuild.h"
+#include "trees.h"
 #include <string.h>
 #include "catalog.h"
 #include "noise.h"
@@ -1766,7 +1767,7 @@ static void foliage_near(Build *c)
 	for (int k = 0; k < c->props->propCount; ++k) {
 		const F3DSProp *p = &c->props->props[k];
 		Tree t;
-		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z))
+		if (c->w->treeModels || !tree_of(p, &t) || !in_quad(c, p->x, p->z))
 			continue;
 		const bool deep = p->flags & F3DS_PROP_DENSE;
 		const float order = k * 0.6180339f, spread = order - floorf(order);
@@ -1944,6 +1945,36 @@ static void part_foliage(Build *c)
 		grass_tufts(c);
 	} else {
 		foliage_far(c);
+	}
+}
+
+/* The trees of this quadrant, for the renderer to draw at the level their distance asks for. */
+static void part_trees(Build *c)
+{
+	if (!c->w->treeModels || c->lod != SECTOR_LOD0)
+		return;
+	for (int k = 0; k < c->props->propCount; ++k) {
+		const F3DSProp *p = &c->props->props[k];
+		Tree t;
+		if (!tree_of(p, &t) || !in_quad(c, p->x, p->z))
+			continue;
+		if (c->b->count >= c->b->capacity) {
+			c->b->overflow = true;
+			break;
+		}
+		const F3DSRegionStyle sty = style_at(c, p->x, p->z);
+		const float light = (0.62f + 0.38f * foliage_sun(c, p->x, p->z)) * leaf_tint(k);
+		float tint[3] = { light * sty.foliage[0], light * sty.foliage[1], light * sty.foliage[2] };
+		int kind = t.cell;
+		/* The leaves fall tree by tree in autumn and come back in late winter. */
+		if ((kind == F3DS_LEAF_OAK || kind == F3DS_LEAF_MAPLE || kind == F3DS_LEAF_SAKURA) &&
+		    c->seasonLeafless > 0.02f && c->seasonLeafless > 0.12f + 0.80f * tree_chance(p->x, p->z)) {
+			kind = F3DS_TREE_BARE;
+			tint[0] = tint[1] = tint[2] = light;
+		}
+		const FVec3 at = local(c, p->x, p->y, p->z);
+		c->b->data[c->b->count++] = trees_record(at.x, at.y, at.z, t.width, t.height, p->yaw, kind,
+			tint[0], tint[1], tint[2]);
 	}
 }
 
@@ -2636,7 +2667,8 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 		[SPART_ROAD] = part_road, [SPART_BUILDING] = part_building, [SPART_SOLID] = part_solid,
 		[SPART_FOLIAGE] = part_foliage, [SPART_SHADOW] = part_shadow, [SPART_WATER] = part_water,
 		[SPART_GLOW] = part_glow, [SPART_WETGLOW] = part_wetglow, [SPART_OUTLINE] = part_outline, [SPART_INK] = part_ink,
-		[SPART_GROUND] = tunnel_ground_part, [SPART_TUNNEL] = tunnel_inside_part
+		[SPART_GROUND] = tunnel_ground_part, [SPART_TUNNEL] = tunnel_inside_part,
+		[SPART_TREES] = part_trees
 	};
 	Build c = { .w = w, .props = props, .b = &b, .m = m, .sx = sx, .sz = sz, .lod = lod,
 		.ox = m->ox, .oz = m->oz, .sun = sun };
@@ -2658,7 +2690,7 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 			b.factor = 1.0f;
 			emit[part](&c);
 			m->quad[q].part[part].start = start;
-			m->quad[q].part[part].count = (b.count - start) / 3 * 3;
+			m->quad[q].part[part].count = part == SPART_TREES ? b.count - start : (b.count - start) / 3 * 3;
 		}
 	}
 	m->vertices = b.count;
@@ -2688,8 +2720,12 @@ bool sector_mesh_build_season(const F3DSWorld *w, const F3DSSector *props, int s
 			if (part == SPART_SHADOW)
 				continue;
 			const F3DSRange r = m->quad[q].part[part];
-			for (uint32_t v = r.start; v < r.start + r.count; ++v)
+			for (uint32_t v = r.start; v < r.start + r.count; ++v) {
 				GROW(&out[v]);
+				/* A record stands for a whole tree above its foot. */
+				if (part == SPART_TREES)
+					hi[1] = fmaxf(hi[1], out[v].y + out[v].v * 0.001f);
+			}
 		}
 		#undef GROW
 		F3DSQuad *quad = &m->quad[q];

@@ -185,6 +185,7 @@ int main(void)
 		gfxExit();
 		return 1;
 	}
+	s_app.treeAssets = renderer_trees_ready();
 	gfxSetScreenFormat(GFX_BOTTOM, GSP_RGB565_OES);
 	input_hw_init();
 	if (!engine_audio_init())

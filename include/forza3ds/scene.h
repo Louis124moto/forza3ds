@@ -9,6 +9,7 @@
 #include "daylight.h"
 #include "meshes.h"
 #include "stream.h"
+#include "trees.h"
 
 #define F3DS_SCENE_MAX_DRAWS 2048
 #define F3DS_NEAR_CHASE 0.40f
@@ -49,12 +50,13 @@ typedef enum {
 	F3DS_MAT_PARTICLE,    /* dust, smoke, stones and spray */
 	F3DS_MAT_OUTLINE,     /* black hulls, only their back faces */
 	F3DS_MAT_TUNNEL,      /* road atlas with the light painted on */
+	F3DS_MAT_TREE,        /* trees drawn one by one, their own atlas */
 	F3DS_MAT_COUNT
 } F3DSMaterial;
 
 /* Vertex buffers: the fixed meshes, the horizon, the vertices rebuilt every
  * frame for the effects, and F3DS_BUF_SLOT + n for slot n of the stream. */
-enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_FX = 2, F3DS_BUF_SLOT = 3 };
+enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_FX = 2, F3DS_BUF_TREES = 3, F3DS_BUF_SLOT = 4 };
 /* Indexed draws use the far indices or the terrain pattern of the level. */
 enum { F3DS_DRAW_INDEXED = 1, F3DS_DRAW_MIRRORED = 2 };
 
@@ -85,6 +87,9 @@ typedef struct {
 	float fogColor[3], envTint[3], windowGlow[3], sheen[3];
 	float shadowOff[2];
 	/* Room for the effect geometry, supplied by the owner (may be NULL). */
+	/* The tree models, supplied by the owner (NULL: no trees drawn one by one). */
+	const F3DSTreeLib *trees;
+	int treesNear, treesMid, treesFar;   /* drawn in the last frame */
 	F3DSVertex *fx;
 	uint32_t fxCapacity, fxCount;
 } F3DSScene;

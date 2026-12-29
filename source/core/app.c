@@ -372,6 +372,13 @@ void app_init(F3DSApp *app, const char *dataDir)
 	app->uiRevision = 1;
 }
 
+/* Trees one by one need their models; the cel style and "by the road only" keep the baked ones. */
+static uint8_t tree_models(const F3DSApp *app)
+{
+	return app->treeAssets && app->settings.treeDetail > 0 && app->settings.style != F3DS_STYLE_CEL;
+}
+
+
 bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 {
 	app->worldReady = false;
@@ -414,6 +421,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 		app->messageTime = 8.0f;
 	}
 	app->world.vegetation = (uint8_t)app->settings.vegetation;
+	app->world.treeModels = tree_models(app);
 	app->world.treeDetail = (uint8_t)app->settings.treeDetail;
 	app->world.grass = (uint8_t)app->settings.grass;
 	app->world.wrecks = app->career.active ? 1 : 0;
@@ -494,7 +502,9 @@ static void close_settings(F3DSApp *app)
 {
 	/* Growing the plants again is done once, on leaving. */
 	if (app->worldReady && (app->world.vegetation != app->settings.vegetation ||
-	    app->world.treeDetail != app->settings.treeDetail || app->world.grass != app->settings.grass)) {
+	    app->world.treeDetail != app->settings.treeDetail || app->world.grass != app->settings.grass ||
+	    app->world.treeModels != tree_models(app))) {
+		app->world.treeModels = tree_models(app);
 		app->world.vegetation = (uint8_t)app->settings.vegetation;
 		app->world.treeDetail = (uint8_t)app->settings.treeDetail;
 		app->world.grass = (uint8_t)app->settings.grass;
@@ -2432,6 +2442,15 @@ void app_view(const F3DSApp *app, F3DSView *v)
 		settings_speed_scale(app->settings.depthBlur) : 0.0f;
 	v->colorGrade = settings_speed_scale(app->settings.colorGrade);
 	v->edgeSmooth = (uint8_t)app->settings.edgeSmooth;
+	v->treeNear = (float)app->settings.treeNear;
+	v->treeMid = (float)app->settings.treeMid;
+	v->hdTextures = (uint8_t)app->settings.hdTextures;
+	v->regionKind = -1;
+	if (app->regions.count > 0) {
+		const int here = region_at(&app->regions, app->car.pos.x, app->car.pos.z);
+		if (here >= 0 && here < app->regions.count)
+			v->regionKind = (int8_t)app->regions.region[here].kind;
+	}
 	v->textureBias = settings_texture_bias(&app->settings);
 	v->cel = app->settings.style == F3DS_STYLE_CEL;
 	v->outlines = v->cel && app->settings.outlines;

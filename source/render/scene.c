@@ -1347,6 +1347,133 @@ static void add_effects(Ctx *c, F3DSMaterial material)
 	add(c, material, F3DS_BUF_FX, r, &model, tint, 0);
 }
 
+/* ---- trees drawn one by one: models close by, pictures further on. ---- */
+
+#define TREE_BINS 256
+#define TREE_BIN 2.0f
+
+typedef void (*TreeVisit)(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *record, float distance, void *data);
+
+/* Every listed tree of the shown quadrants that is in view. */
+static void for_trees(Ctx *c, const Shown *shown, int count, TreeVisit visit, void *data)
+{
+	for (int i = 0; i < count; ++i) {
+		const F3DSSectorMesh *m = &shown[i].slot->mesh;
+		for (int q = 0; q < SECTOR_QUADS; ++q) {
+			if (!(shown[i].quads >> q & 1))
+				continue;
+			const F3DSRange r = m->quad[q].part[SPART_TREES];
+			for (uint32_t k = r.start; k < r.start + r.count; ++k) {
+				const F3DSVertex *t = &shown[i].slot->data[k];
+				const FVec3 p = fvec3_sub(fvec3(m->ox + t->x, t->y + t->v * 0.0005f, m->oz + t->z), c->v->eye);
+				if (!visible(c, p, t->v * 0.0006f + t->u * 0.0006f))
+					continue;
+				visit(c, m, t, sqrtf(p.x * p.x + p.z * p.z), data);
+			}
+		}
+	}
+}
+
+static void count_tree(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *t, float distance, void *data)
+{
+	(void)c;
+	(void)m;
+	(void)t;
+	const int bin = (int)(distance / TREE_BIN);
+	((uint32_t *)data)[bin < TREE_BINS ? bin : TREE_BINS - 1]++;
+}
+
+/* The distance within which at most "most" trees stand. */
+static float tree_reach(const uint32_t bins[TREE_BINS], uint32_t most, float wanted)
+{
+	uint32_t n = 0;
+	for (int i = 0; i < TREE_BINS && i * TREE_BIN < wanted; ++i) {
+		n += bins[i];
+		if (n > most)
+			return i * TREE_BIN;
+	}
+	return wanted;
+}
+
+typedef struct { float near, mid, sun; } TreeDraw;
+
+static void model_tree(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *t, int level, float shown)
+{
+	float width, height, yaw, tint3[3];
+	int kind;
+	trees_unpack(t, &width, &height, &yaw, &kind, tint3);
+	C3D_Mtx model;
+	place(&model, c, m->ox + t->x, t->y, m->oz + t->z);
+	const float co = cosf(yaw), si = sinf(yaw);
+	model.r[0].x = co * width;
+	model.r[0].z = si * width;
+	model.r[1].y = height;
+	model.r[2].x = -si * width;
+	model.r[2].z = co * width;
+	const float tint[4] = { tint3[0], tint3[1], tint3[2], trees_dissolve(shown) };
+	add(c, F3DS_MAT_TREE, F3DS_BUF_TREES, c->s->trees->model[kind][level], &model, tint, 0);
+}
+
+static void draw_tree(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *t, float distance, void *data)
+{
+	const TreeDraw *d = data;
+	const float f = F3DS_TREE_FADE;
+	/* Each level dissolves in over the same stretch the one before dissolves out. */
+	const float nearShown = (d->near + f - distance) / (2.0f * f);
+	const float midShown = fminf((distance - (d->near - f)) / (2.0f * f), (d->mid + f - distance) / (2.0f * f));
+	if (nearShown > 0.0f && c->s->treesNear < 2 * F3DS_TREES_NEAR_MAX) {
+		model_tree(c, m, t, 0, nearShown);
+		++c->s->treesNear;
+	}
+	if (midShown > 0.0f && c->s->treesMid < F3DS_TREES_MID_MAX + 2 * F3DS_TREES_NEAR_MAX) {
+		model_tree(c, m, t, 1, midShown);
+		++c->s->treesMid;
+	}
+}
+
+static void picture_tree(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *t, float distance, void *data)
+{
+	const TreeDraw *d = data;
+	const float shown = (distance - (d->mid - F3DS_TREE_FADE)) / (2.0f * F3DS_TREE_FADE);
+	F3DSScene *s = c->s;
+	if (shown <= 0.0f || s->treesFar >= F3DS_TREES_FAR_MAX || s->fxCount + 6u > s->fxCapacity)
+		return;
+	float width, height, yaw, tint[3];
+	int kind;
+	trees_unpack(t, &width, &height, &yaw, &kind, tint);
+	const float fx = c->forward.x, fz = c->forward.z, len = fmaxf(hypotf(fx, fz), 1e-3f);
+	const float hx = fx / len, hz = fz / len;
+	/* Lit as a crown seen from here: half up, half towards the camera. */
+	trees_picture(s->fx + s->fxCount, m->ox + t->x - c->v->eye.x, t->y - c->v->eye.y, m->oz + t->z - c->v->eye.z,
+		width, height, kind, -hz, hx, -hx * 0.45f, 0.89f, -hz * 0.45f, tint, shown);
+	s->fxCount += 6u;
+	++s->treesFar;
+}
+
+static void add_trees(Ctx *c, const Shown *shown, int count)
+{
+	F3DSScene *s = c->s;
+	s->treesNear = s->treesMid = s->treesFar = 0;
+	if (!s->trees || !count)
+		return;
+	uint32_t bins[TREE_BINS] = { 0 };
+	for_trees(c, shown, count, count_tree, bins);
+	TreeDraw d;
+	d.near = tree_reach(bins, F3DS_TREES_NEAR_MAX, c->v->treeNear);
+	d.mid = fmaxf(tree_reach(bins, F3DS_TREES_NEAR_MAX + F3DS_TREES_MID_MAX, c->v->treeMid), d.near);
+	for_trees(c, shown, count, draw_tree, &d);
+	if (!s->fx)
+		return;
+	const uint32_t start = s->fxCount;
+	for_trees(c, shown, count, picture_tree, &d);
+	const F3DSRange r = { start, s->fxCount - start };
+	if (r.count) {
+		C3D_Mtx model;
+		place(&model, c, c->v->eye.x, c->v->eye.y, c->v->eye.z);
+		add(c, F3DS_MAT_TREE, F3DS_BUF_FX, r, &model, WHITE, 0);
+	}
+}
+
 static void add_island(Ctx *c)
 {
 	static uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX];
@@ -1372,6 +1499,7 @@ static void add_island(Ctx *c)
 			add_part(c, shown, count, SPART_OUTLINE, F3DS_MAT_OUTLINE, INK_BLACK);
 		add_part(c, shown, count, SPART_SOLID, F3DS_MAT_SOLID, WHITE);
 		add_part(c, shown, count, SPART_FOLIAGE, F3DS_MAT_FOLIAGE, WHITE);
+		add_trees(c, shown, count);
 		if (c->v->outlines)
 			add_part(c, shown, count, SPART_INK, F3DS_MAT_OUTLINE, INK_BLACK);
 		add_far(c, covered);

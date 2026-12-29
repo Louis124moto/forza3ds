@@ -1067,6 +1067,44 @@ static void canvas(void)
 	CHECK(canvas_text_width("Réglage", 1) == 56);
 }
 
+/* Trees listed one by one: each at most once, inside the sector and its bounds. */
+static void tree_records(F3DSWorld *w)
+{
+	static F3DSVertex out[SECTOR_LOD0_CAPACITY];
+	static F3DSSector props;
+	const FVec3 sun = fvec3_normalize(fvec3(0.5f, 0.6f, -0.4f));
+	const uint8_t models = w->treeModels, detail = w->treeDetail;
+	w->treeDetail = 2;
+	uint32_t listed = 0, standing = 0, bad = 0;
+	int failed = 0;
+	for (int sz = 0; sz < w->sectors; ++sz)
+		for (int sx = 0; sx < w->sectors; ++sx) {
+			props_build(w, sx, sz, &props);
+			for (int k = 0; k < props.propCount; ++k)
+				standing += props.props[k].kind <= F3DS_PROP_BUSH || props.props[k].kind == F3DS_PROP_OAK;
+			F3DSSectorMesh m;
+			w->treeModels = 1;
+			failed += !sector_mesh_build(w, &props, sx, sz, SECTOR_LOD0, sun, out, SECTOR_LOD0_CAPACITY, &m);
+			for (int q = 0; q < SECTOR_QUADS; ++q) {
+				const F3DSRange r = m.quad[q].part[SPART_TREES];
+				listed += r.count;
+				for (uint32_t i = r.start; i < r.start + r.count; ++i) {
+					float tw, th, yaw, tint[3];
+					int kind;
+					trees_unpack(&out[i], &tw, &th, &yaw, &kind, tint);
+					bad += tw < 0.2f || th < 0.2f || out[i].x < -40.0f || out[i].x > WORLD_SECTOR + 40.0f ||
+						out[i].y + th > m.quad[q].cy + m.quad[q].radius + 0.1f;
+				}
+			}
+		}
+	w->treeModels = models;
+	w->treeDetail = detail;
+	printf("  trees one by one: %u listed of %u\n", listed, standing);
+	CHECKF(failed == 0, "%d sectors with listed trees do not fit", failed);
+	CHECKF(bad == 0, "%u bad records", bad);
+	CHECK(listed > 100 && listed <= standing);
+}
+
 void test_render(void)
 {
 	char dir[512];
@@ -1088,6 +1126,7 @@ void test_render(void)
 		cel_look();
 		sectors(&s_app.world);
 		tree_detail(&s_app.world);
+		tree_records(&s_app.world);
 		models(&s_app.world);
 		season_baked(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,

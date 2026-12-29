@@ -6,7 +6,7 @@
 #include <string.h>
 
 #define SETTINGS_MAGIC 0x46334453u
-#define SETTINGS_VERSION 29u
+#define SETTINGS_VERSION 30u
 /* Versions 3 to 5 are the same record without the fields added since. */
 #define SETTINGS_V3_SIZE offsetof(F3DSSettings, worldSeed)
 #define SETTINGS_V4_SIZE offsetof(F3DSSettings, esc)
@@ -82,6 +82,9 @@ void settings_defaults(F3DSSettings *s)
 	s->depthBlur = 1;
 	s->colorGrade = 2;
 	s->edgeSmooth = 1;
+	s->treeNear = 36;
+	s->treeMid = 140;
+	s->hdTextures = 1;
 	s->worldSeed = 2027;
 	s->timeMode = F3DS_TIME_CYCLE;
 	s->lodNear = 250;
@@ -148,7 +151,9 @@ bool settings_valid(const F3DSSettings *s)
 		s->bloom >= 0 && s->bloom <= 3 &&
 		s->carShine >= 0 && s->carShine <= 3 && s->roadDetail >= 0 && s->roadDetail <= 3 &&
 		s->depthBlur >= 0 && s->depthBlur <= 3 && s->colorGrade >= 0 && s->colorGrade <= 3 &&
-		s->edgeSmooth >= 0 && s->edgeSmooth <= 2;
+		s->edgeSmooth >= 0 && s->edgeSmooth <= 2 &&
+		s->treeNear >= 12 && s->treeNear <= 80 && s->treeMid >= 60 && s->treeMid <= 300 &&
+		s->hdTextures >= 0 && s->hdTextures <= 1;
 }
 
 static bool valid_payload(const void *p) { return settings_valid(p); }
@@ -608,6 +613,21 @@ static void sharpen(F3DSSettings *s)
 	}
 }
 
+static bool migrate_v29(F3DSSettings *s, const char *path)
+{
+	F3DSSettings old;
+	settings_defaults(&old);
+	const int32_t near = old.treeNear, mid = old.treeMid;
+	if (!save_read(path, SETTINGS_MAGIC, 29u, &old, offsetof(F3DSSettings, treeNear), NULL))
+		return false;
+	old.treeNear = near;
+	old.treeMid = mid;
+	if (!settings_valid(&old))
+		return false;
+	*s = old;
+	return true;
+}
+
 static bool migrate_v28(F3DSSettings *s, const char *path)
 {
 	F3DSSettings old;
@@ -643,7 +663,7 @@ bool settings_load(F3DSSettings *s, const char *path)
 {
 	if (save_read(path, SETTINGS_MAGIC, SETTINGS_VERSION, s, sizeof(*s), valid_payload))
 		return true;
-	if (migrate_v28(s, path))
+	if (migrate_v29(s, path) || migrate_v28(s, path))
 		return true;
 	if (!(migrate_v27(s, path) || migrate_v26(s, path) || migrate_v25(s, path) || migrate_v24(s, path) || migrate_v23(s, path) || migrate_v22(s, path) || migrate_v21(s, path) || migrate_v20(s, path) || migrate_v19(s, path) || migrate_v18(s, path) || migrate_v17(s, path) || migrate_v16(s, path) || migrate_v15(s, path) || migrate_v14(s, path) || migrate_v13(s, path) || migrate_v12(s, path) || migrate_v11(s, path) || migrate_v10(s, path) || migrate_v9(s, path) || migrate_v8(s, path) || migrate_v7(s, path) || migrate_v6(s, path) || migrate_v5(s, path) || migrate_v4(s, path) || migrate_v3(s, path) || migrate_v2(s, path)))
 		return false;
@@ -671,7 +691,7 @@ enum {
 	ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_CAMFX,
 	ITEM_BIND_FIRST,
 	ITEM_AIDS = ITEM_BIND_FIRST + F3DS_ACT_COUNT, ITEM_SIM, ITEM_FPSLIMIT, ITEM_FPS,
-	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_TEXSHARP, ITEM_GUIDE, ITEM_LIGHTNING, ITEM_TREES, ITEM_GRASS, ITEM_SHADOWSOFT, ITEM_POSTFX, ITEM_SPEEDFOV, ITEM_SPEEDLINES, ITEM_SPEEDSHAKE, ITEM_SPEEDBLUR, ITEM_BLOOM, ITEM_CARSHINE, ITEM_ROADDETAIL, ITEM_DEPTHBLUR, ITEM_GRADE, ITEM_SMOOTH, ITEM_COUNT
+	ITEM_HUD, ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_SHADOWS, ITEM_HAZE, ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_TRAFFIC, ITEM_TIME, ITEM_WEATHER, ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME, ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY, ITEM_TEXSHARP, ITEM_GUIDE, ITEM_LIGHTNING, ITEM_TREES, ITEM_GRASS, ITEM_SHADOWSOFT, ITEM_POSTFX, ITEM_SPEEDFOV, ITEM_SPEEDLINES, ITEM_SPEEDSHAKE, ITEM_SPEEDBLUR, ITEM_BLOOM, ITEM_CARSHINE, ITEM_ROADDETAIL, ITEM_DEPTHBLUR, ITEM_GRADE, ITEM_SMOOTH, ITEM_TREE_NEAR, ITEM_TREE_MID, ITEM_HDTEX, ITEM_COUNT
 };
 
 int settings_item_count(void) { return ITEM_COUNT; }
@@ -700,8 +720,8 @@ const char *settings_page_help(int page)
 static const int PAGE_DRIVING[] = { ITEM_AIDS, ITEM_SIM, ITEM_SENSITIVITY, ITEM_DEADZONE, ITEM_TRAFFIC, ITEM_GUIDE };
 static const int PAGE_CAMERA[] = { ITEM_VIEW, ITEM_DISTANCE, ITEM_HEIGHT, ITEM_RECENTER, ITEM_CAMFX, ITEM_SPEEDFOV, ITEM_SPEEDLINES, ITEM_SPEEDBLUR, ITEM_SPEEDSHAKE };
 static const int PAGE_GRAPHICS[] = { ITEM_PROFILE, ITEM_STYLE, ITEM_OUTLINES, ITEM_ANTIALIAS, ITEM_SHADOWS, ITEM_SHADOWSOFT,
-	ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_HAZE, ITEM_TEXSHARP, ITEM_POSTFX, ITEM_BLOOM, ITEM_CARSHINE, ITEM_ROADDETAIL, ITEM_DEPTHBLUR, ITEM_GRADE, ITEM_SMOOTH };
-static const int PAGE_DISTANCE[] = { ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_TREES, ITEM_GRASS };
+	ITEM_REFLECTIONS, ITEM_CLOUDS, ITEM_DAMAGE, ITEM_DYNLIGHT, ITEM_ATMOSPHERE, ITEM_HAZE, ITEM_TEXSHARP, ITEM_POSTFX, ITEM_BLOOM, ITEM_CARSHINE, ITEM_ROADDETAIL, ITEM_DEPTHBLUR, ITEM_GRADE, ITEM_SMOOTH, ITEM_HDTEX };
+static const int PAGE_DISTANCE[] = { ITEM_LOD_NEAR, ITEM_LOD_MID, ITEM_VIEW_DISTANCE, ITEM_VEGETATION, ITEM_TREES, ITEM_TREE_NEAR, ITEM_TREE_MID, ITEM_GRASS };
 static const int PAGE_WORLD[] = { ITEM_TIME, ITEM_WEATHER, ITEM_LIGHTNING };
 static const int PAGE_SOUND[] = { ITEM_MASTER_VOLUME, ITEM_ENGINE_VOLUME, ITEM_TYRE_VOLUME, ITEM_WIND_VOLUME,
 	ITEM_AMBIENCE_VOLUME, ITEM_SOUND_VIEW, ITEM_AUDIO_QUALITY };
@@ -806,6 +826,9 @@ const char *settings_item_help(int item)
 	case ITEM_GRADE: return "Couleurs de cinéma";
 	case ITEM_SMOOTH: return "Adoucit les escaliers restants";
 	case ITEM_TREES: return "Arbres en volume de près";
+	case ITEM_TREE_NEAR: return "Modèles complets jusqu'ici";
+	case ITEM_TREE_MID: return "Ensuite : image à plat";
+	case ITEM_HDTEX: return "Sol et façades, lus sur la SD";
 	default: return "";
 	}
 }
@@ -916,6 +939,15 @@ void settings_item_text(const F3DSSettings *s, int item, char *out, int size)
 		snprintf(out, size, "Herbe : %s", names[(unsigned)s->grass < 3 ? s->grass : 1]);
 		break;
 	}
+	case ITEM_TREE_NEAR:
+		snprintf(out, size, "Arbres détaillés : %d m", (int)s->treeNear);
+		break;
+	case ITEM_TREE_MID:
+		snprintf(out, size, "Arbres simplifiés : %d m", (int)s->treeMid);
+		break;
+	case ITEM_HDTEX:
+		snprintf(out, size, "Textures HD : %s", s->hdTextures ? "oui" : "non");
+		break;
 	case ITEM_TREES: {
 		static const char *const names[3] = { "route", "tous", "riches" };
 		snprintf(out, size, "Arbres 3D : %s", names[(unsigned)s->treeDetail < 3 ? s->treeDetail : 1]);
@@ -1090,6 +1122,17 @@ bool settings_adjust(F3DSSettings *s, int item, int dir)
 	case ITEM_SPEEDSHAKE: s->speedShake = (s->speedShake + dir + 4) % 4; break;
 	case ITEM_SPEEDBLUR: s->speedBlur = (s->speedBlur + dir + 4) % 4; break;
 	case ITEM_TREES: s->treeDetail = (s->treeDetail + dir + 3) % 3; break;
+	case ITEM_HDTEX: s->hdTextures = !s->hdTextures; break;
+	case ITEM_TREE_NEAR: {
+		const int32_t v = s->treeNear + 4 * dir;
+		s->treeNear = v < 12 ? 12 : v > 80 ? 80 : v;
+		break;
+	}
+	case ITEM_TREE_MID: {
+		const int32_t v = s->treeMid + 20 * dir;
+		s->treeMid = v < 60 ? 60 : v > 300 ? 300 : v;
+		break;
+	}
 	case ITEM_TEXSHARP: s->textureSharpness = (s->textureSharpness + dir + F3DS_TEXSHARP_COUNT) % F3DS_TEXSHARP_COUNT; break;
 	default: return false;
 	}
@@ -1171,6 +1214,9 @@ void settings_apply_profile(F3DSSettings *s, int profile)
 	s->depthBlur = profile == F3DS_PROFILE_MAXIMUM ? 3 : profile == F3DS_PROFILE_QUALITY ? 2 : 0;
 	s->colorGrade = profile == F3DS_PROFILE_MAXIMUM ? 3 : profile == F3DS_PROFILE_QUALITY ? 2 : 0;
 	s->edgeSmooth = profile == F3DS_PROFILE_PERFORMANCE ? 0 : 1;
+	s->hdTextures = profile != F3DS_PROFILE_PERFORMANCE;
+	s->treeNear = profile == F3DS_PROFILE_MAXIMUM ? 48 : profile == F3DS_PROFILE_QUALITY ? 36 : 24;
+	s->treeMid = profile == F3DS_PROFILE_MAXIMUM ? 200 : profile == F3DS_PROFILE_QUALITY ? 140 : 80;
 	if (profile != F3DS_PROFILE_PERFORMANCE)
 		s->style = F3DS_STYLE_REAL; /* Forza Horizon look; cel shading stays a choice in the style item */
 	if (profile == F3DS_PROFILE_MAXIMUM) {

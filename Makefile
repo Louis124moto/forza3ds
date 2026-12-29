@@ -22,6 +22,7 @@ DATA        :=  data
 INCLUDES    :=  include include/forza3ds
 GRAPHICS    :=  gfx
 GFXBUILD    :=  $(BUILD)
+ROMFS       :=  romfs
 
 APP_TITLE       := Forza3DS
 APP_DESCRIPTION := Native 3DS driving game
@@ -114,6 +115,8 @@ endif
 ifeq ($(strip $(NO_SMDH)),)
     export _3DSXFLAGS += --smdh=$(CURDIR)/$(TARGET).smdh
 endif
+
+export _3DSXFLAGS += --romfs=$(CURDIR)/$(ROMFS)
 
 .PHONY: all clean
 

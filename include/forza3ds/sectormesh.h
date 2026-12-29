@@ -23,6 +23,7 @@ enum {
 	SPART_GLOW,       /* lamp light at night */
 	SPART_WETGLOW,    /* the lamps mirrored in a wet road */
 	SPART_INK,        /* hulls around the solid trees, drawn black from inside, after the foliage */
+	SPART_TREES,      /* records of the trees drawn one by one (trees.h), never drawn as triangles */
 	SPART_COUNT
 };
 

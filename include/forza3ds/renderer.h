@@ -21,6 +21,8 @@ void renderer_wait_idle(void);
 void renderer_render(const F3DSView *view, int fpsLimit);
 /* Saves the picture just drawn on the top screen as a BMP. Between two frames. */
 bool renderer_capture(const char *path);
+/* True when the tree models were read: trees can then be drawn one by one. */
+bool renderer_trees_ready(void);
 void renderer_stats(F3DSRenderStats *out);
 
 #endif

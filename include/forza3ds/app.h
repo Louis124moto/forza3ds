@@ -186,6 +186,7 @@ typedef struct {
 	struct { const F3DSWorld *world; float y; } ground;
 	int seedChoice;            /* edited on the island screen */
 	int sizeChoice;            /* its width in km, edited there too */
+	bool treeAssets;           /* the platform has the tree models */
 	bool sizeReduced;          /* the last load had to make a smaller island */
 	float hour;                /* time of day, 0..24 */
 	F3DSWeather weather;
@@ -227,6 +228,7 @@ typedef struct {
 	int shadows;
 	float textureBias;                /* mipmap bias of the textures */
 	float lodNear, lodMid, viewDistance; /* m */
+	float treeNear, treeMid;             /* reach of the detailed and simplified trees, m */
 	float fov;                        /* vertical field of view, rad */
 	float hazeStart, hazeReach;       /* share of the view distance */
 	bool reflections;
@@ -238,7 +240,9 @@ typedef struct {
 	float roadDetail;    /* 0 plain road, else per-pixel grain, puddles and glints */
 	float depthBlur;     /* 0 off, else how soft the far distance is */
 	float colorGrade;    /* 0 off, else the strength of the cinema grading */
-	uint8_t edgeSmooth;  /* smoothing of the finished picture, 0 to 2 */
+	uint8_t edgeSmooth;
+	uint8_t hdTextures;
+	int8_t regionKind;                   /* region under the car, -1 none */  /* smoothing of the finished picture, 0 to 2 */
 	uint8_t shadowSoft;  /* rings of the soft shadow edge, 0 to 3 */
 	bool showDamage;                  /* crumpled bodywork */
 	int clouds;                       /* 0..2 layers */

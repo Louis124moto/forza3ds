@@ -1,6 +1,8 @@
 /* Forza3DS - Citro3D renderer: textures, materials, draw submission and the
  * worker thread that builds the island sectors. */
 #include "renderer.h"
+#include "trees.h"
+#include "hdstream.h"
 #include <citro3d.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +49,18 @@ static int s_level;     /* the level of the target in use */
  * blur; for the bloom the bright parts are drawn into three small targets, each from the one before,
  * copied to textures, and added back. */
 #define BLOOM_LEVELS 3
+/* The tree models and their atlas. */
+static F3DSTreeLib s_treeLib;
+static F3DSVertex *s_treeVertices;
+static C3D_Tex s_treeTex;
+static bool s_treesReady;
+/* High definition ground and facades: the set shown and the one being read. */
+static C3D_Tex s_hdGround[2], s_hdWalls[2];
+static F3DSHdStream s_hd;
+static int s_hdFront;
+static bool s_hdReady, s_hdUse, s_romfs;
+static FILE *s_hdFile;
+static void hd_update(int wanted);
 static C3D_Tex s_capTex;          /* the picture as the target holds it, in a texture of powers of two */
 static float s_capFu, s_capFv;   /* the share of the texture the picture covers */
 static C3D_RenderTarget *s_brightTarget[BLOOM_LEVELS];
@@ -376,6 +390,7 @@ static bool lit_material(int material)
 	case F3DS_MAT_BUILDING:
 	case F3DS_MAT_SOLID:
 	case F3DS_MAT_FOLIAGE:
+	case F3DS_MAT_TREE:
 	case F3DS_MAT_SEA:
 	case F3DS_MAT_WATER:
 	case F3DS_MAT_FLOOR:
@@ -454,6 +469,11 @@ static int cel_environment(int material)
 	case F3DS_MAT_FOLIAGE:
 		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
+		break;
+	case F3DS_MAT_TREE:
+		/* The alpha of the vertex dissolves one level of detail into the next. */
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		combine(env, C3D_Alpha, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		break;
 	case F3DS_MAT_ROAD:
 		combine(env, C3D_Both, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
@@ -606,6 +626,11 @@ static void texture_environment(int material)
 		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
 		break;
+	case F3DS_MAT_TREE:
+		/* The alpha of the vertex dissolves one level of detail into the next. */
+		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		combine(env, C3D_Alpha, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+		break;
 	case F3DS_MAT_ROAD:
 		if (shine_of(material) == SHINE_ROAD) {
 			used = road_environment();
@@ -657,11 +682,12 @@ static C3D_Tex *main_texture(int material)
 {
 	switch (material) {
 	case F3DS_MAT_TERRAIN:
-	case F3DS_MAT_SOLID: return &s_textures[F3DS_TEX_GROUND];
+	case F3DS_MAT_SOLID: return s_hdUse ? &s_hdGround[s_hdFront] : &s_textures[F3DS_TEX_GROUND];
 	case F3DS_MAT_ROAD:
 	case F3DS_MAT_TUNNEL: return &s_textures[F3DS_TEX_ROAD];
-	case F3DS_MAT_BUILDING: return &s_textures[F3DS_TEX_BUILDING];
+	case F3DS_MAT_BUILDING: return s_hdUse ? &s_hdWalls[s_hdFront] : &s_textures[F3DS_TEX_BUILDING];
 	case F3DS_MAT_FOLIAGE: return &s_textures[F3DS_TEX_FOLIAGE];
+	case F3DS_MAT_TREE: return &s_treeTex;
 	case F3DS_MAT_SEA:
 	case F3DS_MAT_WATER: return &s_textures[F3DS_TEX_WATER];
 	case F3DS_MAT_SPRITE:
@@ -803,7 +829,7 @@ static void apply_material(int material)
 		material != F3DS_MAT_WATER && material != F3DS_MAT_MARK && material != F3DS_MAT_PARTICLE;
 	C3D_DepthTest(true, GPU_GEQUAL, writeDepth ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
 
-	if (material == F3DS_MAT_FOLIAGE)
+	if (material == F3DS_MAT_FOLIAGE || material == F3DS_MAT_TREE)
 		C3D_AlphaTest(true, GPU_GREATER, 0x70);
 	else if (material == F3DS_MAT_SHADOW)
 		C3D_AlphaTest(true, GPU_GREATER, 0x08);
@@ -820,6 +846,7 @@ static GPU_CULLMODE cull_mode(int material, int flags)
 {
 	switch (material) {
 	case F3DS_MAT_FOLIAGE:
+	case F3DS_MAT_TREE:
 	case F3DS_MAT_STARS:
 	case F3DS_MAT_SPRITE:
 	case F3DS_MAT_CLOUDS:
@@ -847,6 +874,8 @@ static void bind_buffer(int buffer)
 		data = s_stream->farData[s_stream->farFront];
 	else if (buffer == F3DS_BUF_FX)
 		data = s_scene.fx;
+	else if (buffer == F3DS_BUF_TREES)
+		data = s_treeVertices;
 	else if (buffer >= F3DS_BUF_SLOT)
 		data = s_stream->slot[buffer - F3DS_BUF_SLOT].data;
 	C3D_BufInfo *buf = C3D_GetBufInfo();
@@ -1375,6 +1404,10 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	s_roadWet = clampf(view->wet, 0.0f, 1.0f);
 	s_roadSky = view->reflections;
 	update_stream(view);
+	const bool hd = view->hdTextures && !view->cel && !view->garageScene;
+	if (hd)
+		hd_update(view->regionKind);
+	s_hdUse = hd && s_hdReady && s_hd.shown >= 0;
 	scene_build(&s_scene, &s_meshes, view->garageScene || !view->world ? NULL : s_stream, view);
 	if (s_scene.fxCount)
 		svcFlushProcessDataCache(CUR_PROCESS_HANDLE, (u32)s_scene.fx,
@@ -1459,6 +1492,138 @@ static int location(const char *name)
 	return shaderInstanceGetUniformLocation(s_program.vertexShader, name);
 }
 
+/* The tree models and their atlas, from the RomFS inside the .3dsx. Without
+ * them the trees stay baked into the sectors. */
+
+static bool trees_load(void)
+{
+	if (!s_romfs)
+		return false;
+	bool ok = false;
+	FILE *f = fopen("romfs:/trees.f3a", "rb");
+	uint8_t *file = NULL, *half = NULL;
+	long size = 0;
+	if (f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 0 && !fseek(f, 0, SEEK_SET) &&
+	    (file = malloc((size_t)size)) && fread(file, 1, (size_t)size, f) == (size_t)size &&
+	    trees_parse(&s_treeLib, file, (size_t)size)) {
+		s_treeVertices = linearAlloc(s_treeLib.count * sizeof(F3DSVertex));
+		half = malloc((size_t)F3DS_TREE_ATLAS_W * F3DS_TREE_ATLAS_H);
+		const C3D_TexInitParams params = { F3DS_TREE_ATLAS_W, F3DS_TREE_ATLAS_H, 4, GPU_RGBA4,
+			GPU_TEX_2D, false };
+		if (s_treeVertices && half && C3D_TexInitWithParams(&s_treeTex, NULL, params)) {
+			memcpy(s_treeVertices, s_treeLib.vertices, s_treeLib.count * sizeof(F3DSVertex));
+			GSPGPU_FlushDataCache(s_treeVertices, s_treeLib.count * sizeof(F3DSVertex));
+			/* Mipmaps: the picture halved over itself in the file buffer. */
+			uint8_t *src = file + (s_treeLib.atlas - file), *dst = half;
+			int width = F3DS_TREE_ATLAS_W, height = F3DS_TREE_ATLAS_H;
+			for (int level = 0; level <= 4; ++level) {
+				u32 bytes = 0;
+				void *out = C3D_Tex2DGetImagePtr(&s_treeTex, level, &bytes);
+				texture_encode(src, width, height, F3DS_FMT_RGBA4, out);
+				if (level < 4) {
+					texture_downsample(src, width, height, dst, true);
+					memcpy(src, dst, (size_t)(width / 2) * (height / 2) * 4u);
+					width /= 2;
+					height /= 2;
+				}
+			}
+			C3D_TexFlush(&s_treeTex);
+			C3D_TexSetFilter(&s_treeTex, GPU_LINEAR, GPU_LINEAR);
+			C3D_TexSetFilterMipmap(&s_treeTex, GPU_LINEAR);
+			C3D_TexSetWrap(&s_treeTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+			s_scene.trees = &s_treeLib;
+			ok = true;
+		}
+	}
+	if (f)
+		fclose(f);
+	free(half);
+	/* Only the ranges of the models are needed from now on. */
+	free(file);
+	s_treeLib.vertices = NULL;
+	s_treeLib.atlas = NULL;
+	return ok;
+}
+
+bool renderer_trees_ready(void)
+{
+	return s_treesReady;
+}
+
+static void hd_free(void)
+{
+	if (s_hdFile)
+		fclose(s_hdFile);
+	s_hdFile = NULL;
+	for (int i = 0; i < 2; ++i) {
+		if (s_hdGround[i].data)
+			C3D_TexDelete(&s_hdGround[i]);
+		if (s_hdWalls[i].data)
+			C3D_TexDelete(&s_hdWalls[i]);
+		s_hdGround[i].data = s_hdWalls[i].data = NULL;
+	}
+	s_hdReady = false;
+}
+
+/* Two sets, taken after everything the game cannot do without. */
+static void hd_alloc(void)
+{
+	hd_init(&s_hd);
+	if (!s_romfs)
+		return;
+	const C3D_TexInitParams ground = { 1024, 1024, 5, GPU_RGB565, GPU_TEX_2D, false };
+	const C3D_TexInitParams walls = { 1024, 256, 3, GPU_RGBA5551, GPU_TEX_2D, false };
+	for (int i = 0; i < 2; ++i) {
+		if (!C3D_TexInitWithParams(&s_hdGround[i], NULL, ground) ||
+		    !C3D_TexInitWithParams(&s_hdWalls[i], NULL, walls) ||
+		    C3D_TexCalcTotalSize(s_hdGround[i].size, 5) != F3DS_HD_GROUND_BYTES ||
+		    C3D_TexCalcTotalSize(s_hdWalls[i].size, 3) != F3DS_HD_WALLS_BYTES) {
+			hd_free();
+			return;
+		}
+		C3D_TexSetFilter(&s_hdGround[i], GPU_LINEAR, GPU_LINEAR);
+		C3D_TexSetFilterMipmap(&s_hdGround[i], GPU_LINEAR);
+		C3D_TexSetWrap(&s_hdGround[i], GPU_REPEAT, GPU_REPEAT);
+		C3D_TexSetFilter(&s_hdWalls[i], GPU_LINEAR, GPU_LINEAR);
+		C3D_TexSetFilterMipmap(&s_hdWalls[i], GPU_LINEAR);
+		C3D_TexSetWrap(&s_hdWalls[i], GPU_CLAMP_TO_EDGE, GPU_REPEAT);
+	}
+	s_hdReady = true;
+}
+
+/* One piece of the textures of the region around the car, per frame. */
+static void hd_update(int wanted)
+{
+	uint32_t at, bytes;
+	const int before = s_hd.loading;
+	if (!s_hdReady || !hd_next(&s_hd, wanted, &at, &bytes))
+		return;
+	const bool ground = at < F3DS_HD_GROUND_BYTES;
+	const int back = s_hdFront ^ 1;
+	uint8_t *to = ground ? (uint8_t *)s_hdGround[back].data + at :
+		(uint8_t *)s_hdWalls[back].data + (at - F3DS_HD_GROUND_BYTES);
+	if (before != s_hd.loading || !s_hdFile || at == F3DS_HD_GROUND_BYTES) {
+		if (s_hdFile)
+			fclose(s_hdFile);
+		char path[32];
+		snprintf(path, sizeof(path), "romfs:/hd/%s%d.tex", ground ? "ground" : "walls", s_hd.loading);
+		s_hdFile = fopen(path, "rb");
+		if (s_hdFile)
+			setvbuf(s_hdFile, NULL, _IONBF, 0);
+	}
+	if (!s_hdFile || fread(to, 1, bytes, s_hdFile) != bytes) {
+		hd_fail(&s_hd);
+		return;
+	}
+	if (hd_advance(&s_hd, bytes)) {
+		fclose(s_hdFile);
+		s_hdFile = NULL;
+		C3D_TexFlush(&s_hdGround[back]);
+		C3D_TexFlush(&s_hdWalls[back]);
+		s_hdFront = back;
+	}
+}
+
 static bool buffers_init(void)
 {
 	s_static = linearAlloc(F3DS_MESH_TOTAL * sizeof(F3DSVertex));
@@ -1510,7 +1675,8 @@ bool renderer_init(bool newModel)
 	const bool target = target_set(s_antiAlias);
 	s_dvlb = DVLB_ParseFile((u32 *)vshader_shbin, vshader_shbin_size);
 	if (!target || !s_dvlb || !buffers_init() || !textures_init() ||
-	    !meshes_build(&s_meshes, s_static, F3DS_MESH_CAPACITY) || !stream_buffers_init()) {
+	    !meshes_build(&s_meshes, s_static, F3DS_MESH_CAPACITY) ||
+	    !(s_romfs = R_SUCCEEDED(romfsInit()), s_treesReady = trees_load(), stream_buffers_init())) {
 		renderer_exit();
 		return false;
 	}
@@ -1533,11 +1699,26 @@ bool renderer_init(bool newModel)
 
 	worker_start(newModel);
 	s_fpsLimit = 0;
+	hd_alloc();
 	return true;
 }
 
 void renderer_exit(void)
 {
+	hd_free();
+	if (s_romfs) {
+		romfsExit();
+		s_romfs = false;
+	}
+	if (s_treesReady) {
+		C3D_TexDelete(&s_treeTex);
+		s_treesReady = false;
+		s_scene.trees = NULL;
+	}
+	if (s_treeVertices) {
+		linearFree(s_treeVertices);
+		s_treeVertices = NULL;
+	}
 	worker_stop();
 	post_free();
 	if (s_quad) {
