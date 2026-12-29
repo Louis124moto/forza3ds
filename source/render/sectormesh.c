@@ -281,6 +281,28 @@ static float deck(const Build *c, float x, float z, float centre, float lift)
 	return fmaxf(centre, tunnel_drawn_ground(c->w, SECTOR_LOD1, x, z)) + 0.25f + lift;
 }
 
+#define KERB_HEIGHT 0.10f
+#define PAVEMENT_WIDTH 1.6f
+
+/* A stretch of pavement along a road edge from a to e; na and ne point away from the road. */
+static void pavement(Build *c, float ax, float az, float ay, float ex, float ez, float ey,
+	float nax, float naz, float nex, float nez, float lift, F3DSColor road)
+{
+	F3DSBuilder *b = c->b;
+	const float u = F3DS_ROADTEX_CONCRETE / 8.0f + 0.02f, run = hypotf(ex - ax, ez - az) / 8.0f;
+	const float aox = ax + nax * PAVEMENT_WIDTH, aoz = az + naz * PAVEMENT_WIDTH;
+	const float eox = ex + nex * PAVEMENT_WIDTH, eoz = ez + nez * PAVEMENT_WIDTH;
+	const float la = deck(c, ax, az, ay, lift), le = deck(c, ex, ez, ey, lift);
+	const float oa = deck(c, aox, aoz, ay, lift), oe = deck(c, eox, eoz, ey, lift);
+	const FVec3 low0 = local(c, ax, la, az), low1 = local(c, ex, le, ez);
+	const FVec3 top0 = local(c, ax, la + KERB_HEIGHT, az), top1 = local(c, ex, le + KERB_HEIGHT, ez);
+	const FVec3 out0 = local(c, aox, oa + KERB_HEIGHT, aoz), out1 = local(c, eox, oe + KERB_HEIGHT, eoz);
+	const F3DSColor slab = RGBF(fminf(road.r * 1.1f, 1.0f), fminf(road.g * 1.1f, 1.0f), fminf(road.b * 1.1f, 1.0f));
+	mb_quad_uv(b, top0, out0, out1, top1, u, 0.0f, u + 0.09f, run, fvec3(0, 1, 0), slab);
+	mb_quad_uv(b, low0, top0, top1, low1, u, 0.0f, u + 0.01f, run, fvec3(-nax, 0.0f, -naz),
+		RGBF(0.80f, 0.79f, 0.76f));
+}
+
 static void road_segment(Build *c, int s)
 {
 	const F3DSWorld *w = c->w;
@@ -318,16 +340,26 @@ static void road_segment(Build *c, int s)
 				u0, v0 + (float)i / pieces, u1, v0 + (float)(i + 1) / pieces, fvec3(0, 1, 0), road);
 		}
 	}
+	/* Town streets have pavements. */
+	if (p->type == F3DS_ROAD_STREET && c->lod == SECTOR_LOD0 && !(p->flags & F3DS_SAMPLE_BRIDGE))
+		for (int side = -1; side <= 1; side += 2) {
+			const float k = (float)side;
+			pavement(c, p->x + n0x * half * k, p->z + n0z * half * k, p->y,
+				q->x + n1x * half * k, q->z + n1z * half * k, q->y,
+				n0x * k, n0z * k, n1x * k, n1z * k, lift, road);
+		}
 }
 
 /* A point of the outline of a junction. */
 typedef struct {
 	float x, z, lift, half, angle;
 	float dx, dz;     /* unit direction of the arm it ends */
-	int arm;
+	float y;          /* road height of the sample the arm ends on */
+	float nx, nz;     /* away from the arm, across it */
+	int arm, type;
 } Corner;
 
-#define OUTLINE_MAX (8 * WORLD_JUNCTION_ARMS)
+#define OUTLINE_MAX (12 * WORLD_JUNCTION_ARMS)
 /* Wider gaps between two corners get a point at road width in between. */
 #define OUTLINE_GAP 1.3f
 
@@ -345,17 +377,51 @@ static bool inner_corner(const F3DSJunction *j, const Corner *a, const Corner *b
 	if (t > 0.0f || (x - j->x) * (a->dx + b->dx) + (z - j->z) * (a->dz + b->dz) <= 0.0f)
 		return false;
 	*out = (Corner){ .x = x, .z = z, .lift = fminf(a->lift, b->lift),
-		.angle = atan2f(z - j->z, x - j->x) };
+		.angle = atan2f(z - j->z, x - j->x), .y = j->y, .arm = -1 };
 	return true;
 }
 
-/* The flat patch joining the arms where their ribbons stop. */
+/* 0 .. 1 .. 0: lets one strip of asphalt cover any size of junction without a seam. */
+static float fold(float x)
+{
+	const float f = x - 2.0f * floorf(x * 0.5f);
+	return f > 1.0f ? 2.0f - f : f;
+}
+
+/* White line across the half of the arm that drives into the junction (on the left). */
+static void stop_line(Build *c, const F3DSJunction *j, int s)
+{
+	const F3DSWorld *w = c->w;
+	const F3DSRoadSample *p = &w->samples[s];
+	if (p->type == F3DS_ROAD_DIRT || p->type == F3DS_ROAD_HIDDEN || p->type == F3DS_ROAD_HIGHWAY)
+		return;
+	const float away = hypotf(p->x - j->x, p->z - j->z);
+	if (away < 0.5f)
+		return;
+	const float dx = (p->x - j->x) / away, dz = (p->z - j->z) / away;
+	const float lx = -dz, lz = dx, half = road_half_width(p->type);
+	const float lift = road_deck_lift(p->type) + 0.03f;
+	static const float along[2] = { 0.15f, 0.60f };
+	const float across[2] = { 0.12f, half - 0.30f };
+	FVec3 v[4];
+	for (int i = 0; i < 4; ++i) {
+		const float a = along[(i == 1 || i == 2) ? 1 : 0], o = across[i >= 2 ? 1 : 0];
+		const float x = p->x + dx * a + lx * o, z = p->z + dz * a + lz * o;
+		v[i] = local(c, x, deck(c, x, z, p->y, lift), z);
+	}
+	const float u = (float)F3DS_ROAD_SECONDARY / 8.0f + 0.055f / 8.0f;
+	mb_quad_uv(c->b, v[0], v[1], v[2], v[3], u, 0.0f, u + 0.001f, 0.1f, fvec3(0, 1, 0), RGBF(1.25f, 1.25f, 1.25f));
+}
+
+/* The patch joining the arms where their ribbons stop: the same asphalt, colour and
+ * edge vertices as the roads, rounded corners, stop lines and pavements in town. */
 static void junction(Build *c, const F3DSJunction *j)
 {
 	const F3DSWorld *w = c->w;
 	F3DSBuilder *b = c->b;
 	Corner corner[2 * WORLD_JUNCTION_ARMS], outline[OUTLINE_MAX];
 	int corners = 0, type = F3DS_ROAD_TYPE_COUNT - 1;
+	const bool fine = c->lod == SECTOR_LOD0;
 	for (int a = 0; a < j->arms; ++a) {
 		const int s = j->arm[a];
 		const F3DSRoadSample *p = &w->samples[s];
@@ -365,9 +431,10 @@ static void junction(Build *c, const F3DSJunction *j)
 		const float away = fmaxf(hypotf(p->x - j->x, p->z - j->z), 0.001f);
 		for (int side = -1; side <= 1; side += 2) {
 			/* The very vertices where the ribbon of the arm starts. */
-			Corner k = { p->x + nx * half * side, p->z + nz * half * side,
-				road_deck_lift(p->type), half, 0.0f,
-				(p->x - j->x) / away, (p->z - j->z) / away, a };
+			Corner k = { .x = p->x + nx * half * side, .z = p->z + nz * half * side,
+				.lift = road_deck_lift(p->type), .half = half,
+				.dx = (p->x - j->x) / away, .dz = (p->z - j->z) / away,
+				.y = p->y, .nx = nx * side, .nz = nz * side, .arm = a, .type = p->type };
 			k.angle = atan2f(k.z - j->z, k.x - j->x);
 			int at = corners++;
 			for (; at > 0 && corner[at - 1].angle > k.angle; --at)
@@ -379,55 +446,110 @@ static void junction(Build *c, const F3DSJunction *j)
 	}
 	if (corners < 4)
 		return;
+	const float lift = road_deck_lift(type);
+	/* Which outline edges border a street block and get a pavement. */
+	bool kerb[OUTLINE_MAX] = { false };
+	float outX[OUTLINE_MAX], outZ[OUTLINE_MAX];
 	int n = 0;
 	for (int i = 0; i < corners; ++i) {
 		const Corner *k = &corner[i], *next = &corner[(i + 1) % corners];
-		outline[n++] = *k;
-		if (n < OUTLINE_MAX - 1 && inner_corner(j, k, next, &outline[n])) {
+		const bool street = fine && k->type == F3DS_ROAD_STREET && next->type == F3DS_ROAD_STREET;
+		outline[n] = *k;
+		outX[n] = k->nx;
+		outZ[n] = k->nz;
+		if (k->arm == next->arm) {
+			/* The mouth of an arm: its ribbon has a vertex in the middle too,
+			 * without it a slit opens between the two. */
 			++n;
+			if (fine && n < OUTLINE_MAX) {
+				const F3DSRoadSample *p = &w->samples[j->arm[k->arm]];
+				outline[n] = (Corner){ .x = p->x, .z = p->z, .lift = k->lift, .half = k->half, .y = p->y, .arm = k->arm };
+				++n;
+			}
 			continue;
 		}
+		Corner inner;
+		if (inner_corner(j, k, next, &inner)) {
+			/* A rounded corner: a curve from one edge to the other. */
+			const int steps = fine ? 4 : 1;
+			for (int e = 0; e < steps && n < OUTLINE_MAX; ++e) {
+				const float t = (float)e / (float)steps, r = 1.0f - t;
+				if (e) {
+					outline[n] = (Corner){
+						.x = r * r * k->x + 2.0f * r * t * inner.x + t * t * next->x,
+						.z = r * r * k->z + 2.0f * r * t * inner.z + t * t * next->z,
+						.lift = lerpf(k->lift, next->lift, t), .y = lerpf(k->y, next->y, t), .arm = -1 };
+					const float ox = lerpf(k->nx, next->nx, t), oz = lerpf(k->nz, next->nz, t);
+					const float len = fmaxf(hypotf(ox, oz), 0.2f);
+					outX[n] = ox / len;
+					outZ[n] = oz / len;
+				}
+				kerb[n] = street;
+				++n;
+			}
+			continue;
+		}
+		kerb[n] = street;
+		++n;
 		float gap = next->angle - k->angle;
 		if (gap < 0.0f)
 			gap += 2.0f * F3DS_PI;
-		const int extra = (int)(gap / OUTLINE_GAP);
+		const int extra = (int)(gap / (fine ? OUTLINE_GAP * 0.6f : OUTLINE_GAP));
 		for (int e = 1; e <= extra && n < OUTLINE_MAX - 1; ++e) {
 			const float t = (float)e / (extra + 1);
 			const float angle = k->angle + gap * t, r = lerpf(k->half, next->half, t);
-			outline[n++] = (Corner){ .x = j->x + cosf(angle) * r, .z = j->z + sinf(angle) * r,
-				.lift = lerpf(k->lift, next->lift, t), .angle = angle };
+			outline[n] = (Corner){ .x = j->x + cosf(angle) * r, .z = j->z + sinf(angle) * r,
+				.lift = lerpf(k->lift, next->lift, t), .y = j->y, .arm = -1 };
+			outX[n] = cosf(angle);
+			outZ[n] = sinf(angle);
+			kerb[n] = street;
+			++n;
 		}
 	}
-	const float lift = road_deck_lift(type);
-	/* Plain asphalt of the widest arm, between its painted lines. */
 	const float column = (float)type / 8.0f;
-	const float inner = column + 0.44f / 8.0f, outer = column + 0.17f / 8.0f;
-	const int rings = c->lod == SECTOR_LOD0 ? 2 : 1;
+	const float lo = column + 0.12f / 8.0f, span = 0.30f / 8.0f;
+	const int rings = fine ? 2 : 1;
 	const FVec3 up = fvec3(0.0f, 1.0f, 0.0f);
+	const F3DSColor road = road_colour(c, j->x, j->z);
 	b->sun = sector_sun_visibility(w, j->x, j->y + 0.2f, j->z, c->sun);
-	float along = 0.0f;
 	for (int i = 0; i < n; ++i) {
-		const Corner *k = &outline[i], *next = &outline[(i + 1) % n];
-		const float run = hypotf(next->x - k->x, next->z - k->z) / 8.0f;
-		FVec3 left[3], right[3];
+		const int ni = (i + 1) % n;
+		const Corner *k = &outline[i], *next = &outline[ni];
+		FVec3 point[2][5];
+		float uv[2][5][2];
 		for (int r = 0; r <= rings; ++r) {
 			const float t = (float)r / rings;
-			const float ax = lerpf(j->x, k->x, t), az = lerpf(j->z, k->z, t);
-			const float ex = lerpf(j->x, next->x, t), ez = lerpf(j->z, next->z, t);
-			left[r] = local(c, ax, deck(c, ax, az, j->y, lerpf(lift, k->lift, t)), az);
-			right[r] = local(c, ex, deck(c, ex, ez, j->y, lerpf(lift, next->lift, t)), ez);
+			for (int e = 0; e < 2; ++e) {
+				const Corner *o = e ? next : k;
+				const float x = lerpf(j->x, o->x, t), z = lerpf(j->z, o->z, t);
+				point[e][r] = local(c, x, deck(c, x, z, lerpf(j->y, o->y, t), lerpf(lift, o->lift, t)), z);
+				uv[e][r][0] = lo + span * fold((x - j->x) / 5.0f + 0.5f);
+				uv[e][r][1] = 4.0f + (z - j->z) / 8.0f;
+			}
 		}
-		const float v0 = along, v1 = along + run, middle = along + run * 0.5f;
-		const float u1 = lerpf(inner, outer, 1.0f / rings);
-		const FVec3 first[3] = { left[0], left[1], right[1] };
-		const float uv[6] = { inner, middle, u1, v0, u1, v1 };
-		mb_tri(b, first, uv, up, WHITE);
-		for (int r = 1; r < rings; ++r)
-			mb_quad_uv(b, left[r], left[r + 1], right[r + 1], right[r],
-				lerpf(inner, outer, (float)r / rings), v0, lerpf(inner, outer, (float)(r + 1) / rings), v1,
-				up, WHITE);
-		along += run;
+		for (int r = 0; r < rings; ++r) {
+			const FVec3 one[3] = { point[0][r], point[0][r + 1], point[1][r + 1] };
+			const float t1[6] = { uv[0][r][0], uv[0][r][1], uv[0][r + 1][0], uv[0][r + 1][1],
+				uv[1][r + 1][0], uv[1][r + 1][1] };
+			mb_tri(b, one, t1, up, road);
+			if (!r)
+				continue;
+			const FVec3 two[3] = { point[0][r], point[1][r + 1], point[1][r] };
+			const float t2[6] = { uv[0][r][0], uv[0][r][1], uv[1][r + 1][0], uv[1][r + 1][1],
+				uv[1][r][0], uv[1][r][1] };
+			mb_tri(b, two, t2, up, road);
+		}
 	}
+	for (int i = 0; i < n; ++i)
+		if (kerb[i]) {
+			const int ni = (i + 1) % n;
+			const Corner *k = &outline[i], *next = &outline[ni];
+			pavement(c, k->x, k->z, k->y, next->x, next->z, next->y, outX[i], outZ[i], outX[ni], outZ[ni],
+				k->lift, road);
+		}
+	if (fine && j->arms >= 3)
+		for (int a = 0; a < j->arms; ++a)
+			stop_line(c, j, j->arm[a]);
 }
 
 /* Edges and pillars of a bridge deck. */

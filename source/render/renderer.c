@@ -284,7 +284,8 @@ static bool textures_init(void)
 		++s_textureCount;
 		C3D_TexSetFilter(tex, GPU_LINEAR, GPU_LINEAR);
 		if (info->levels > 1)
-			C3D_TexSetFilterMipmap(tex, GPU_NEAREST);
+			/* Blend between the mip levels, or the distance shimmers and bands. */
+			C3D_TexSetFilterMipmap(tex, GPU_LINEAR);
 		/* The road keeps its finer copies twice as far along the grazing
 		 * direction: across, where its markings are, that is still sharp. */
 		if (id == F3DS_TEX_ROAD)
@@ -1087,17 +1088,27 @@ static void quad_state(void)
  * first row, which is the top of the vertical texture coordinate and also the top of the quad (the GPU
  * stores a target and a texture the same way, v = 0 last); it is enlarged by zoom about its centre and
  * shifted by ou, ov. The vertical axis of the quad runs across the screen: the wrong sign mirrors it. */
-static void quad_tap(C3D_Tex *tex, float fu, float fv, float zoom, float ou, float ov, bool add)
+static void quad_draw(C3D_Tex *tex, float fu, float fv, float zoom, float ou, float ov)
 {
 	const float scaleU = fu * zoom, scaleV = fv * zoom;
 	const float offU = fu * 0.5f * (1.0f - zoom) + ou, offV = 1.0f - fv * 0.5f * (1.0f + zoom) + ov;
 	C3D_TexBind(0, tex);
+	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, scaleU / F3DS_UV_ONE, scaleV / F3DS_UV_ONE, offU, offV);
+	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+}
+
+static void quad_tap_blend(C3D_Tex *tex, float fu, float fv, float ou, float ov)
+{
+	quad_draw(tex, fu, fv, 1.0f, ou, ov);
+}
+
+static void quad_tap(C3D_Tex *tex, float fu, float fv, float zoom, float ou, float ov, bool add)
+{
 	if (add)
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ONE, GPU_ONE, GPU_ONE);
 	else
 		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-	C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, scaleU / F3DS_UV_ONE, scaleV / F3DS_UV_ONE, offU, offV);
-	C3D_DrawArrays(GPU_TRIANGLES, 0, 6);
+	quad_draw(tex, fu, fv, zoom, ou, ov);
 }
 
 static u32 grey(float v)
@@ -1299,6 +1310,32 @@ static void post_draw(float blur, float bloom, float depth, u32 bar)
 	}
 }
 
+/* Smooths the finished picture: two copies a little to each side are blended over it. */
+static void smooth_draw(int level, u32 bar)
+{
+	capture_scene();
+	C3D_FrameDrawOn(s_target);
+	if (bar)
+		C3D_SetScissor(GPU_SCISSOR_NORMAL, bar, 0, s_target->frameBuf.width - bar, s_target->frameBuf.height);
+	quad_state();
+	/* About half a screen pixel, whatever the anti-aliasing level. */
+	const float du = (s_level == F3DS_AA_OFF ? 0.5f : 1.0f) / (float)s_capTex.width;
+	const float dv = (s_level == F3DS_AA_X4 ? 1.0f : 0.5f) / (float)s_capTex.height;
+	for (int i = 0; i < 2; ++i) {
+		/* Constant alpha: with the picture already there this averages three copies. */
+		const float a = level >= 2 ? (i ? 1.0f / 3.0f : 0.5f) : (i ? 0.2f : 0.25f);
+		C3D_TexEnv *env = stage(0);
+		combine(env, C3D_RGB, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
+		combine(env, C3D_Alpha, GPU_REPLACE, GPU_CONSTANT, 0, 0);
+		C3D_TexEnvColor(env, (u32)(a * 255.0f + 0.5f) << 24);
+		for (int k = 1; k < 6; ++k)
+			stage(k);
+		const float side = i ? -1.0f : 1.0f;
+		C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ZERO, GPU_ONE);
+		quad_tap_blend(&s_capTex, s_capFu, s_capFv, side * du, side * dv);
+	}
+}
+
 void renderer_render(const F3DSView *view, int fpsLimit)
 {
 	if (view->textureBias != s_textureBias)
@@ -1349,7 +1386,8 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 	const bool wantBloom = view->bloom > 0.02f;
 	const bool wantDepth = view->depthBlur > 0.02f;
 	const bool wantGrade = view->colorGrade > 0.02f;
-	const bool post = (wantBlur || wantBloom || wantDepth || wantGrade) && post_ready();
+	const bool wantSmooth = view->edgeSmooth > 0;
+	const bool post = (wantBlur || wantBloom || wantDepth || wantGrade || wantSmooth) && post_ready();
 	const bool world = post && !view->garageScene;
 	const bool glow = world && wantBloom && bloom_ready();
 	const bool depth = world && wantDepth && dof_ready();
@@ -1368,6 +1406,8 @@ void renderer_render(const F3DSView *view, int fpsLimit)
 		const float soft = view->depthBlur * 0.6f * (view->cockpit || view->closeView ? 0.5f : 1.0f);
 		post_draw(wantBlur ? view->speedBlur : 0.0f, glow ? view->bloom : 0.0f, depth ? soft : 0.0f, bar);
 	}
+	if (world && wantSmooth)
+		smooth_draw(view->edgeSmooth, bar);
 	if (post && wantGrade)
 		grade_draw(clampf(view->colorGrade, 0.0f, 1.5f));
 	C3D_FrameEnd(0);

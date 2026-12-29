@@ -93,6 +93,7 @@ typedef struct {
 	int32_t roadDetail;    /* asphalt grain, puddles and wet reflections, 0 to 3 */
 	int32_t depthBlur;     /* soft focus of the far distance, 0 to 3 */
 	int32_t colorGrade;    /* cinema grading of the picture, 0 to 3 */
+	int32_t edgeSmooth;    /* smoothing of the finished picture, 0 none, 1 light, 2 strong */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };

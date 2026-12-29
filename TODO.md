@@ -807,3 +807,4 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Ville : façades plus détaillées, formes variées, enseignes et mobilier urbain.
 - [ ] Immersion : vue intérieure détaillée, plus de circulation et de vie, poussière, fumée, particules.
 - [ ] Soleil « qui suit la voiture » : à revérifier sur console après le correctif du miroir.
+- [x] Carrefours reconstruits (fentes fermées, coins arrondis, lignes d'arrêt, trottoirs avec bordures visuels en ville), filtrage mip linéaire, réglage « Lissage des bords » (settings v29), capacité d'un secteur détaillé 34000 → 42000 sommets ; à valider sur console

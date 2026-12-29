@@ -330,10 +330,8 @@ static void settings_files(const char *dir)
 	a.audioQuality = 0;
 	CHECK(save_write(path, 0x46334453u, 14u, &a, offsetof(F3DSSettings, textureSharpness), NULL));
 	CHECK(settings_load(&b, path));
-	CHECK(b.worldSeed == 99 && b.audioQuality == 0 && b.textureSharpness == 2);
-	CHECK(settings_texture_bias(&b) < 0.0f);
-	b.textureSharpness = 1;
-	CHECK(settings_valid(&b) && settings_texture_bias(&b) == 0.0f);
+	CHECK(b.worldSeed == 99 && b.audioQuality == 0 && b.textureSharpness == 1);
+	CHECK(settings_texture_bias(&b) == 0.0f);
 	b.textureSharpness = 0;
 	CHECK(settings_valid(&b) && settings_texture_bias(&b) > 0.0f);
 	b.textureSharpness = 2;
@@ -351,11 +349,22 @@ static void settings_files(const char *dir)
 	}
 	CHECK(found >= 0 && settings_item_row(F3DS_SPAGE_GRAPHICS, found) >= 0);
 	settings_adjust(&a, found, 1);
-	CHECK(a.textureSharpness == 0);
+	CHECK(a.textureSharpness == 2);
 	settings_adjust(&a, found, 1);
-	CHECK(a.textureSharpness == 1);
-	settings_adjust(&a, found, -1);
 	CHECK(a.textureSharpness == 0);
+	settings_adjust(&a, found, -1);
+	CHECK(a.textureSharpness == 2);
+
+	/* Version 28 files gain the smoothing; the crisp textures it had forced go back to normal. */
+	snprintf(path, sizeof(path), "%s/v28.bin", dir);
+	settings_defaults(&a);
+	a.textureSharpness = 2;
+	a.antiAlias = F3DS_AA_X2;
+	CHECK(save_write(path, 0x46334453u, 28u, &a, offsetof(F3DSSettings, edgeSmooth), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.textureSharpness == 1 && b.antiAlias == F3DS_AA_X2 && b.edgeSmooth == 1);
+	b.edgeSmooth = 3;
+	CHECK(!settings_valid(&b));
 
 	/* Version 27 files are sharpened once, choices away from the old defaults are kept. */
 	snprintf(path, sizeof(path), "%s/v27.bin", dir);
@@ -366,15 +375,15 @@ static void settings_files(const char *dir)
 	a.lodNear = 130;
 	a.lodMid = 450;
 	a.viewDistance = 2200;
-	CHECK(save_write(path, 0x46334453u, 27u, &a, sizeof(a), NULL));
+	CHECK(save_write(path, 0x46334453u, 27u, &a, offsetof(F3DSSettings, edgeSmooth), NULL));
 	CHECK(settings_load(&b, path));
-	CHECK(b.antiAlias == F3DS_AA_X4 && b.textureSharpness == 2 && b.depthBlur == 1);
+	CHECK(b.antiAlias == F3DS_AA_X4 && b.textureSharpness == 1 && b.depthBlur == 1 && b.edgeSmooth == 1);
 	CHECK(b.lodNear == 250 && b.lodMid == 800 && b.viewDistance == 3500);
 	a.antiAlias = F3DS_AA_X2;
 	a.textureSharpness = 0;
 	a.depthBlur = 3;
 	a.viewDistance = 1600;
-	CHECK(save_write(path, 0x46334453u, 27u, &a, sizeof(a), NULL));
+	CHECK(save_write(path, 0x46334453u, 27u, &a, offsetof(F3DSSettings, edgeSmooth), NULL));
 	CHECK(settings_load(&b, path));
 	CHECK(b.antiAlias == F3DS_AA_X2 && b.textureSharpness == 0 && b.depthBlur == 3 && b.viewDistance == 1600);
 

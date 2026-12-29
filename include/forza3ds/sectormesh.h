@@ -53,7 +53,7 @@ typedef struct {
 	uint32_t vertices;
 } F3DSSectorMesh;
 
-#define SECTOR_LOD0_CAPACITY 34000u
+#define SECTOR_LOD0_CAPACITY 42000u
 #define SECTOR_LOD1_CAPACITY 8000u
 
 /* Terrain grid of each level: cells per side, vertices (grid then skirts). */

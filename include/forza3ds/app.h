@@ -238,6 +238,7 @@ typedef struct {
 	float roadDetail;    /* 0 plain road, else per-pixel grain, puddles and glints */
 	float depthBlur;     /* 0 off, else how soft the far distance is */
 	float colorGrade;    /* 0 off, else the strength of the cinema grading */
+	uint8_t edgeSmooth;  /* smoothing of the finished picture, 0 to 2 */
 	uint8_t shadowSoft;  /* rings of the soft shadow edge, 0 to 3 */
 	bool showDamage;                  /* crumpled bodywork */
 	int clouds;                       /* 0..2 layers */
