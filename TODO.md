@@ -808,3 +808,5 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [ ] Immersion : vue intérieure détaillée, plus de circulation et de vie, poussière, fumée, particules.
 - [ ] Soleil « qui suit la voiture » : à revérifier sur console après le correctif du miroir.
 - [x] Carrefours reconstruits (fentes fermées, coins arrondis, lignes d'arrêt, trottoirs avec bordures visuels en ville), filtrage mip linéaire, réglage « Lissage des bords » (settings v29), capacité d'un secteur détaillé 34000 → 42000 sommets ; à valider sur console
+- [x] Arbres à 3 niveaux avec fondu (modèle détaillé, simplifié, image), distances réglables (settings v30) ; modèles et textures dans le romfs (tools/make_trees.py) ; en style cel les anciens arbres sont gardés ; vu en émulateur (forêt), à valider sur console
+- [x] Textures HD du sol et des façades, un jeu par type de région, lues depuis la carte SD par morceaux de 32 Ko par image (tools/make_hd_textures.py, réglage « Textures HD ») ; à valider sur console (fluidité, changement de région)
