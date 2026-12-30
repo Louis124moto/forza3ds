@@ -28,17 +28,20 @@
 .fvec hemi                   ; x: sky light by n.up, y: constant part
 .fvec refl                   ; x: base reflection, y: grazing, z: highlight
 .fvec fog                    ; x, y: fog = distance * x + y
+.fvec wind                   ; xy: sway of x, z per metre^2 of height, z: phase, w: ripples per metre
 
 .bool reflective
 .bool shadowPass
 .bool cel
 .bool glossy                 ; not reflective, but lit per pixel: the road
+.bool windy                  ; plants: the higher a vertex, the more it sways
 
 .constf unit(1.0, 0.00392156862, 0.00787401575, 0.5)
 .constf misc(0.0, 0.0, 0.15, 0.0)
 .constf lumw(0.30, 0.59, 0.11, 0.0)
 .constf qbase(0.0, 0.0, 0.0, 1.02)
 .constf vivid(0.30, 0.30, 0.30, 0.0)
+.constf smoothk(3.0, 0.0, 0.0, 0.0)
 .alias  ones    unit.xxxx
 .alias  inv255  unit.yyyy
 .alias  inv127  unit.zzzz
@@ -67,6 +70,28 @@
 	mov r0.xyz, inpos
 	mov r0.w,   ones
 	mul r4, inv127, innrm       ; normal and factor
+
+	ifu windy
+		; A smooth wave travelling over the ground, made from a triangle wave.
+		add r1.x, r0.x, r0.z
+		mul r1.x, wind.w, r1.x
+		add r1.x, wind.z, r1.x
+		flr r1.y, r1.x
+		add r1.x, r1.x, -r1.y
+		add r1.x, r1.x, r1.x
+		add r1.x, -ones, r1.x       ; -1 .. 1
+		max r1.x, r1.x, -r1.x       ; its absolute value
+		add r1.y, r1.x, r1.x
+		add r1.y, smoothk.x, -r1.y  ; 3 - 2t
+		mul r1.y, r1.x, r1.y
+		mul r1.y, r1.x, r1.y        ; smoothstep
+		add r1.y, r1.y, r1.y
+		add r1.y, -ones, r1.y       ; -1 .. 1
+		mul r1.z, r0.y, r0.y
+		mul r1.y, r1.y, r1.z
+		mad r0.x, r1.y, wind.x, r0.x
+		mad r0.z, r1.y, wind.y, r0.z
+	.end
 
 	ifu shadowPass
 		; Slide the vertex away from the light along the ground.

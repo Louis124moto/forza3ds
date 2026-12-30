@@ -10,6 +10,7 @@
 #include "meshes.h"
 #include "stream.h"
 #include "trees.h"
+#include "flora.h"
 
 #define F3DS_SCENE_MAX_DRAWS 2048
 #define F3DS_NEAR_CHASE 0.40f
@@ -51,12 +52,14 @@ typedef enum {
 	F3DS_MAT_OUTLINE,     /* black hulls, only their back faces */
 	F3DS_MAT_TUNNEL,      /* road atlas with the light painted on */
 	F3DS_MAT_TREE,        /* trees drawn one by one, their own atlas */
+	F3DS_MAT_FLORA,       /* grass patches, animals and birds */
 	F3DS_MAT_COUNT
 } F3DSMaterial;
 
 /* Vertex buffers: the fixed meshes, the horizon, the vertices rebuilt every
  * frame for the effects, and F3DS_BUF_SLOT + n for slot n of the stream. */
-enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_FX = 2, F3DS_BUF_TREES = 3, F3DS_BUF_SLOT = 4 };
+enum { F3DS_BUF_STATIC = 0, F3DS_BUF_FAR = 1, F3DS_BUF_FX = 2, F3DS_BUF_TREES = 3, F3DS_BUF_FLORA = 4,
+	F3DS_BUF_SLOT = 5 };
 /* Indexed draws use the far indices or the terrain pattern of the level. */
 enum { F3DS_DRAW_INDEXED = 1, F3DS_DRAW_MIRRORED = 2 };
 
@@ -69,6 +72,7 @@ typedef struct {
 	/* Directions and camera position in model space. */
 	float sunDir[3], upDir[3], sideDir[3], eye[3];
 	float uv[4];          /* texture coordinate scale and offset */
+	float wind[4];        /* sway of plants (see the shader); all zero: still */
 } F3DSDraw;
 
 typedef struct {
@@ -90,6 +94,9 @@ typedef struct {
 	/* The tree models, supplied by the owner (NULL: no trees drawn one by one). */
 	const F3DSTreeLib *trees;
 	int treesNear, treesMid, treesFar;   /* drawn in the last frame */
+	/* Grass, animals and birds, supplied by the owner (NULL: none). */
+	F3DSFlora *flora;
+	int floraPatches, floraAnimals;      /* drawn in the last frame */
 	F3DSVertex *fx;
 	uint32_t fxCapacity, fxCount;
 } F3DSScene;

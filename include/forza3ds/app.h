@@ -229,6 +229,9 @@ typedef struct {
 	float textureBias;                /* mipmap bias of the textures */
 	float lodNear, lodMid, viewDistance; /* m */
 	float treeNear, treeMid;             /* reach of the detailed and simplified trees, m */
+	int grass;                           /* density of the grass patches, 0 none to 3 */
+	float grassReach;                    /* m */
+	bool animals;
 	float fov;                        /* vertical field of view, rad */
 	float hazeStart, hazeReach;       /* share of the view distance */
 	bool reflections;

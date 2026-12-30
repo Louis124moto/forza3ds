@@ -8,6 +8,9 @@
 #include "textures.h"
 
 #define SPEED_DIAL_MAX_KMH 280.0f
+/* The wind over the island, west-south-west. */
+#define WIND_X 0.88f
+#define WIND_Z 0.47f
 /* The sky stays beyond the view distance. */
 #define SKY_RADIUS_MIN 3100.0f
 #define CLOUD_HEIGHT 600.0f
@@ -29,6 +32,13 @@ typedef struct {
 	float tanH, tanV, secH, secV, far, skyRadius;
 	bool inTunnel;
 } Ctx;
+
+/* How far the tip of a plant one metre high leans now, m. */
+static float wind_strength(const F3DSView *v)
+{
+	const float gust = 1.0f + 0.35f * sinf(v->time * 0.7f) + 0.2f * sinf(v->time * 1.9f);
+	return (0.07f + 0.20f * clampf(v->rain, 0.0f, 1.0f) + 0.05f * clampf(v->cloud, 0.0f, 1.0f)) * gust;
+}
 
 /* ------------------------------------------------------------ draw list -- */
 
@@ -85,6 +95,7 @@ static F3DSDraw *add(Ctx *c, F3DSMaterial material, int buffer, F3DSRange range,
 	memcpy(d->tint, tint, sizeof(d->tint));
 	d->uv[0] = d->uv[1] = 1.0f / F3DS_UV_ONE;
 	d->uv[2] = d->uv[3] = 0.0f;
+	memset(d->wind, 0, sizeof(d->wind));
 	transform(c, d, model);
 	s->vertices += range.count;
 	return d;
@@ -1411,7 +1422,15 @@ static void model_tree(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *t, int
 	model.r[2].x = -si * width;
 	model.r[2].z = co * width;
 	const float tint[4] = { tint3[0], tint3[1], tint3[2], trees_dissolve(shown) };
-	add(c, F3DS_MAT_TREE, F3DS_BUF_TREES, c->s->trees->model[kind][level], &model, tint, 0);
+	F3DSDraw *d = add(c, F3DS_MAT_TREE, F3DS_BUF_TREES, c->s->trees->model[kind][level], &model, tint, 0);
+	if (d) {
+		/* The wind turned into the model's axes; its x and z are in crown widths. */
+		const float amp = 0.8f * wind_strength(c->v) / fmaxf(width, 0.5f);
+		d->wind[0] = amp * (co * WIND_X - si * WIND_Z);
+		d->wind[1] = amp * (si * WIND_X + co * WIND_Z);
+		d->wind[2] = fmodf(c->v->time * 0.45f + (m->ox + t->x + m->oz + t->z) * 0.07f, 1.0f);
+		d->wind[3] = 0.11f * width;
+	}
 }
 
 static void draw_tree(Ctx *c, const F3DSSectorMesh *m, const F3DSVertex *t, float distance, void *data)
@@ -1474,6 +1493,162 @@ static void add_trees(Ctx *c, const Shown *shown, int count)
 	}
 }
 
+/* One patch of ground, stood on the plane of its cell and turned by quarter turns. */
+static void flora_patch(Ctx *c, const F3DSFloraCell *cell, const float tint[4], float reach)
+{
+	const float x = ((float)cell->cx + 0.5f) * F3DS_FLORA_PATCH, z = ((float)cell->cz + 0.5f) * F3DS_FLORA_PATCH;
+	const FVec3 p = fvec3_sub(fvec3(x, cell->y + 0.5f, z), c->v->eye);
+	const float d = hypotf(p.x, p.z);
+	if (d > reach || !visible(c, p, F3DS_FLORA_PATCH))
+		return;
+	/* The edge of the reach grows out of the ground instead of popping up. */
+	const float grown = clampf((reach - d) / 7.0f, 0.05f, 1.0f);
+	const float co = (cell->turn & 1) ? 0.0f : (cell->turn & 2) ? -1.0f : 1.0f;
+	const float si = !(cell->turn & 1) ? 0.0f : (cell->turn & 2) ? -1.0f : 1.0f;
+	C3D_Mtx model;
+	place(&model, c, x, cell->y, z);
+	model.r[0].x = co;
+	model.r[0].z = si;
+	model.r[2].x = -si;
+	model.r[2].z = co;
+	model.r[1].x = cell->slopeX * co - cell->slopeZ * si;
+	model.r[1].y = grown;
+	model.r[1].z = cell->slopeX * si + cell->slopeZ * co;
+	const float t[4] = { tint[0] * cell->tint[0] * 0.01f, tint[1] * cell->tint[1] * 0.01f,
+		tint[2] * cell->tint[2] * 0.01f, 1.0f };
+	const int level = d < F3DS_FLORA_NEAR ? 0 : 1;
+	F3DSRange r = c->s->flora->lib.patch[cell->type][level];
+	const float share = c->v->grass >= 3 ? 1.0f : c->v->grass == 2 ? 0.7f : 0.45f;
+	r.count = (uint32_t)((float)r.count * share / 12.0f) * 12u;
+	F3DSDraw *draw = add(c, F3DS_MAT_FLORA, F3DS_BUF_FLORA, r, &model, t, 0);
+	if (!draw)
+		return;
+	const float amp = wind_strength(c->v);
+	draw->wind[0] = amp * (co * WIND_X - si * WIND_Z);
+	draw->wind[1] = amp * (si * WIND_X + co * WIND_Z);
+	draw->wind[2] = fmodf(c->v->time * 0.8f + (x + z) * 0.11f, 1.0f);
+	draw->wind[3] = 0.23f;
+	++c->s->floraPatches;
+}
+
+static void add_herds(Ctx *c, float dt)
+{
+	F3DSFlora *f = c->s->flora;
+	const F3DSWorld *w = c->v->world;
+	const int cx = (int)floorf(c->v->eye.x / F3DS_ANIMAL_CELL), cz = (int)floorf(c->v->eye.z / F3DS_ANIMAL_CELL);
+	const float speed = c->v->state ? c->v->state->speed : 0.0f;
+	for (int j = -2; j <= 2; ++j)
+		for (int i = -2; i <= 2; ++i) {
+			F3DSHerd *h = flora_herd(f, w, cx + i, cz + j);
+			flora_scare(h, w, c->v->pos.x, c->v->pos.z, speed, dt);
+			for (int k = 0; k < h->count; ++k) {
+				const F3DSAnimal *a = &h->animal[k];
+				const bool running = a->panic > 0.0f;
+				float y = world_terrain_height(w, a->x, a->z);
+				const FVec3 p = fvec3_sub(fvec3(a->x, y + 0.8f, a->z), c->v->eye);
+				if (hypotf(p.x, p.z) > 110.0f || !visible(c, p, 2.0f))
+					continue;
+				if (running)
+					y += 0.16f * fabsf(sinf(c->v->time * 11.0f + (float)k));
+				/* Standing and looking around now and then, else grazing. */
+				const bool graze = !running && ((int)(c->v->time * 0.17f) + k + cx + i) % 3 != 0;
+				C3D_Mtx model;
+				place(&model, c, a->x, y, a->z);
+				const float co = cosf(a->yaw), si = sinf(a->yaw);
+				model.r[0].x = co;
+				model.r[0].z = si;
+				model.r[2].x = -si;
+				model.r[2].z = co;
+				add(c, F3DS_MAT_FLORA, F3DS_BUF_FLORA, f->lib.animal[h->kind][graze], &model, WHITE, 0);
+				++c->s->floraAnimals;
+			}
+		}
+}
+
+/* Two flocks in V formation, each circling its own place near the camera. */
+static void add_birds(Ctx *c)
+{
+	if (c->day.night > 0.6f || c->v->rain > 0.4f)
+		return;
+	F3DSFlora *f = c->s->flora;
+	const float size = 260.0f;
+	const int cx = (int)floorf(c->v->eye.x / size), cz = (int)floorf(c->v->eye.z / size);
+	for (int flock = 0; flock < 2; ++flock) {
+		const uint32_t h = (uint32_t)(cx + flock) * 73856093u ^ (uint32_t)(cz - flock) * 19349663u;
+		const float ax = ((float)(cx + flock) + 0.5f) * size, az = ((float)cz + 0.2f + 0.6f * (float)flock) * size;
+		const float turn = c->v->time * 0.16f + (float)(h % 628u) * 0.01f, radius = 55.0f;
+		const float x = ax + cosf(turn) * radius, z = az + sinf(turn) * radius;
+		const float y = world_terrain_height(c->v->world, ax, az) + 24.0f + (float)(h % 17u);
+		/* Flying along the circle. */
+		const float hx = -sinf(turn), hz = cosf(turn);
+		for (int i = 0; i < 7; ++i) {
+			const float back = (float)((i + 1) / 2) * 1.6f, side = (i & 1 ? 1.0f : -1.0f) * back * 0.8f;
+			const float bx = x - hx * back - hz * side, bz = z - hz * back + hx * side;
+			const float by = y + 0.5f * sinf(c->v->time * 1.3f + (float)i);
+			if (!visible(c, fvec3_sub(fvec3(bx, by, bz), c->v->eye), 1.5f))
+				continue;
+			C3D_Mtx model;
+			place(&model, c, bx, by, bz);
+			model.r[0].x = hz;
+			model.r[0].z = hx;
+			model.r[2].x = -hx;
+			model.r[2].z = hz;
+			const int pose = (int)(c->v->time * 14.0f + (float)i * 1.7f) % F3DS_BIRD_POSES;
+			add(c, F3DS_MAT_FLORA, F3DS_BUF_FLORA, f->lib.bird[pose], &model, WHITE, 0);
+			++c->s->floraAnimals;
+		}
+	}
+}
+
+static void add_flora(Ctx *c)
+{
+	F3DSScene *s = c->s;
+	s->floraPatches = s->floraAnimals = 0;
+	F3DSFlora *f = s->flora;
+	const F3DSWorld *w = c->v->world;
+	if (!f || !w || c->v->cel || c->inTunnel)
+		return;
+	const bool fresh = f->worldRevision != c->v->worldRevision;
+	if (fresh) {
+		flora_reset(f);
+		f->worldRevision = c->v->worldRevision;
+	}
+	const float dt = clampf(c->v->time - f->time, 0.0f, 0.1f);
+	f->time = c->v->time;
+	if (c->v->grass > 0) {
+		float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+		float snow = 0.0f;
+		if (season_active(&c->v->season)) {
+			memcpy(tint, c->v->season.foliage, 3 * sizeof(float));
+			snow = c->v->season.snow;
+		}
+		if (snow > 0.35f) {
+			tint[0] = 1.45f;
+			tint[1] = 1.3f;
+			tint[2] = 2.2f;
+		}
+		const float reach = c->v->grassReach;
+		const int n = (int)ceilf(reach / F3DS_FLORA_PATCH);
+		const int cx = (int)floorf(c->v->eye.x / F3DS_FLORA_PATCH), cz = (int)floorf(c->v->eye.z / F3DS_FLORA_PATCH);
+		f->budget = fresh ? F3DS_FLORA_CACHE * F3DS_FLORA_CACHE : 120;
+		/* From the camera outwards, so that the budget goes to the nearest first. */
+		for (int ring = 0; ring <= n; ++ring)
+			for (int j = -ring; j <= ring; ++j)
+				for (int i = -ring; i <= ring; i += (j == -ring || j == ring || !ring) ? 1 : 2 * ring) {
+					const F3DSFloraCell *cell = flora_cell(f, w, cx + i, cz + j);
+					if (!cell || cell->type == F3DS_FLORA_NONE)
+						continue;
+					if (snow > 0.35f && cell->type >= F3DS_FLORA_DAISY && cell->type <= F3DS_FLORA_LAVENDER)
+						continue;
+					flora_patch(c, cell, tint, reach);
+				}
+	}
+	if (c->v->animals) {
+		add_herds(c, dt);
+		add_birds(c);
+	}
+}
+
 static void add_island(Ctx *c)
 {
 	static uint8_t covered[WORLD_SECTORS_MAX * WORLD_SECTORS_MAX];
@@ -1504,6 +1679,7 @@ static void add_island(Ctx *c)
 			add_part(c, shown, count, SPART_INK, F3DS_MAT_OUTLINE, INK_BLACK);
 		add_far(c, covered);
 	}
+	add_flora(c);
 
 	/* The sea follows the camera in whole ripples so that it does not swim. */
 	const float ripple = F3DS_SEA_TILE / SEA_REPEATS;

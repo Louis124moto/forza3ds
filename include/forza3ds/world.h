@@ -209,6 +209,7 @@ typedef struct {
 	uint8_t vegetation;   /* share of the plants that grow, % (display setting) */
 	uint8_t grass;        /* 0 none, 1 tufts near the car, 2 dense */
 	uint8_t treeModels;   /* trees listed one by one for the levels of detail, not baked */
+	uint8_t floraModels;  /* grass is drawn patch by patch, none baked in the sectors */
 	uint8_t treeDetail;   /* 0 solid trees by the road only, 1 every tree solid near, 2 and richer models */
 	/* Dimensions, all derived from "km". */
 	int km;

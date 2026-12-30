@@ -32,7 +32,7 @@
 
 typedef struct {
 	int mvp, tint, sunDir, sunCol, ambCol, upDir, sideDir, eye, uvScale, shadowOff, hemi, refl, fog;
-	int reflective, shadowPass, cel, glossy, detail;
+	int reflective, shadowPass, cel, glossy, detail, wind, windy;
 } Locations;
 
 static DVLB_s *s_dvlb;
@@ -53,6 +53,9 @@ static int s_level;     /* the level of the target in use */
 static F3DSTreeLib s_treeLib;
 static F3DSVertex *s_treeVertices;
 static C3D_Tex s_treeTex;
+static C3D_Tex s_floraTex;
+static F3DSVertex *s_floraVertices;
+static F3DSFlora s_flora;
 static bool s_treesReady;
 /* High definition ground and facades: the set shown and the one being read. */
 static C3D_Tex s_hdGround[2], s_hdWalls[2];
@@ -391,6 +394,7 @@ static bool lit_material(int material)
 	case F3DS_MAT_SOLID:
 	case F3DS_MAT_FOLIAGE:
 	case F3DS_MAT_TREE:
+	case F3DS_MAT_FLORA:
 	case F3DS_MAT_SEA:
 	case F3DS_MAT_WATER:
 	case F3DS_MAT_FLOOR:
@@ -471,6 +475,7 @@ static int cel_environment(int material)
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
 		break;
 	case F3DS_MAT_TREE:
+	case F3DS_MAT_FLORA:
 		/* The alpha of the vertex dissolves one level of detail into the next. */
 		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		combine(env, C3D_Alpha, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
@@ -627,6 +632,7 @@ static void texture_environment(int material)
 		combine(env, C3D_Alpha, GPU_REPLACE, GPU_TEXTURE0, 0, 0);
 		break;
 	case F3DS_MAT_TREE:
+	case F3DS_MAT_FLORA:
 		/* The alpha of the vertex dissolves one level of detail into the next. */
 		combine(env, C3D_RGB, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
 		combine(env, C3D_Alpha, GPU_MODULATE, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
@@ -688,6 +694,7 @@ static C3D_Tex *main_texture(int material)
 	case F3DS_MAT_BUILDING: return s_hdUse ? &s_hdWalls[s_hdFront] : &s_textures[F3DS_TEX_BUILDING];
 	case F3DS_MAT_FOLIAGE: return &s_textures[F3DS_TEX_FOLIAGE];
 	case F3DS_MAT_TREE: return &s_treeTex;
+	case F3DS_MAT_FLORA: return &s_floraTex;
 	case F3DS_MAT_SEA:
 	case F3DS_MAT_WATER: return &s_textures[F3DS_TEX_WATER];
 	case F3DS_MAT_SPRITE:
@@ -831,6 +838,8 @@ static void apply_material(int material)
 
 	if (material == F3DS_MAT_FOLIAGE || material == F3DS_MAT_TREE)
 		C3D_AlphaTest(true, GPU_GREATER, 0x70);
+	else if (material == F3DS_MAT_FLORA)
+		C3D_AlphaTest(true, GPU_GREATER, 0x58);
 	else if (material == F3DS_MAT_SHADOW)
 		C3D_AlphaTest(true, GPU_GREATER, 0x08);
 	else
@@ -847,6 +856,7 @@ static GPU_CULLMODE cull_mode(int material, int flags)
 	switch (material) {
 	case F3DS_MAT_FOLIAGE:
 	case F3DS_MAT_TREE:
+	case F3DS_MAT_FLORA:
 	case F3DS_MAT_STARS:
 	case F3DS_MAT_SPRITE:
 	case F3DS_MAT_CLOUDS:
@@ -876,6 +886,8 @@ static void bind_buffer(int buffer)
 		data = s_scene.fx;
 	else if (buffer == F3DS_BUF_TREES)
 		data = s_treeVertices;
+	else if (buffer == F3DS_BUF_FLORA)
+		data = s_floraVertices;
 	else if (buffer >= F3DS_BUF_SLOT)
 		data = s_stream->slot[buffer - F3DS_BUF_SLOT].data;
 	C3D_BufInfo *buf = C3D_GetBufInfo();
@@ -912,6 +924,10 @@ static void submit(void)
 		set_vector(s_loc.upDir, d->upDir);
 		set_vector(s_loc.sideDir, d->sideDir);
 		set_vector(s_loc.eye, d->eye);
+		const bool windy = d->wind[0] != 0.0f || d->wind[1] != 0.0f;
+		C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.windy, windy);
+		if (windy)
+			C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.wind, d->wind[0], d->wind[1], d->wind[2], d->wind[3]);
 		C3D_FVUnifSet(GPU_VERTEX_SHADER, s_loc.uvScale, d->uv[0], d->uv[1], d->uv[2], d->uv[3]);
 		const int shine = shine_of(material);
 		if (shine >= 0) {
@@ -1104,6 +1120,7 @@ static void quad_state(void)
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.shadowPass, false);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.cel, false);
 	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.glossy, false);
+	C3D_BoolUnifSet(GPU_VERTEX_SHADER, s_loc.windy, false);
 	C3D_Mtx identity;
 	Mtx_Identity(&identity);
 	C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, s_loc.mvp, &identity);
@@ -1492,6 +1509,42 @@ static int location(const char *name)
 	return shaderInstanceGetUniformLocation(s_program.vertexShader, name);
 }
 
+/* The grass, animal and bird models and their atlas, made at start. */
+static bool flora_load(void)
+{
+	uint8_t *src = malloc((size_t)F3DS_FLORA_ATLAS_W * F3DS_FLORA_ATLAS_H * 4u);
+	uint8_t *half = malloc((size_t)F3DS_FLORA_ATLAS_W * F3DS_FLORA_ATLAS_H);
+	s_floraVertices = linearAlloc(F3DS_FLORA_MAX_VERTICES * sizeof(F3DSVertex));
+	const C3D_TexInitParams params = { F3DS_FLORA_ATLAS_W, F3DS_FLORA_ATLAS_H, 3, GPU_RGBA4, GPU_TEX_2D, false };
+	const bool ok = src && half && s_floraVertices &&
+		flora_build(&s_flora.lib, s_floraVertices, F3DS_FLORA_MAX_VERTICES) &&
+		C3D_TexInitWithParams(&s_floraTex, NULL, params);
+	if (ok) {
+		GSPGPU_FlushDataCache(s_floraVertices, s_flora.lib.count * sizeof(F3DSVertex));
+		flora_paint(src);
+		int width = F3DS_FLORA_ATLAS_W, height = F3DS_FLORA_ATLAS_H;
+		for (int level = 0; level <= 3; ++level) {
+			u32 bytes = 0;
+			void *out = C3D_Tex2DGetImagePtr(&s_floraTex, level, &bytes);
+			texture_encode(src, width, height, F3DS_FMT_RGBA4, out);
+			if (level < 3) {
+				texture_downsample(src, width, height, half, true);
+				memcpy(src, half, (size_t)(width / 2) * (height / 2) * 4u);
+				width /= 2;
+				height /= 2;
+			}
+		}
+		C3D_TexFlush(&s_floraTex);
+		C3D_TexSetFilter(&s_floraTex, GPU_LINEAR, GPU_LINEAR);
+		C3D_TexSetFilterMipmap(&s_floraTex, GPU_LINEAR);
+		C3D_TexSetWrap(&s_floraTex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+		s_scene.flora = &s_flora;
+	}
+	free(src);
+	free(half);
+	return ok;
+}
+
 /* The tree models and their atlas, from the RomFS inside the .3dsx. Without
  * them the trees stay baked into the sectors. */
 
@@ -1676,7 +1729,7 @@ bool renderer_init(bool newModel)
 	s_dvlb = DVLB_ParseFile((u32 *)vshader_shbin, vshader_shbin_size);
 	if (!target || !s_dvlb || !buffers_init() || !textures_init() ||
 	    !meshes_build(&s_meshes, s_static, F3DS_MESH_CAPACITY) ||
-	    !(s_romfs = R_SUCCEEDED(romfsInit()), s_treesReady = trees_load(), stream_buffers_init())) {
+	    !(s_romfs = R_SUCCEEDED(romfsInit()), s_treesReady = trees_load(), flora_load() && stream_buffers_init())) {
 		renderer_exit();
 		return false;
 	}
@@ -1688,7 +1741,7 @@ bool renderer_init(bool newModel)
 		location("ambCol"), location("upDir"), location("sideDir"), location("eye"),
 		location("uvScale"), location("shadowOff"), location("hemi"), location("refl"), location("fog"),
 		location("reflective"), location("shadowPass"), location("cel"),
-		location("glossy"), location("detail") };
+		location("glossy"), location("detail"), location("wind"), location("windy") };
 
 	C3D_AttrInfo *attr = C3D_GetAttrInfo();
 	AttrInfo_Init(attr);
@@ -1714,6 +1767,14 @@ void renderer_exit(void)
 		C3D_TexDelete(&s_treeTex);
 		s_treesReady = false;
 		s_scene.trees = NULL;
+	}
+	if (s_scene.flora) {
+		C3D_TexDelete(&s_floraTex);
+		s_scene.flora = NULL;
+	}
+	if (s_floraVertices) {
+		linearFree(s_floraVertices);
+		s_floraVertices = NULL;
 	}
 	if (s_treeVertices) {
 		linearFree(s_treeVertices);

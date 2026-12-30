@@ -258,6 +258,18 @@ static void settings_files(const char *dir)
 	settings_apply_profile(&a, F3DS_PROFILE_PERFORMANCE);
 	CHECK(a.shadowSoft == 1);
 
+	/* Version 30 files: whoever had grass gets the thickest. */
+	snprintf(path, sizeof(path), "%s/v30.bin", dir);
+	settings_defaults(&a);
+	a.grass = 2;
+	a.worldSeed = 77;
+	CHECK(save_write(path, 0x46334453u, 30u, &a, offsetof(F3DSSettings, floraReach), NULL));
+	CHECK(settings_load(&b, path));
+	CHECK(b.worldSeed == 77 && b.grass == 3 && b.floraReach == 36 && b.animals == 1);
+	a.grass = 0;
+	CHECK(save_write(path, 0x46334453u, 30u, &a, offsetof(F3DSSettings, floraReach), NULL));
+	CHECK(settings_load(&b, path) && b.grass == 0);
+
 	/* Version 18 files gain the grass. */
 	snprintf(path, sizeof(path), "%s/v18.bin", dir);
 	settings_defaults(&a);
@@ -265,12 +277,13 @@ static void settings_files(const char *dir)
 	a.treeDetail = 0;
 	CHECK(save_write(path, 0x46334453u, 18u, &a, offsetof(F3DSSettings, grass), NULL));
 	CHECK(settings_load(&b, path));
-	CHECK(b.worldSeed == 88 && b.treeDetail == 0 && b.grass == 1);
-	b.grass = 3;
+	CHECK(b.worldSeed == 88 && b.treeDetail == 0 && b.grass == 3);
+	CHECK(b.floraReach == 36 && b.animals == 1);
+	b.grass = 4;
 	CHECK(!settings_valid(&b));
 	settings_defaults(&a);
 	settings_apply_profile(&a, F3DS_PROFILE_MAXIMUM);
-	CHECK(a.grass == 2);
+	CHECK(a.grass == 3 && a.floraReach == 48 && a.animals == 1);
 	settings_apply_profile(&a, F3DS_PROFILE_PERFORMANCE);
 	CHECK(a.grass == 0 && a.treeDetail == 0);
 

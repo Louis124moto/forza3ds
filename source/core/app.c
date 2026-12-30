@@ -422,6 +422,7 @@ bool app_load_world(F3DSApp *app, F3DSProgress progress, void *user)
 	}
 	app->world.vegetation = (uint8_t)app->settings.vegetation;
 	app->world.treeModels = tree_models(app);
+	app->world.floraModels = app->settings.style != F3DS_STYLE_CEL;
 	app->world.treeDetail = (uint8_t)app->settings.treeDetail;
 	app->world.grass = (uint8_t)app->settings.grass;
 	app->world.wrecks = app->career.active ? 1 : 0;
@@ -503,8 +504,10 @@ static void close_settings(F3DSApp *app)
 	/* Growing the plants again is done once, on leaving. */
 	if (app->worldReady && (app->world.vegetation != app->settings.vegetation ||
 	    app->world.treeDetail != app->settings.treeDetail || app->world.grass != app->settings.grass ||
-	    app->world.treeModels != tree_models(app))) {
+	    app->world.treeModels != tree_models(app) ||
+	    app->world.floraModels != (app->settings.style != F3DS_STYLE_CEL))) {
 		app->world.treeModels = tree_models(app);
+		app->world.floraModels = app->settings.style != F3DS_STYLE_CEL;
 		app->world.vegetation = (uint8_t)app->settings.vegetation;
 		app->world.treeDetail = (uint8_t)app->settings.treeDetail;
 		app->world.grass = (uint8_t)app->settings.grass;
@@ -2445,6 +2448,9 @@ void app_view(const F3DSApp *app, F3DSView *v)
 	v->treeNear = (float)app->settings.treeNear;
 	v->treeMid = (float)app->settings.treeMid;
 	v->hdTextures = (uint8_t)app->settings.hdTextures;
+	v->grass = app->settings.grass;
+	v->grassReach = (float)app->settings.floraReach;
+	v->animals = app->settings.animals != 0;
 	v->regionKind = -1;
 	if (app->regions.count > 0) {
 		const int here = region_at(&app->regions, app->car.pos.x, app->car.pos.z);

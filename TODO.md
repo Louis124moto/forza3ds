@@ -802,10 +802,12 @@ Turbo : plus de pression = puissance nettement plus forte (déjà +55 %/bar, mes
 - [x] Démarrage en plein midi (le cycle jour/nuit continue) et route lisse et propre. Vérifié : tests PC, émulateur ; pas sur console.
 - [ ] Façades à l'ombre encore très sombres à midi ; marquage au sol encore en blocs de près.
 - [x] Voitures : flancs et épaules arrondis, toit bombé, pare-brise et lunette courbes, pneus à épaules et jantes avec branches en relief (24 côtés), boîtiers de phares, cerclages chromés, antibrouillards, troisième feu stop, intérieur plus détaillé, peinture métallisée sobre, ombre portée calculée sur une coque légère. Réserve de sommets 340 000 (306 000 utilisés). Vérifié : tests PC, émulateur (garage, ville) ; vue intérieure non contrôlée à l'image, pas sur console. Les vitres restent opaques de l'extérieur.
-- [ ] Nature : arbres plus réalistes, beaucoup plus d'herbe, vent, fleurs, buissons, rochers.
-- [ ] Ciel et eau : nuages en volume, vagues et écume, reflet du soleil, montagnes au loin.
-- [ ] Ville : façades plus détaillées, formes variées, enseignes et mobilier urbain.
-- [ ] Immersion : vue intérieure détaillée, plus de circulation et de vie, poussière, fumée, particules.
+- [x] Nature : herbe haute très dense, tapis de fleurs, fougères et buissons (parcelles instanciées, portée et densité réglables, settings v31), vent sur herbe et feuillage, troupeaux qui fuient la voiture, vols d'oiseaux (source/render/flora.c). Vérifié : tests PC, build ARM, émulateur (forêt). Pas vus à l'image : mouvement du vent, animaux, oiseaux. Pas testé sur console.
+- [ ] Rochers (non redemandés le 30/12).
+- [ ] Ciel et eau (PROCHAINE ÉTAPE) : gros cumulus en volume qui dérivent, couchers de soleil colorés, orages sombres avec éclairs, brume du matin, arc-en-ciel après la pluie ; vagues animées, écume sur les rivages, reflet du soleil, gerbes et freinage en eau peu profonde ; montagnes au loin.
+- [ ] Ville : façades détaillées et variées ; néons style japonais très colorés ; feux, bancs, arrêts de bus qui volent en éclats au choc ; voitures garées ; trafic réaliste (respect des feux, comportement vivant, pas des voitures sur un rail).
+- [ ] Immersion : vue intérieure (volant et mains qui tournent, compteurs, rétroviseur à image réelle, essuie-glaces et gouttes) ; poussière, fumée, particules.
+- [ ] Ensuite : plus de voitures, courses et défis, musique et radios, multijoueur local. Si la fluidité chute : réduire d'abord bloom et flous.
 - [ ] Soleil « qui suit la voiture » : à revérifier sur console après le correctif du miroir.
 - [x] Carrefours reconstruits (fentes fermées, coins arrondis, lignes d'arrêt, trottoirs avec bordures visuels en ville), filtrage mip linéaire, réglage « Lissage des bords » (settings v29), capacité d'un secteur détaillé 34000 → 42000 sommets ; à valider sur console
 - [x] Arbres à 3 niveaux avec fondu (modèle détaillé, simplifié, image), distances réglables (settings v30) ; modèles et textures dans le romfs (tools/make_trees.py) ; en style cel les anciens arbres sont gardés ; vu en émulateur (forêt), à valider sur console

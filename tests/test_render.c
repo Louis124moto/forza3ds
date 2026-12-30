@@ -63,6 +63,8 @@ static void check_scene(void)
 		} else if (d->buffer == F3DS_BUF_FX) {
 			ok &= !(d->flags & F3DS_DRAW_INDEXED) && end <= s_scene.fxCount &&
 				s_scene.fxCount <= s_scene.fxCapacity;
+		} else if (d->buffer == F3DS_BUF_FLORA) {
+			ok &= !(d->flags & F3DS_DRAW_INDEXED) && end <= F3DS_FLORA_MAX_VERTICES;
 		} else {
 			const int slot = d->buffer - F3DS_BUF_SLOT;
 			ok &= slot >= 0 && slot < s_stream.slots0 + s_stream.slots1 && s_stream.slot[slot].ready;
@@ -460,6 +462,9 @@ static void tree_detail(F3DSWorld *w)
 	/* Grass: tufts of solid blades where the trees left room, never past the buffer. */
 	const uint8_t grassBefore = w->grass;
 	uint64_t grass[3] = { 0 };
+	/* The grass baked into the sectors: the cel look. */
+	const uint8_t flora = w->floraModels;
+	w->floraModels = 0;
 	for (int level = 0; level < 3; ++level) {
 		w->grass = (uint8_t)level;
 		for (int sz = 0; sz < w->sectors; ++sz)
@@ -475,6 +480,7 @@ static void tree_detail(F3DSWorld *w)
 			}
 	}
 	w->grass = grassBefore;
+	w->floraModels = flora;
 	printf("  grass: sector vertices %llu / %llu / %llu\n", (unsigned long long)grass[0],
 		(unsigned long long)grass[1], (unsigned long long)grass[2]);
 	CHECK(grass[1] > grass[0] && grass[2] > grass[1]);
@@ -716,6 +722,52 @@ static void streaming(const F3DSWorld *w)
 	CHECK(settle(w->spawnX, w->spawnZ, 130.0f, 450.0f, evening) > 5);
 	CHECK(settle(w->spawnX, w->spawnZ, 130.0f, 450.0f, evening) == 0);
 	CHECK(s_stream.overflows == 0);
+}
+
+/* Grass, herds and birds drawn around a car standing in the open. */
+static void flora_scene(void)
+{
+	static F3DSFlora flora;
+	static F3DSVertex models[F3DS_FLORA_MAX_VERTICES];
+	CHECK(flora_build(&flora.lib, models, F3DS_FLORA_MAX_VERTICES));
+	const F3DSWorld *w = &s_app.world;
+	F3DSView v;
+	app_view(&s_app, &v);
+	v.garageScene = false;
+	v.cel = false;
+	v.grass = 3;
+	v.grassReach = 36.0f;
+	v.animals = true;
+	v.world = w;
+	int patches = 0, sparse = 0;
+	uint32_t full = 0, thin = 0;
+	for (int site = 0; site < w->siteCount && patches <= 10; ++site) {
+		const F3DSSite *p = &w->sites[site];
+		const float x = p->roadX, z = p->roadZ;
+		v.pos = fvec3(x, world_height(w, x, z), z);
+		v.eye = fvec3(x, v.pos.y + 3.0f, z - 8.0f);
+		v.target = fvec3(x, v.pos.y, z + 10.0f);
+		s_scene.flora = &flora;
+		scene_build(&s_scene, &s_meshes, NULL, &v);
+		check_scene();
+		patches = s_scene.floraPatches;
+		if (patches > 10) {
+			for (int i = 0; i < s_scene.count; ++i)
+				if (s_scene.draws[i].material == F3DS_MAT_FLORA) {
+					full += s_scene.draws[i].range.count;
+					CHECK(s_scene.draws[i].range.start + s_scene.draws[i].range.count <= flora.lib.count);
+				}
+			v.grass = 1;
+			scene_build(&s_scene, &s_meshes, NULL, &v);
+			sparse = s_scene.floraPatches;
+			for (int i = 0; i < s_scene.count; ++i)
+				if (s_scene.draws[i].material == F3DS_MAT_FLORA)
+					thin += s_scene.draws[i].range.count;
+		}
+	}
+	printf("  flora scene: %d patches, %u vertices (%u when thin)\n", patches, full, thin);
+	CHECK(patches > 10 && sparse > 0 && thin < full && full < 90000);
+	s_scene.flora = NULL;
 }
 
 static void scenes(void)
@@ -1105,6 +1157,8 @@ static void tree_records(F3DSWorld *w)
 	CHECK(listed > 100 && listed <= standing);
 }
 
+void test_flora(const F3DSWorld *w);
+
 void test_render(void)
 {
 	char dir[512];
@@ -1127,6 +1181,7 @@ void test_render(void)
 		sectors(&s_app.world);
 		tree_detail(&s_app.world);
 		tree_records(&s_app.world);
+		test_flora(&s_app.world);
 		models(&s_app.world);
 		season_baked(&s_app.world);
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_FULL, STREAM_SLOTS1_FULL, far, s_farIndices,
@@ -1136,6 +1191,7 @@ void test_render(void)
 		stream_init(&s_stream, vertices, STREAM_SLOTS0_MAX, STREAM_SLOTS1_MAX, far, s_farIndices,
 			s_farScratch);
 		scenes();
+		flora_scene();
 		drawn_ground(&s_app.world);
 		canvas();
 	}

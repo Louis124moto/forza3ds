@@ -1884,7 +1884,7 @@ static void grass_blade(Build *c, float x, float y, float z, float width, float 
 static void grass_tufts(Build *c)
 {
 	const int level = c->w->grass;
-	if (level <= 0 || c->lod != SECTOR_LOD0)
+	if (level <= 0 || c->lod != SECTOR_LOD0 || c->w->floraModels)
 		return;
 	const F3DSWorld *w = c->w;
 	const float step = level >= 2 ? 1.7f : 2.6f;

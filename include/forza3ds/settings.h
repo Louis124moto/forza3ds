@@ -75,7 +75,7 @@ typedef struct {
 	/* Added in version 18. */
 	int32_t treeDetail;    /* 0 solid trees by the road only, 1 every tree solid near, 2 richer models */
 	/* Added in version 19. */
-	int32_t grass;         /* 0 none, 1 tufts of solid blades near the car, 2 dense */
+	int32_t grass;         /* 0 none, 1 normal, 2 dense, 3 very dense */
 	/* Added in version 20. */
 	int32_t shadowSoft;    /* 0 hard edge, 1 soft, 2 softer, 3 finest penumbra */
 	/* Added in version 21. */
@@ -97,6 +97,8 @@ typedef struct {
 	int32_t treeNear;      /* detailed trees up to this distance, m */
 	int32_t treeMid;       /* simplified trees up to this distance, m; pictures beyond */
 	int32_t hdTextures;    /* high definition ground and facades from the SD card */
+	int32_t floraReach;    /* grass and flowers are drawn this far, m */
+	int32_t animals;       /* grazing animals and flocks of birds */
 } F3DSSettings;
 
 enum { F3DS_SOUNDVIEW_AUTO = 0, F3DS_SOUNDVIEW_COCKPIT, F3DS_SOUNDVIEW_OUTSIDE, F3DS_SOUNDVIEW_COUNT };
